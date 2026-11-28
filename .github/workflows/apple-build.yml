@@ -1,0 +1,69 @@
+name: Build Apple (iOS, iPadOS & tvOS)
+
+on:
+  push:
+    paths:
+      - "apple/**"
+      - ".github/workflows/apple-build.yml"
+  pull_request:
+    paths:
+      - "apple/**"
+  workflow_dispatch:
+
+jobs:
+  test-and-build-apple:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run ClearCastCore unit tests
+        working-directory: apple
+        run: swift test
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: apple
+        run: xcodegen generate
+
+      - name: Build iOS & iPadOS (unsigned Release)
+        working-directory: apple
+        run: |
+          xcodebuild \
+            -project ClearCastTuner.xcodeproj \
+            -scheme ClearCast-iOS \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+          mkdir -p build-artifacts/ios/Payload
+          cp -R "DerivedData/Build/Products/Release-iphoneos/ClearCast Tuner.app" build-artifacts/ios/Payload/
+          (cd build-artifacts/ios && zip -r ../ClearCastTuner-iOS-iPadOS-unsigned.ipa Payload)
+
+      - name: Build tvOS / Apple TV (unsigned Release)
+        working-directory: apple
+        run: |
+          xcodebuild \
+            -project ClearCastTuner.xcodeproj \
+            -scheme ClearCast-tvOS \
+            -configuration Release \
+            -destination 'generic/platform=tvOS' \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+          mkdir -p build-artifacts/tvos/Payload
+          cp -R "DerivedData/Build/Products/Release-appletvos/ClearCast Tuner TV.app" build-artifacts/tvos/Payload/
+          (cd build-artifacts/tvos && zip -r ../ClearCastTuner-tvOS-unsigned.ipa Payload)
+
+      - name: Upload unsigned IPA artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClearCastTuner-Apple-IPAs
+          path: apple/build-artifacts/*.ipa
+          retention-days: 14

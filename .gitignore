@@ -50,3 +50,12 @@ Thumbs.db
 # Local portal snapshots & archives
 portal/data/*.json
 olympus-source.zip
+
+# Apple / Xcode build output & signing
+apple/.build/
+apple/DerivedData/
+apple/*.xcodeproj
+apple/*.xcworkspace
+*.ipa
+*.xcarchive
+*.mobileprovision

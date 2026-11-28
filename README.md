@@ -1,6 +1,6 @@
 # ClearCast Tuner (Olympus-IPTV)
 
-A high-performance, open-source **Android TV & Mobile IPTV Player** with an embedded **LAN Web Dashboard** and an optional **3-Tier Self-Hosted Cloud Sync Backend** (Docker Node.js API + Background Ingestion Worker + PostgreSQL).
+A high-performance, open-source **Android TV, Android Mobile, iPhone, iPad & Apple TV IPTV Player** with an embedded **LAN Web Dashboard** and an optional **3-Tier Self-Hosted Cloud Sync Backend** (Docker Node.js API + Background Ingestion Worker + PostgreSQL).
 
 > **Disclaimer:** ClearCast Tuner is a media player and lineup manager only. It does **not** include, host, or provide any playlists, channels, EPG data, or media streams. Users must supply their own legal IPTV / M3U / Xtream Codes sources.
 
@@ -56,6 +56,16 @@ clearcast-tuner/
 │       │   └── res/              # Shared TV & Mobile layouts/resources
 │       ├── tv/                   # Set-top box flavor (NVIDIA Shield, Fire TV, Google TV · zero foldable overhead)
 │       └── mobile/               # Phone / Foldable / Tablet flavor (SM-F976U unfold watcher & touch overrides)
+├── apple/                        # Universal SwiftUI app for iPhone (iOS), iPad (iPadOS) & Apple TV (tvOS)
+│   ├── project.yml               # XcodeGen project spec (ClearCast-iOS & ClearCast-tvOS targets)
+│   ├── Package.swift             # SwiftPM package for ClearCastCore + XCTest unit tests
+│   ├── Config/                   # Info-iOS.plist & Info-tvOS.plist
+│   ├── Sources/
+│   │   ├── ClearCastCore/        # Shared Swift engine: CloudApiClient (ETag/304), LiveCatalogIndex (O(1) buckets), AdultGroup overrides, EventWindow, KeychainStore (disk cache)
+│   │   └── ClearCastApp/         # Adaptive SwiftUI UI (iPad sidebar, iPhone/tvOS tabs, NSCache logos/posters, debounced search, AVKit failover player, Copy Config)
+│   └── Tests/ClearCastCoreTests/ # XCTest suite (PIN parity, parental overrides, 90m/30m event windows, JSON sync)
+├── .github/workflows/
+│   └── apple-build.yml           # macOS CI workflow: swift test + xcodegen + iOS/iPadOS & tvOS .ipa artifacts
 ├── cloud-api/                    # Optional self-hosted Docker backend
 │   ├── server.js                 # Express API (Brotli/Gzip, ETag, LRU, GIN search, SSE)
 │   ├── dispatch.js               # Multi-provider failover, M3U/XMLTV export, Catch-Up, HDHR, Stream Proxy, DVR rules, Telemetry
@@ -124,6 +134,17 @@ Sports and PPV IPTV providers often list hundreds of channels like `ESPN+ 16: NO
 - **Gluetun VPN Sidecar (Opt-In):** Run `docker compose --profile vpn up -d` to launch the optional `qmcgaw/gluetun` WireGuard/VPN sidecar container configured via `.env`.
 - **Recurring DVR Series Rules & In-Progress Playback:** Sync rule-based DVR series schedules (`GET/POST/DELETE /api/dvr/rules`, `LineupClient.DvrSeriesRule`) and play in-progress (`RECORDING`) DVR files directly in `PlayerActivity`.
 - **Real-Time Stream Health & Telemetry:** `PlayerActivity` reports throttled fire-and-forget playback lock-in, bitrate, and failover failures to `POST /api/telemetry/heartbeat`; query live household sessions and flaky/dead channels at `GET /api/telemetry/summary` (auto-pruned after 7 days).
+
+### 7. Universal Apple App — iPhone, iPad & Apple TV (`apple/`)
+- **Single Shared SwiftUI Codebase:** `apple/` builds both **`ClearCast-iOS`** (universal iPhone + iPad with adaptive `NavigationSplitView` sidebar on iPad and tab bar on iPhone) and **`ClearCast-tvOS`** (Apple TV with Siri Remote focus navigation).
+- **Full Cloud Sync & Feature Parity:** Connects directly to your `cloud-api/` backend for Live TV (with `24/7 Channels`, unified `Nutflix` 18+ card pinned last, and 90m/30m event windows), Movies, TV Shows, server-side GIN search, AirPlay + automatic cross-provider failover (`/api/channels/:id/alternates`), telemetry heartbeats, **Copy Config to Other Devices**, and **double-layer local Adult/PIN parental override protection** (matching Android's `GroupLock` FNV-1a PIN hash).
+- **Apple Performance & Reliability Optimizations:**
+  - **O(1) Pre-Indexed Channel Buckets (`CatalogIndex.swift`):** Pre-builds `LiveCatalogIndex` (applying `groupOrder`, `hiddenGroups`, `groupNames`, `channelNames`, `channelOrder`, `24/7 Channels`, and `Nutflix` pinned last) plus `moviesByCategoryId` / `seriesByCategoryId` maps only when data changes, eliminating linear scans across 10k–50k+ streams during SwiftUI redraws.
+  - **HTTP `ETag` / `304 Not Modified` + Instant Disk Cache (`CloudApiClient.swift`, `KeychainStore.swift`):** Persists catalog snapshots in `Library/Caches/ClearCast/` so cold launches render Live TV, Movies, and TV Shows immediately while sending `If-None-Match` headers to skip redundant downloads and JSON decoding whenever the cloud catalog hasn't changed.
+  - **Memory-Bounded Image Cache (`ImageCache.swift`):** Replaces uncached SwiftUI `AsyncImage` with an `NSCache` (180 items / 32 MB RAM cap) + 50 MB disk `URLCache` (`CachedMediaImage`) for flicker-free 60/120fps scrolling of channel logos and movie posters on iPhone, iPad, and Apple TV.
+  - **Debounced Cancellable Search (`SearchView.swift`):** Debounces live typing by 300 ms and cancels stale in-flight requests automatically.
+  - **Hardware Mute Bypass & Instant Dead-Stream Failover (`PlayerView.swift`):** Configures `AVAudioSession` (`.playback` / `.moviePlayback`) so audio plays even when the iPhone silent switch is on, tightens `preferredForwardBufferDuration` to `1.2 s` for faster Live TV lock-in, and observes both `AVPlayerItem.status == .failed` (immediate dead-link failover) and `AVPlayerItemFailedToPlayToEndTime` (mid-stream drop failover).
+- **Zero Impact on Android Studio:** Gradle completely ignores `apple/`, so Android `tv` and `mobile` flavors remain untouched.
 
 ---
 
@@ -214,6 +235,26 @@ api.yourdomain.com {
    portal.cloudUrl=https://api.yourdomain.com
    ```
 2. Rebuild the app. When you log in on any TV or phone, it automatically registers the playlist in PostgreSQL (`POST /api/setup`), triggers immediate ingestion via `NOTIFY olympus_sync`, and syncs lineups, favorites, and filtered live catalogs across all your devices.
+
+---
+
+## Option C: Building & Signing for iPhone, iPad & Apple TV (`apple/`)
+
+Apple binaries (`.ipa`) must be compiled with **Xcode on macOS** (Android Studio cannot compile Swift/Apple targets). You have two paths:
+
+### Path 1 — Automatic Build via GitHub Actions (No Mac Needed)
+1. Push your repo to GitHub. The workflow in `.github/workflows/apple-build.yml` automatically runs on `macos-latest` whenever `apple/**` changes (or via **Actions → Run workflow**).
+2. It runs `swift test` on `ClearCastCoreTests`, generates `ClearCastTuner.xcodeproj` via **XcodeGen**, and uploads unsigned `.ipa` artifacts (`ClearCastTuner-iOS-iPadOS-unsigned.ipa` and `ClearCastTuner-tvOS-unsigned.ipa`).
+3. Download the `.ipa` artifact on Windows and sign/install it onto your iPhone, iPad, or Apple TV using **Sideloadly** or **AltStore** (or sign/upload to **TestFlight** with an Apple Developer account).
+
+### Path 2 — Local Build & Sign on a Mac with Xcode
+```bash
+cd clearcast-tuner/apple
+swift test                    # Run ClearCastCore unit tests
+brew install xcodegen         # One-time install
+xcodegen generate             # Generates ClearCastTuner.xcodeproj
+open ClearCastTuner.xcodeproj # Select your Signing Team, pick ClearCast-iOS or ClearCast-tvOS, and Run / Archive
+```
 
 ---
 
