@@ -8,33 +8,40 @@ A high-performance, open-source **Android TV, Android Mobile, iPhone, iPad & App
 
 ## Architecture Overview
 
-ClearCast Tuner works in **two modes**:
-1. **Standalone Mode (Zero Backend Required):** Install the Android app, enter your Xtream Codes or M3U playlist, and manage everything locally using the on-device SQLite cache (`CatalogDb`) and the built-in **LAN Web Dashboard** served directly by your TV/phone over home Wi-Fi.
-2. **Full 3-Tier Cloud Sync Mode (Optional Self-Hosted Backend):** Deploy `cloud-api/` on any VPS or home server with PostgreSQL so your catalog is ingested in the background, pre-filtered, compressed with Brotli/Gzip, and synced across all your household TVs and phones.
+ClearCast Tuner works in **two modes** across **Android (TV & Mobile)** and **Apple (iPhone, iPad & Apple TV)**:
+1. **Standalone Mode (Android · Zero Backend Required):** Install the Android `tv` or `mobile` app, enter your Xtream Codes or M3U playlist, and manage everything locally using the on-device SQLite cache (`CatalogDb`) and the built-in **LAN Web Dashboard** served directly by your TV/phone over home Wi-Fi.
+2. **Full 3-Tier Cloud Sync Mode (Android + Apple · Optional Self-Hosted Backend):** Deploy `cloud-api/` on any VPS or home server with PostgreSQL so your catalog is ingested in the background with SHA-1 diffing, pre-filtered (90m/30m live event windows), compressed with Brotli/Gzip, cached with `ETag`/`304`, and synced across all your household Android TVs, Android phones, iPhones, iPads, and Apple TVs — with double-layer parental/adult override protection and optional in-memory stream proxy ring-buffering.
 
 ```mermaid
 flowchart LR
-    subgraph Client["Tier 1 · Android TV / Mobile App"]
-        UI["Browse / Player / Search UI\n(Kotlin + ExoPlayer)"]
-        SQLite["Local SQLite Cache\n(CatalogDb + Indexed 24/7 + Event Windows)"]
+    subgraph Android["Tier 1A · Android TV & Mobile (app/)"]
+        AUI["tv & mobile Flavors\n(Kotlin + ExoPlayer 1.0s Lock-In)"]
+        SQLite["Local SQLite Cache\n(CatalogDb + Indexed 24/7 + 90m/30m Events)"]
         LAN["Embedded LAN Dashboard\n(Home Wi-Fi Only · Port 8765)"]
-        UI <--> SQLite
+        AUI <--> SQLite
         LAN <--> SQLite
     end
 
+    subgraph Apple["Tier 1B · iPhone, iPad & Apple TV (apple/)"]
+        IUI["Universal SwiftUI App\n(iPad Sidebar · iPhone/tvOS Tabs · AVKit Failover)"]
+        ICache["O(1) LiveCatalogIndex + NSCache Logos\nDisk Snapshot + Keychain + ETag/304"]
+        IUI <--> ICache
+    end
+
     subgraph VPS["Tier 2 · Docker Backend (cloud-api/)"]
-        API["olympus-cloud-api\n(Node 22 · Brotli/Gzip · ETag · LRU Cache)"]
-        Worker["olympus-ingestion-worker\n(Parallel Xtream Fetch · UNNEST Batch Upsert\nPostgreSQL Advisory Locks)"]
+        API["olympus-cloud-api\n(Node 22 · Brotli/Gzip · ETag/304 · In-RAM LRU\nMulti-Device Clone + Parental Overrides\nOpt-In Stream Proxy: 1.5 MB Ring Buffer + 12s Linger)"]
+        Worker["olympus-ingestion-worker\n(Parallel Xtream Fetch · SHA-1 Sync Diffing\nUNNEST Batch Upsert · Advisory Locks)"]
     end
 
     subgraph DB["Tier 3 · PostgreSQL"]
         PG["PostgreSQL 16+\n(GIN FTS Search · Partial Live Index\nAES-256-GCM Encrypted Logins · LISTEN/NOTIFY)"]
     end
 
-    UI -- "HTTPS /api/* (Delta Sync, Lineup, Favorites)" --> API
+    AUI -- "HTTPS /api/* (ETag, Delta Sync, Clone, Failover)" --> API
+    IUI -- "HTTPS /api/* (ETag/304, Sync, Search, Clone, Failover)" --> API
     API <--> PG
     Worker -- "LISTEN olympus_sync" --> PG
-    Worker -- "15-min background refresh" --> PG
+    Worker -- "15-min SHA-1 diffed refresh" --> PG
     API -. "Instant cache invalidation" .- PG
 ```
 
@@ -130,7 +137,7 @@ Sports and PPV IPTV providers often list hundreds of channels like `ESPN+ 16: NO
 - **Filtered M3U & XMLTV Export:** Export your cleaned, lineup-filtered live catalog (respecting hidden groups/channels, custom renames, catch-up tags, and the strict live event window) to any external player via `GET /api/export/playlist.m3u` and `GET /api/export/epg.xml`.
 - **Xtream Catch-Up / Archive Parity:** `tv_archive` and `tv_archive_duration` are ingested by the worker, synced through `/api/catalog/sync`, parsed by `LineupClient`, and exposed server-side via `GET /api/catchup/url` alongside direct on-device `CatchupUrls` playback.
 - **HDHomeRun Virtual Tuner Emulation (Opt-In):** Enable `ENABLE_HDHR=true` to expose `/discover.json`, `/lineup_status.json`, and `/lineup.json` so **Plex**, **Jellyfin**, and **Emby** can tune your filtered ClearCast lineup as a virtual HDHomeRun tuner.
-- **Shared Stream Proxy / Connection Deduplication (Opt-In):** Enable `ENABLE_STREAM_PROXY=true` to fan out a single upstream provider connection across multiple household TVs via `GET /api/proxy/stream/:channelId` (SSRF-guarded, backpressure-safe, and auto-aborts upstream the instant the last viewer disconnects; inspect active relays at `GET /api/proxy/sessions`).
+- **Shared Stream Proxy with Instant Ring-Buffer Burst & Linger (Opt-In):** Enable `ENABLE_STREAM_PROXY=true` to fan out a single upstream provider connection across multiple household TVs via `GET /api/proxy/stream/:channelId` (SSRF-guarded and backpressure-safe). Each active relay maintains a bounded **1.5 MB MPEG-TS packet-aligned ring buffer** (`PROXY_RING_BUFFER_BYTES`) and a **12-second warm linger** (`PROXY_LINGER_MS`) after the last viewer disconnects — so a second TV joining the same channel or a quick channel flip-back gets an instant burst (~150–300 ms lock-in) using **zero extra provider connections** and **no Redis required** (inspect active/lingering relays at `GET /api/proxy/sessions`).
 - **Gluetun VPN Sidecar (Opt-In):** Run `docker compose --profile vpn up -d` to launch the optional `qmcgaw/gluetun` WireGuard/VPN sidecar container configured via `.env`.
 - **Recurring DVR Series Rules & In-Progress Playback:** Sync rule-based DVR series schedules (`GET/POST/DELETE /api/dvr/rules`, `LineupClient.DvrSeriesRule`) and play in-progress (`RECORDING`) DVR files directly in `PlayerActivity`.
 - **Real-Time Stream Health & Telemetry:** `PlayerActivity` reports throttled fire-and-forget playback lock-in, bitrate, and failover failures to `POST /api/telemetry/heartbeat`; query live household sessions and flaky/dead channels at `GET /api/telemetry/summary` (auto-pruned after 7 days).

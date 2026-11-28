@@ -6,6 +6,8 @@ const activeRelays = new Map();
 const exportCache = new LRUCache({ max: 16, ttl: 60 * 1000, maxSize: 32 * 1024 * 1024, sizeCalculation: (v) => Buffer.byteLength(v, "utf8") + 64 });
 const MAX_PROXY_RELAYS = Math.max(1, Number(process.env.MAX_PROXY_RELAYS || 20));
 const MAX_CLIENTS_PER_RELAY = Math.max(1, Number(process.env.MAX_CLIENTS_PER_RELAY || 10));
+const PROXY_RING_BUFFER_BYTES = Math.max(0, Math.min(8 * 1024 * 1024, Number(process.env.PROXY_RING_BUFFER_BYTES || 1572864)));
+const PROXY_LINGER_MS = Math.max(0, Math.min(60000, Number(process.env.PROXY_LINGER_MS || 12000)));
 const HDHR_ENABLED = String(process.env.ENABLE_HDHR || "false").toLowerCase() === "true";
 const PROXY_ENABLED = String(process.env.ENABLE_STREAM_PROXY || "false").toLowerCase() === "true";
 const HDHR_DEVICE_ID = String(process.env.HDHR_DEVICE_ID || "CC202601").replace(/[^0-9A-Fa-f]/g, "").slice(0, 8) || "CC202601";
@@ -383,12 +385,41 @@ function registerDispatchRoutes(app, { db, requireDeviceAuth, liveEventWindowBou
         channelId: relay.channelId,
         clients: relay.clients.size,
         bytesOut: relay.bytesOut,
+        ringBytes: relay.ringBytes || 0,
+        lingering: Boolean(relay.lingerTimer),
         startedAt: relay.startedAt,
         uptimeSec: Math.round((Date.now() - relay.startedAt) / 1000)
       });
     }
     res.json({ ok: true, enabled: PROXY_ENABLED, sessions });
   });
+
+  function appendToRingBuffer(relay, buf) {
+    if (PROXY_RING_BUFFER_BYTES <= 0 || !buf.length) return;
+    relay.ringChunks.push(buf);
+    relay.ringBytes += buf.length;
+    while (relay.ringBytes > PROXY_RING_BUFFER_BYTES && relay.ringChunks.length > 1) {
+      const dropped = relay.ringChunks.shift();
+      relay.ringBytes -= dropped.length;
+    }
+  }
+
+  function flushRingBufferToClient(relay, clientRes) {
+    if (PROXY_RING_BUFFER_BYTES <= 0 || !relay.ringChunks.length || clientRes.writableEnded) return;
+    const combined = Buffer.concat(relay.ringChunks, relay.ringBytes);
+    let offset = 0;
+    for (let i = 0; i + 188 < combined.length && i < 2048; i++) {
+      if (combined[i] === 0x47 && combined[i + 188] === 0x47) {
+        offset = i;
+        break;
+      }
+    }
+    const burst = offset > 0 ? combined.subarray(offset) : combined;
+    if (burst.length > 0 && !clientRes.writableEnded) {
+      clientRes.write(burst);
+      relay.bytesOut += burst.length;
+    }
+  }
 
   app.get("/api/proxy/stream/:channelId", requireDeviceAuth, async (req, res) => {
     if (!PROXY_ENABLED) return res.status(403).json({ error: "Stream proxy disabled (set ENABLE_STREAM_PROXY=true)" });
@@ -425,6 +456,9 @@ function registerDispatchRoutes(app, { db, requireDeviceAuth, liveEventWindowBou
           clients: new Set(),
           controller,
           bytesOut: 0,
+          ringChunks: [],
+          ringBytes: 0,
+          lingerTimer: null,
           startedAt: Date.now()
         };
         activeRelays.set(relayKey, relay);
@@ -439,8 +473,9 @@ function registerDispatchRoutes(app, { db, requireDeviceAuth, liveEventWindowBou
             const reader = upstream.body.getReader();
             while (true) {
               const { done, value } = await reader.read();
-              if (done || relay.clients.size === 0) break;
+              if (done) break;
               const buf = Buffer.from(value);
+              appendToRingBuffer(relay, buf);
               for (const clientRes of relay.clients) {
                 if (!clientRes.writableEnded && clientRes.writableLength < 2 * 1024 * 1024) {
                   clientRes.write(buf);
@@ -450,21 +485,48 @@ function registerDispatchRoutes(app, { db, requireDeviceAuth, liveEventWindowBou
             }
           } catch (_) {
           } finally {
+            if (relay.lingerTimer) {
+              clearTimeout(relay.lingerTimer);
+              relay.lingerTimer = null;
+            }
             for (const clientRes of relay.clients) {
               if (!clientRes.writableEnded) clientRes.end();
             }
             relay.clients.clear();
+            relay.ringChunks = [];
+            relay.ringBytes = 0;
             activeRelays.delete(relayKey);
           }
         })();
+      } else {
+        if (relay.lingerTimer) {
+          clearTimeout(relay.lingerTimer);
+          relay.lingerTimer = null;
+        }
+        flushRingBufferToClient(relay, res);
       }
 
       relay.clients.add(res);
       req.on("close", () => {
         relay.clients.delete(res);
         if (relay.clients.size === 0) {
-          relay.controller.abort();
-          activeRelays.delete(relayKey);
+          if (PROXY_LINGER_MS > 0) {
+            if (relay.lingerTimer) clearTimeout(relay.lingerTimer);
+            relay.lingerTimer = setTimeout(() => {
+              relay.lingerTimer = null;
+              if (relay.clients.size === 0) {
+                relay.controller.abort();
+                relay.ringChunks = [];
+                relay.ringBytes = 0;
+                activeRelays.delete(relayKey);
+              }
+            }, PROXY_LINGER_MS);
+          } else {
+            relay.controller.abort();
+            relay.ringChunks = [];
+            relay.ringBytes = 0;
+            activeRelays.delete(relayKey);
+          }
         }
       });
     } catch (err) {
