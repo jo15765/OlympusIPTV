@@ -213,7 +213,7 @@ class EpisodesActivity : AppCompatActivity() {
         binding.markSeason.isEnabled = shown.isNotEmpty()
         adapter.submit(shown)
         val seasonIndex = numbers.indexOf(season).coerceAtLeast(0)
-        if (numbers.isNotEmpty()) binding.seasonList.scrollToPosition(seasonIndex)
+        if (numbers.isNotEmpty()) revealSeasonChip(seasonIndex)
         if (focusEpisodes && shown.isNotEmpty()) {
             val index = if (next >= 0) next else 0
             binding.episodeList.scrollToPosition(index)
@@ -247,6 +247,34 @@ class EpisodesActivity : AppCompatActivity() {
                 runCatching { app.catalogDb.watchedEpisodes(playlistId, seriesId) }.getOrDefault(emptySet())
             }
             if (!isDestroyed) showBreakdown(focusEpisodes = false)
+        }
+    }
+
+    private fun revealSeasonChip(index: Int) {
+        if (index < 0 || isDestroyed) return
+        val list = binding.seasonList
+        list.post {
+            if (isDestroyed) return@post
+            val manager = list.layoutManager as? LinearLayoutManager ?: return@post
+            manager.scrollToPositionWithOffset(index, list.paddingStart)
+            list.post {
+                if (isDestroyed) return@post
+                val child = manager.findViewByPosition(index) ?: return@post
+                val slack = (8 * resources.displayMetrics.density).toInt()
+                val overflow = child.right - (list.width - list.paddingEnd) + slack
+                if (overflow > 0) list.scrollBy(overflow, 0)
+            }
+        }
+    }
+
+    private fun episodeName(seasonNum: Int, number: Int, raw: String): String {
+        val heading = ShowNames.episodeHeading(showName, seasonNum, number, raw)
+        val code = "S${seasonNum.toString().padStart(2, '0')}-E${number.toString().padStart(2, '0')}"
+        val name = heading.removePrefix("$code - ").trim()
+        return if (name.isBlank() || name.equals(code, ignoreCase = true)) {
+            getString(R.string.fresh_episode_only, number)
+        } else {
+            name
         }
     }
 
@@ -393,17 +421,16 @@ class EpisodesActivity : AppCompatActivity() {
         inner class Holder(private val row: ItemEpisodeBinding) : RecyclerView.ViewHolder(row.root) {
             fun bind(episode: Channel, position: Int) {
                 val number = episode.number ?: (position + 1)
+                val seasonNum = episode.season ?: season
                 val marked = episode.id in watched
-                row.episodeTitle.text = ShowNames.episodeHeading(
-                    showName,
-                    episode.season ?: season,
-                    number,
-                    episode.name
-                )
+                row.episodeTitle.text = episodeName(seasonNum, number, episode.name)
+                val runtime = episode.runtime?.takeIf { it.isNotBlank() }.orEmpty()
+                val aired = episode.aired?.takeIf { it.isNotBlank() }.orEmpty()
                 val meta = listOfNotNull(
-                    episode.aired?.takeIf { it.isNotBlank() },
-                    episode.runtime?.takeIf { it.isNotBlank() }
-                ).joinToString(" · ")
+                    "S$seasonNum:E$number",
+                    runtime.takeIf { it.isNotBlank() },
+                    aired.takeIf { it.isNotBlank() }
+                ).joinToString("  ·  ")
                 row.episodeMeta.text = meta
                 row.episodeMeta.visibility = if (meta.isBlank()) View.GONE else View.VISIBLE
                 val plot = episode.blurb.orEmpty()

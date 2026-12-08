@@ -47,9 +47,11 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:clipToPadding="false"
-                android:descendantFocusability="afterDescendants"
-                android:minHeight="56dp"
-                android:nextFocusDown="@id/playNextUnwatched" />
+            android:descendantFocusability="afterDescendants"
+            android:minHeight="56dp"
+            android:nextFocusDown="@id/playNextUnwatched"
+            android:paddingStart="2dp"
+            android:paddingEnd="28dp" />
     </LinearLayout>
 
     <LinearLayout
