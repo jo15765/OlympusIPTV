@@ -286,27 +286,30 @@ internal fun BrowseActivity.setSection(next: GuideSection, moveFocus: Boolean = 
         applyChannelLayout()
         kind = if (next == GuideSection.TV) ContentKind.LIVE else ContentKind.VOD
         selectedCategoryId = PlaylistLoader.FAVORITES_ID
+        skipGuideTransition = true
+        deferProgramGuide = true
+        if (renderedSection != next || categoryAdapter.itemCount == 0) {
+            render(restoreFocus = false, reloadChannels = false)
+        }
         showGuide()
+        deferProgramGuide = false
         binding.tabLive.isSelected = next == GuideSection.TV
         binding.tabVod.isSelected = next == GuideSection.MOVIES
         binding.tabShows.isSelected = next == GuideSection.SHOWS
         rememberGuideSection(next)
-        if (renderedSection == next && loaded != null) {
-            showGuide()
-            paintHomeContinue()
+        paintHomeContinue()
+        val opened = next
+        binding.categoryList.post {
+            if (isDestroyed || section != opened) return@post
             if (binding.contentColumn.visibility == View.VISIBLE) showChannels()
-            if (moveFocus) {
-                if (landOnContinue && binding.homeContinue.visibility == View.VISIBLE) {
-                    focusHomeContinue()
-                } else {
-                    focusGroups()
-                }
-            }
-            return
         }
-        categoryAdapter.submit(emptyList(), null)
-        channelAdapter.submit(emptyList())
-        binding.groupColumn.post { render(restoreFocus = moveFocus) }
+        if (moveFocus) {
+            if (landOnContinue && binding.homeContinue.visibility == View.VISIBLE) {
+                focusHomeContinue()
+            } else {
+                focusGroups()
+            }
+        }
     }
 
 internal fun BrowseActivity.rememberGuideSection(next: GuideSection) {

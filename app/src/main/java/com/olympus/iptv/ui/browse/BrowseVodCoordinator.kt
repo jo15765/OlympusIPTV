@@ -841,18 +841,19 @@ internal fun BrowseActivity.showCatalog(fetched: LoadedPlaylist, config: LineupC
         }
         epgRepo.useXmltv(fetched.xmltvByChannel.orEmpty())
         renderedSection = null
-        if (binding.groupColumn.visibility == View.VISIBLE) {
-            render(restoreFocus = landOnGroups)
-            return
-        }
-        if (!openGuide ||
+        val stayOnHome = !openGuide ||
             panes.isDeviceVisible() ||
             panes.isAboutVisible() ||
             panes.isAdminVisible() ||
             binding.blankPane.visibility == View.VISIBLE ||
             panes.isRefreshVisible() ||
             panes.isVpnVisible()
-        ) {
+        if (binding.groupColumn.visibility == View.VISIBLE) {
+            render(restoreFocus = landOnGroups)
+            return
+        }
+        if (stayOnHome) {
+            render(restoreFocus = false, reloadChannels = false)
             return
         }
         selectedCategoryId = PlaylistLoader.FAVORITES_ID
@@ -1613,7 +1614,9 @@ internal fun BrowseActivity.refreshGroupCounts() {
                 if (!changed) return@launch
                 groupCounts = cached
                 if (!categoryAdapter.textOnly) categoryAdapter.refreshDetails()
-                if (hideEmptyGroups) render(restoreFocus = false, reloadChannels = false)
+                if (hideEmptyGroups && emptyGroupsChanged(cached)) {
+                    render(restoreFocus = false, reloadChannels = false)
+                }
                 return@launch
             }
             val counts = withContext(Dispatchers.IO) {
@@ -1637,7 +1640,20 @@ internal fun BrowseActivity.refreshGroupCounts() {
             groupCounts = counts
             if (bucket == CatalogDb.LIVE) rememberGuideCounts(saved.id, counts)
             if (!categoryAdapter.textOnly) categoryAdapter.refreshDetails()
-            if (hideEmptyGroups) render(restoreFocus = false, reloadChannels = false)
+            if (hideEmptyGroups && emptyGroupsChanged(counts)) {
+                render(restoreFocus = false, reloadChannels = false)
+            }
+        }
+    }
+
+internal fun BrowseActivity.emptyGroupsChanged(counts: Map<String, Int>): Boolean {
+        val shown = categoryAdapter.categories()
+        if (shown.isEmpty()) return true
+        return shown.any { category ->
+            category.id != PlaylistLoader.FAVORITES_ID &&
+                category.id != PlaylistLoader.FRESH_ID &&
+                category.id != PlaylistLoader.ALL_ID &&
+                (counts[category.id] ?: 0) <= 0
         }
     }
 
@@ -1653,6 +1669,7 @@ internal fun BrowseActivity.withFresh(categories: List<Category>): List<Category
 
 internal fun BrowseActivity.render(restoreFocus: Boolean = false, reloadChannels: Boolean = true) {
         val data = source ?: return
+        if (railBrowse()) categoryAdapter.textOnly = true
         val favorites = Category(
             id = PlaylistLoader.FAVORITES_ID,
             name = getString(R.string.favorites),
@@ -2237,7 +2254,7 @@ internal fun BrowseActivity.selectCategory(category: Category, immediate: Boolea
                     showChannels()
                 }
                 categoryLoad = load
-                focusHandler.postDelayed(load, 100L)
+                focusHandler.post(load)
             }
             return
         }

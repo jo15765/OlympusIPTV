@@ -583,7 +583,11 @@ internal fun BrowseActivity.showSavedGroups(
             binding.tabVod.isSelected = false
             binding.tabShows.isSelected = false
         }
-        if (binding.groupColumn.visibility == View.VISIBLE) render(restoreFocus = landOnGroups)
+        if (binding.groupColumn.visibility == View.VISIBLE) {
+            render(restoreFocus = landOnGroups)
+        } else {
+            render(restoreFocus = false, reloadChannels = false)
+        }
     }
 
 internal fun BrowseActivity.rememberGuideGroups(
@@ -2042,11 +2046,11 @@ internal fun BrowseActivity.applyGuideColumns() {
         }
         styleGuideHeader()
         applyChannelLayout()
-        if (showPrograms) {
+        if (showPrograms && !deferProgramGuide) {
             if (full) fitChannelColumn()
             ensureProgramGuide()
             if (epgReady()) epgCtl.syncChannelOffset()
-        } else if (epgReady()) {
+        } else if (!deferProgramGuide && epgReady()) {
             epgCtl.syncChannelOffset()
         }
     }

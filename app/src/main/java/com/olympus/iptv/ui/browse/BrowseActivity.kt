@@ -471,6 +471,8 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
 
     internal var skipGuideTransition = false
 
+    internal var deferProgramGuide = false
+
     internal var selectedCategoryName = ""
 
     internal var rowLongPress = false

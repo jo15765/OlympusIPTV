@@ -136,7 +136,7 @@ class CategoryAdapter(
             matchesText && matchesGenre(category, genre)
         }
         val old = items.toList()
-        if (old.isEmpty() || next.isEmpty()) {
+        if (textOnly || old.isEmpty() || next.isEmpty()) {
             items.clear()
             items.addAll(next)
             notifyDataSetChanged()
