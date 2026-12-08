@@ -15,7 +15,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import coil.load
+import coil3.load
+import coil3.request.error
+import coil3.request.placeholder
 import com.olympus.iptv.OlympusIptvApp
 import com.olympus.iptv.R
 import com.olympus.iptv.data.Channel
@@ -30,6 +32,7 @@ import com.olympus.iptv.ui.cast.CastBridge
 import com.olympus.iptv.ui.player.PlayerActivity
 import com.olympus.iptv.ui.player.SeriesPlay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,7 +67,7 @@ class MediaDetailActivity : AppCompatActivity() {
         rawName = intent.getStringExtra(EXTRA_NAME).orEmpty()
         posterUrl = intent.getStringExtra(EXTRA_LOGO)
         serviceHint = intent.getStringExtra(EXTRA_SERVICE).orEmpty()
-        preferredSeason = intent.getIntExtra(EXTRA_SEASON, 1).coerceAtLeast(1)
+        preferredSeason = intent.getIntExtra(EXTRA_SEASON, -1)
         selectedSeason = preferredSeason
 
         if (playlistId.isBlank() || itemId.isBlank()) {
@@ -85,12 +88,12 @@ class MediaDetailActivity : AppCompatActivity() {
         }
         binding.heroBackdrop.load(posterUrl)
 
-        binding.episodeCarousel.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false).apply {
-            initialPrefetchItemCount = 6
-        }
+        binding.episodeCarousel.layoutManager = LinearLayoutManager(this)
+        binding.episodeCarousel.isNestedScrollingEnabled = true
         binding.episodeCarousel.setHasFixedSize(true)
         binding.episodeCarousel.itemAnimator = null
-        binding.episodeCarousel.setItemViewCacheSize(6)
+        binding.episodeCarousel.setItemViewCacheSize(8)
+        binding.episodeCarousel.post { sizeEpisodeList() }
         binding.castCarousel.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false).apply {
             initialPrefetchItemCount = 6
         }
@@ -129,37 +132,58 @@ class MediaDetailActivity : AppCompatActivity() {
                 name = rawName,
                 streamUrl = "",
                 logoUrl = posterUrl,
-                kind = if (isSeries) ContentKind.VOD else ContentKind.VOD,
+                kind = ContentKind.VOD,
                 seriesId = if (isSeries) itemId else null
             )
+            if (isDestroyed) return@launch
             channel = loadedChannel
+            if (!loadedChannel.logoUrl.isNullOrBlank() && loadedChannel.logoUrl != posterUrl) {
+                binding.heroPoster.load(loadedChannel.logoUrl) {
+                    placeholder(R.drawable.ic_channel_placeholder)
+                    error(R.drawable.ic_channel_placeholder)
+                }
+                binding.heroBackdrop.load(loadedChannel.logoUrl)
+            }
             val favKey = Favorites.keyFor(loadedChannel, if (isSeries) Favorites.SERIES else Favorites.VOD)
+            val episodesDeferred: kotlinx.coroutines.Deferred<List<Channel>>? = if (isSeries) {
+                async(Dispatchers.IO) {
+                    val saved = app.playlistStore.session.first()?.takeIf { it.id == playlistId }
+                        ?: app.playlistStore.playlists.first().firstOrNull { it.id == playlistId }
+                    if (saved == null) emptyList() else EpisodeSequence.ordered(
+                        EpisodeSequence.load(filesDir, saved, itemId, app.appScope)
+                    )
+                }
+            } else {
+                null
+            }
+            val metaDeferred = async(Dispatchers.IO) {
+                MediaDetailMetadata.loadDetail(rawName.ifBlank { loadedChannel.name }, isSeries)
+            }
             isFavorite = withContext(Dispatchers.IO) {
                 favKey in app.playlistStore.favoriteIds(playlistId)
             }
+            if (isDestroyed) return@launch
             paintFavoriteIcon()
-
-            val meta = withContext(Dispatchers.IO) {
-                MediaDetailMetadata.loadDetail(rawName.ifBlank { loadedChannel.name }, isSeries)
+            if (episodesDeferred != null) {
+                val eps = episodesDeferred.await()
+                if (isDestroyed) return@launch
+                allEpisodes = eps
+                seasons = eps.map { it.season ?: 1 }.distinct().sorted()
+                if (seasons.isNotEmpty()) {
+                    selectedSeason = when {
+                        preferredSeason >= 0 && preferredSeason in seasons -> preferredSeason
+                        0 in seasons -> 0
+                        else -> seasons.first()
+                    }
+                    bindSeason(selectedSeason, remote = false)
+                }
             }
+            val meta = metaDeferred.await()
             if (isDestroyed) return@launch
             detail = meta
             if (meta != null) paintHeroMeta(meta)
-
-            if (isSeries) {
-                val saved = withContext(Dispatchers.IO) {
-                    app.playlistStore.session.first()?.takeIf { it.id == playlistId }
-                        ?: app.playlistStore.playlists.first().firstOrNull { it.id == playlistId }
-                }
-                if (saved != null) {
-                    val eps = EpisodeSequence.load(filesDir, saved, itemId, app.appScope)
-                    allEpisodes = EpisodeSequence.ordered(eps)
-                    seasons = allEpisodes.mapNotNull { it.season }.distinct().sorted()
-                    if (seasons.isNotEmpty()) {
-                        if (selectedSeason !in seasons) selectedSeason = seasons.first()
-                        bindSeason(selectedSeason)
-                    }
-                }
+            if (isSeries && seasons.isNotEmpty() && (meta?.tmdbId ?: 0) > 0) {
+                bindSeason(selectedSeason, remote = true)
             }
         }
     }
@@ -211,22 +235,49 @@ class MediaDetailActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun bindSeason(season: Int) {
+    private var episodeListHeight = 0
+
+    private fun sizeEpisodeList() {
+        val button = binding.seasonDropdownBtn
+        if (!button.isShown) {
+            if (binding.episodesSection.visibility == View.VISIBLE) button.post { sizeEpisodeList() }
+            return
+        }
+        val loc = IntArray(2)
+        button.getLocationInWindow(loc)
+        val pad = (24 * resources.displayMetrics.density).toInt()
+        val available = (resources.displayMetrics.heightPixels - loc[1] - button.height - pad)
+            .coerceAtLeast((280 * resources.displayMetrics.density).toInt())
+        if (episodeListHeight == available) return
+        episodeListHeight = available
+        val params = binding.episodeCarousel.layoutParams
+        params.height = available
+        binding.episodeCarousel.layoutParams = params
+    }
+
+    private suspend fun bindSeason(season: Int, remote: Boolean = true) {
         selectedSeason = season
         binding.episodesSection.visibility = View.VISIBLE
-        binding.seasonDropdownBtn.text = if (seasons.size > 1) "Season $season  ⌄" else "Season $season"
         val seasonEps = allEpisodes.filter { (it.season ?: 1) == season }
+        val countLabel = if (seasonEps.size == 1) "1 episode" else "${seasonEps.size} episodes"
+        val seasonLabel = if (season == 0) "Season 0" else "Season $season"
+        binding.seasonDropdownBtn.text = if (seasons.size > 1) {
+            "$seasonLabel  ·  $countLabel  ⌄"
+        } else {
+            "$seasonLabel  ·  $countLabel"
+        }
         val app = application as OlympusIptvApp
         val watchedIds = withContext(Dispatchers.IO) {
             app.catalogDb.watchedEpisodes(playlistId, itemId)
         }
         val tmdbId = detail?.tmdbId ?: 0
-        episodeMeta = if (tmdbId > 0) {
+        episodeMeta = if (remote && tmdbId > 0) {
             withContext(Dispatchers.IO) { MediaDetailMetadata.loadSeasonEpisodes(tmdbId, season) }
         } else {
             emptyMap()
         }
         if (isDestroyed) return
+        sizeEpisodeList()
         binding.episodeCarousel.adapter = EpisodeCarouselAdapter(
             episodes = seasonEps,
             metaByNumber = episodeMeta,
@@ -240,7 +291,12 @@ class MediaDetailActivity : AppCompatActivity() {
 
     private fun pickSeason() {
         if (seasons.size <= 1) return
-        val labels = seasons.map { "Season $it" }.toTypedArray()
+        val labels = seasons.map { number ->
+            val count = allEpisodes.count { (it.season ?: 1) == number }
+            val name = if (number == 0) "Season 0" else "Season $number"
+            val countLabel = if (count == 1) "1 episode" else "$count episodes"
+            "$name  ·  $countLabel"
+        }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Select Season")
             .setItems(labels) { _, which ->
@@ -363,6 +419,13 @@ class MediaDetailActivity : AppCompatActivity() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val v = LayoutInflater.from(parent.context).inflate(R.layout.item_emby_episode, parent, false)
+            val density = parent.resources.displayMetrics.density
+            v.layoutParams = RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (12 * density).toInt()
+            }
             return VH(v)
         }
 
@@ -374,13 +437,15 @@ class MediaDetailActivity : AppCompatActivity() {
             val eNum = ep.number ?: (position + 1)
             val info = metaByNumber[eNum]
             val cleanTitle = info?.title?.takeIf { it.isNotBlank() } ?: Titles.clean(ep.name)
-            holder.heading.text = "S$s:E$eNum - $cleanTitle"
+            val code = "S${s.toString().padStart(2, '0')}E${eNum.toString().padStart(2, '0')}"
+            holder.heading.text = "$code - $cleanTitle"
 
             val metaParts = ArrayList<String>(2)
-            info?.airDate?.takeIf { it.isNotBlank() }?.let { metaParts.add(it) }
+            info?.airDate?.takeIf { it.isNotBlank() }?.let { metaParts.add(it) } ?: ep.aired?.takeIf { it.isNotBlank() }?.let { metaParts.add(it) }
             info?.runtimeMinutes?.takeIf { it > 0 }?.let { metaParts.add("${it}m") }
+                ?: ep.runtime?.takeIf { it.isNotBlank() }?.let { metaParts.add(it) }
             holder.meta.text = metaParts.joinToString("   ")
-            holder.overview.text = info?.overview.orEmpty()
+            holder.overview.text = info?.overview?.takeIf { it.isNotBlank() } ?: ep.blurb.orEmpty()
             holder.watched.visibility = if (ep.id in watchedIds) View.VISIBLE else View.GONE
 
             val img = info?.stillUrl ?: ep.logoUrl ?: fallbackBackdrop
@@ -440,7 +505,7 @@ class MediaDetailActivity : AppCompatActivity() {
             name: String,
             logoUrl: String? = null,
             service: String = "",
-            season: Int = 1
+            season: Int = -1
         ): Intent = Intent(context, MediaDetailActivity::class.java)
             .putExtra(EXTRA_PLAYLIST_ID, playlistId)
             .putExtra(EXTRA_ITEM_ID, itemId)

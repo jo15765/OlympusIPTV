@@ -42,7 +42,9 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.ui.AspectRatioFrameLayout
-import coil.load
+import coil3.load
+import coil3.request.error
+import coil3.request.placeholder
 import com.olympus.iptv.BuildConfig
 import com.olympus.iptv.OlympusIptvApp
 import com.olympus.iptv.R
@@ -170,8 +172,6 @@ class PlayerActivity : AppCompatActivity() {
     private var catchupUrl: String? = null
     private val miniTitles = HashMap<String, String>()
     private val miniProgress = HashMap<String, Int>()
-    private var lastInputAt = android.os.SystemClock.elapsedRealtime()
-    private var idlePromptShown = false
     private var secondaryPlayer: ExoPlayer? = null
     private var seekDragging = false
     private var seekJob: Job? = null
@@ -281,7 +281,6 @@ class PlayerActivity : AppCompatActivity() {
                 )
             }
         )
-        hideHandler.postDelayed(idleWatch, 60_000L)
         binding.miniGuideLast.setOnClickListener {
             miniGuide.hide()
             toggleLastChannel()
@@ -2863,7 +2862,6 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN) noteRemoteInput()
         if (event.action == KeyEvent.ACTION_DOWN &&
             (event.keyCode == KeyEvent.KEYCODE_BACK ||
                 event.keyCode == KeyEvent.KEYCODE_ESCAPE ||
@@ -2943,32 +2941,6 @@ class PlayerActivity : AppCompatActivity() {
             }
             if (::miniGuide.isInitialized && miniGuide.isOpen()) miniGuide.refresh()
         }
-    }
-
-    private fun noteRemoteInput() {
-        lastInputAt = android.os.SystemClock.elapsedRealtime()
-        idlePromptShown = false
-    }
-
-    private val idleWatch: Runnable = Runnable {
-        if (isDestroyed) return@Runnable
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (!idlePromptShown && now - lastInputAt >= 3L * 60L * 60L * 1000L && player?.isPlaying == true) {
-            idlePromptShown = true
-            showStillWatching()
-        }
-        hideHandler.postDelayed(idleWatch, 60_000L)
-    }
-
-    private fun showStillWatching() {
-        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle(R.string.still_watching_title)
-            .setMessage(R.string.still_watching_body)
-            .setPositiveButton(R.string.still_watching_keep) { _, _ -> noteRemoteInput() }
-            .setNegativeButton(R.string.still_watching_stop) { _, _ -> finish() }
-            .create()
-        com.olympus.iptv.ui.DialogChrome.dress(dialog)
-        dialog.show()
     }
 
     private fun showPlayingActions() {

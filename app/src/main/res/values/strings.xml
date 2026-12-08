@@ -71,6 +71,9 @@
     <string name="favorites_setup_again">Favorites Setup</string>
     <string name="nav_admin">Settings</string>
     <string name="nav_library">My Library</string>
+    <string name="welcome_title">Welcome to OlympusIPTV Player</string>
+    <string name="admin_section_controls">CONTROLS</string>
+    <string name="admin_parental_detail">Lock groups and require a PIN before they open</string>
     <string name="admin_section_guide">GUIDE &amp; LINEUP</string>
     <string name="admin_section_device">DEVICE &amp; NETWORK</string>
     <string name="admin_section_maintenance">ACCOUNT &amp; MAINTENANCE</string>
@@ -289,9 +292,11 @@
     <string name="fresh_service">New to %1$s</string>
     <string name="fresh_when">%1$s · %2$s</string>
     <string name="fresh_loading">Looking up this week’s premieres…</string>
-    <string name="fresh_empty">Nothing premiering this week matched a playable title in your Movies or TV Shows library.</string>
+    <string name="fresh_empty">Nothing new releasing this week</string>
+    <string name="fresh_none_this_week">Nothing new releasing this week</string>
     <string name="fresh_season_missing">Season %1$d is not in your library yet.</string>
     <string name="fresh_episode_unavailable">That episode is not available to play yet.</string>
+    <string name="fresh_episode_only">Episode %1$d</string>
     <string name="fresh_need_key">This build has no Watchmode key, so this week’s releases cannot load.</string>
     <string name="fresh_rejected">The Watchmode key was not accepted.</string>
     <string name="fresh_failed">This week’s releases could not be loaded.</string>
@@ -481,10 +486,6 @@
     <string name="health_status">%1$s · %2$s / %3$s connections · expires %4$s · EPG %5$s</string>
     <string name="health_epg_only">EPG sync %1$s</string>
     <string name="health_never">not yet</string>
-    <string name="still_watching_title">Are you still watching?</string>
-    <string name="still_watching_body">Playback has been idle for 3 hours.</string>
-    <string name="still_watching_keep">Keep watching</string>
-    <string name="still_watching_stop">Turn off</string>
     <string name="failover_switched">Switched to %1$s</string>
     <string name="remote_no_channel">No channel matching %1$s</string>
     <string name="profile_pin_title">Profile PIN</string>

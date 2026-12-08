@@ -63,7 +63,7 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
-                android:nextFocusDown="@id/cardAdminWeb"
+                android:nextFocusDown="@id/cardAdminFavorites"
                 android:nextFocusLeft="@id/btnAdmin"
                 android:nextFocusRight="@id/cardAdminEpg"
                 android:orientation="vertical"
@@ -111,9 +111,9 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
-                android:nextFocusDown="@id/cardAdminVpn"
+                android:nextFocusDown="@id/cardAdminParental"
                 android:nextFocusLeft="@id/cardAdminRefresh"
-                android:nextFocusRight="@id/cardAdminFavorites"
+                android:nextFocusRight="@id/cardAdminEpg"
                 android:orientation="vertical"
                 android:paddingHorizontal="14dp"
                 android:paddingVertical="10dp">
@@ -148,19 +148,39 @@
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
             </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:layout_marginBottom="6dp"
+            android:letterSpacing="0.08"
+            android:text="@string/admin_section_controls"
+            android:textColor="@color/accent"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
 
             <LinearLayout
                 android:id="@+id/cardAdminFavorites"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_marginStart="10dp"
+                android:layout_marginEnd="10dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_focusable"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
-                android:nextFocusDown="@id/cardAdminAbout"
-                android:nextFocusLeft="@id/cardAdminEpg"
+                android:nextFocusDown="@id/cardAdminWeb"
+                android:nextFocusLeft="@id/btnAdmin"
+                android:nextFocusRight="@id/cardAdminParental"
+                android:nextFocusUp="@id/cardAdminRefresh"
                 android:orientation="vertical"
                 android:paddingHorizontal="14dp"
                 android:paddingVertical="10dp">
@@ -192,6 +212,54 @@
                     android:gravity="center"
                     android:maxLines="2"
                     android:text="@string/admin_favorites_detail"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/cardAdminParental"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_focusable"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:nextFocusDown="@id/cardAdminVpn"
+                android:nextFocusLeft="@id/cardAdminFavorites"
+                android:nextFocusUp="@id/cardAdminEpg"
+                android:orientation="vertical"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="10dp">
+
+                <ImageView
+                    android:layout_width="28dp"
+                    android:layout_height="28dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_lock"
+                    android:tint="@color/accent" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="@string/parental_chip"
+                    android:textColor="@color/text_primary"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="2"
+                    android:text="@string/admin_parental_detail"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -227,7 +295,7 @@
                 android:nextFocusDown="@id/cardAdminSetup"
                 android:nextFocusLeft="@id/btnAdmin"
                 android:nextFocusRight="@id/cardAdminVpn"
-                android:nextFocusUp="@id/cardAdminRefresh"
+                android:nextFocusUp="@id/cardAdminFavorites"
                 android:orientation="vertical"
                 android:paddingHorizontal="14dp"
                 android:paddingVertical="10dp">
@@ -276,7 +344,7 @@
                 android:nextFocusDown="@id/cardAdminSetup"
                 android:nextFocusLeft="@id/cardAdminWeb"
                 android:nextFocusRight="@id/cardAdminAbout"
-                android:nextFocusUp="@id/cardAdminEpg"
+                android:nextFocusUp="@id/cardAdminParental"
                 android:orientation="vertical"
                 android:paddingHorizontal="14dp"
                 android:paddingVertical="10dp">
@@ -325,7 +393,7 @@
                 android:gravity="center"
                 android:nextFocusDown="@id/cardAdminSetup"
                 android:nextFocusLeft="@id/cardAdminVpn"
-                android:nextFocusUp="@id/cardAdminFavorites"
+                android:nextFocusUp="@id/cardAdminParental"
                 android:orientation="vertical"
                 android:paddingHorizontal="14dp"
                 android:paddingVertical="10dp">

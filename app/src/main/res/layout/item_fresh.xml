@@ -1,22 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="6dp"
-    android:background="@drawable/bg_focusable"
+    android:layout_marginHorizontal="8dp"
+    android:layout_marginBottom="18dp"
     android:clickable="true"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:focusable="true"
     android:focusableInTouchMode="true"
-    android:gravity="center_horizontal"
-    android:orientation="vertical"
-    android:padding="5dp">
+    android:padding="3dp">
 
     <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="196dp"
+        android:id="@+id/freshPosterFrame"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
         android:background="@drawable/bg_poster_image"
-        android:clipToOutline="true">
+        android:clipToOutline="true"
+        android:duplicateParentState="true"
+        android:foreground="@drawable/bg_jellyfin_focus"
+        app:layout_constraintDimensionRatio="2:3"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
 
         <ImageView
             android:id="@+id/freshPoster"
@@ -29,103 +36,45 @@
         <TextView
             android:id="@+id/freshCountBadge"
             android:layout_width="wrap_content"
-            android:layout_height="24dp"
+            android:layout_height="22dp"
             android:layout_gravity="top|end"
             android:layout_margin="8dp"
             android:background="@drawable/bg_emby_count_badge"
             android:gravity="center"
-            android:minWidth="24dp"
-            android:paddingHorizontal="7dp"
+            android:minWidth="22dp"
+            android:paddingHorizontal="6dp"
             android:textColor="#FFFFFF"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:textStyle="bold"
             android:visibility="gone" />
-
-        <FrameLayout
-            android:id="@+id/freshHoverOverlay"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="#6611100E"
-            android:visibility="gone">
-
-            <ImageView
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_gravity="center"
-                android:background="@drawable/bg_circle_play"
-                android:contentDescription="@string/play"
-                android:padding="13dp"
-                android:src="@drawable/ic_play_triangle"
-                app:tint="@color/text_primary" />
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="bottom|end"
-                android:layout_margin="8dp"
-                android:orientation="horizontal">
-
-                <ImageButton
-                    android:id="@+id/btnCardWatched"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:background="@drawable/bg_circle_action"
-                    android:contentDescription="Mark watched"
-                    android:focusable="false"
-                    android:padding="7dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_check"
-                    app:tint="@color/text_primary" />
-
-                <ImageButton
-                    android:id="@+id/btnCardFavorite"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/bg_circle_action"
-                    android:contentDescription="@string/favorites"
-                    android:focusable="false"
-                    android:padding="7dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_heart_outline"
-                    app:tint="@color/text_primary" />
-
-                <ImageButton
-                    android:id="@+id/btnCardMore"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/bg_circle_action"
-                    android:contentDescription="More options"
-                    android:focusable="false"
-                    android:padding="7dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_more_dots"
-                    app:tint="@color/text_primary" />
-            </LinearLayout>
-        </FrameLayout>
     </FrameLayout>
 
     <TextView
         android:id="@+id/freshTitle"
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="8dp"
         android:ellipsize="end"
-        android:gravity="center"
-        android:maxLines="1"
+        android:gravity="center_horizontal"
+        android:maxLines="2"
+        android:minLines="2"
         android:textColor="@color/text_primary"
         android:textSize="13sp"
-        android:textStyle="bold" />
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/freshPosterFrame" />
 
     <TextView
         android:id="@+id/freshService"
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:ellipsize="end"
-        android:gravity="center"
+        android:gravity="center_horizontal"
         android:maxLines="1"
         android:textColor="@color/text_secondary"
-        android:textSize="11sp" />
-</LinearLayout>
+        android:textSize="12sp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/freshTitle" />
+</androidx.constraintlayout.widget.ConstraintLayout>

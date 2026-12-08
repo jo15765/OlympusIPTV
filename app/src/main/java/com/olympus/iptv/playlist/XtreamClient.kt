@@ -763,6 +763,22 @@ class XtreamClient(
         }
     }
 
+    suspend fun fetchXmltv(playlist: SavedPlaylist): Map<String, List<EpgProgram>> = withContext(Dispatchers.IO) {
+        val host = normalizeHost(playlist.xtreamHost.orEmpty())
+        val url = "$host/xmltv.php".toHttpUrlOrNull()?.newBuilder()
+            ?.addQueryParameter("username", playlist.xtreamUsername ?: playlist.username.orEmpty())
+            ?.addQueryParameter("password", playlist.xtreamPassword ?: playlist.password.orEmpty())
+            ?.build() ?: return@withContext emptyMap()
+        val request = Request.Builder().url(url).get().build()
+        runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use emptyMap()
+                val body = response.body ?: return@use emptyMap()
+                body.byteStream().use { XmltvParser.parse(it) }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
     suspend fun getShortEpg(
         playlist: SavedPlaylist,
         streamId: String,

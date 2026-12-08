@@ -5,8 +5,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import androidx.recyclerview.widget.RecyclerView
-import coil.load
-import coil.size.Scale
+import coil3.load
+import coil3.request.error
+import coil3.request.placeholder
+import coil3.size.Scale
 import com.olympus.iptv.R
 import com.olympus.iptv.data.Category
 import com.olympus.iptv.databinding.ItemCategoryBinding
@@ -42,6 +44,7 @@ class CategoryAdapter(
     private var genreFilter = GenreFilter.ALL
 
     var phoneListMode = false
+    var textOnly = false
 
     init {
         setHasStableIds(true)
@@ -220,6 +223,8 @@ class CategoryAdapter(
         RecyclerView.ViewHolder(binding.root) {
         private var phoneStyled = false
         private var heightPosted = false
+        private var railStyled = false
+        private var cardStyled = false
 
         private fun syncPhoneHeight(density: Float) {
             val width = binding.root.width
@@ -256,13 +261,59 @@ class CategoryAdapter(
 
         fun bind(item: Category) {
             binding.label.text = com.olympus.iptv.data.NameImages.strip(item.name)
-            binding.icon.setImageResource(icon(item))
-            binding.icon.imageTintList = android.content.res.ColorStateList.valueOf(genreTint(binding.root.context, item))
-            bindPreviews(item)
-            binding.liveBadge.visibility = if (liveGroup(item)) View.VISIBLE else View.GONE
             binding.root.isSelected = item.id == selectedId
+            val density = binding.root.resources.displayMetrics.density
+            val margins = binding.root.layoutParams as? ViewGroup.MarginLayoutParams
+            if (textOnly) {
+                binding.logoStack.visibility = View.GONE
+                binding.liveBadge.visibility = View.GONE
+                binding.detail.visibility = View.GONE
+                if (!railStyled) {
+                    railStyled = true
+                    cardStyled = false
+                    phoneStyled = false
+                    binding.label.maxLines = 1
+                    binding.label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+                    binding.label.setTypeface(null, android.graphics.Typeface.NORMAL)
+                    binding.root.setBackgroundResource(R.drawable.bg_rail_row)
+                    binding.root.scaleX = 1f
+                    binding.root.scaleY = 1f
+                }
+                if (binding.root.paddingLeft != 0 || binding.root.paddingTop != 0) {
+                    binding.root.setPadding(0, 0, 0, 0)
+                }
+                val row = (30 * density).toInt()
+                if (binding.root.minimumHeight != row) binding.root.minimumHeight = row
+                val gap = (1 * density).toInt()
+                if (margins != null && (margins.topMargin != gap || margins.leftMargin != 0)) {
+                    margins.setMargins(0, gap, 0, gap)
+                }
+                (binding.root.getChildAt(0) as? android.view.View)?.let { inner ->
+                    val h = (10 * density).toInt()
+                    val v = (3 * density).toInt()
+                    if (inner.paddingLeft != h || inner.paddingTop != v) inner.setPadding(h, v, h, v)
+                }
+            } else {
+                if (!cardStyled) {
+                    cardStyled = true
+                    railStyled = false
+                    binding.label.maxLines = 2
+                    binding.label.setTypeface(null, android.graphics.Typeface.BOLD)
+                    binding.root.setBackgroundResource(R.drawable.bg_focusable)
+                    val row = (54 * density).toInt()
+                    if (binding.root.minimumHeight != row) binding.root.minimumHeight = row
+                    val side = (6 * density).toInt()
+                    val gap = (3 * density).toInt()
+                    margins?.setMargins(side, gap, side, gap)
+                }
+                binding.logoStack.visibility = View.VISIBLE
+                binding.icon.setImageResource(icon(item))
+                binding.icon.imageTintList = android.content.res.ColorStateList.valueOf(genreTint(binding.root.context, item))
+                bindPreviews(item)
+                binding.liveBadge.visibility = if (liveGroup(item)) View.VISIBLE else View.GONE
+            }
             showDetail(item)
-            if (phoneListMode) {
+            if (phoneListMode && !textOnly) {
                 val density = binding.root.resources.displayMetrics.density
                 if (!phoneStyled) {
                     phoneStyled = true
@@ -298,7 +349,7 @@ class CategoryAdapter(
                 onHold(item)
                 true
             }
-            if (phoneListMode) {
+            if (phoneListMode && !textOnly) {
                 binding.root.onFocusChangeListener = null
                 binding.root.scaleX = 1f
                 binding.root.scaleY = 1f
@@ -307,21 +358,28 @@ class CategoryAdapter(
                 binding.detail.alpha = 1f
                 binding.icon.alpha = 1f
             } else {
-                binding.root.isSelected = binding.root.isFocused
+                val mark = { focused: Boolean -> item.id == selectedId || focused }
+                binding.root.isSelected = mark(binding.root.isFocused)
                 binding.root.setOnFocusChangeListener { _, hasFocus ->
-                    FocusMotion.animate(binding.root, hasFocus)
-                    binding.root.isSelected = hasFocus
+                    if (!textOnly) FocusMotion.animate(binding.root, hasFocus)
+                    binding.root.scaleX = 1f
+                    binding.root.scaleY = 1f
+                    binding.root.isSelected = mark(hasFocus)
                     paintFocusChrome(hasFocus)
                     if (hasFocus) {
                         onSelect(item, false)
                     }
                 }
-                FocusMotion.animate(binding.root, binding.root.isFocused)
+                if (!textOnly) FocusMotion.animate(binding.root, binding.root.isFocused)
                 paintFocusChrome(binding.root.isFocused)
             }
         }
 
         private fun paintFocusChrome(active: Boolean) {
+            if (textOnly) {
+                binding.label.alpha = 1f
+                return
+            }
             val alpha = if (active) 1f else 0.55f
             binding.label.alpha = alpha
             binding.detail.alpha = if (active) 0.95f else 0.45f
@@ -329,10 +387,14 @@ class CategoryAdapter(
         }
 
         fun showDetail(item: Category) {
+            binding.lock.visibility = if (locked(item)) View.VISIBLE else View.GONE
+            if (textOnly) {
+                binding.detail.visibility = View.GONE
+                return
+            }
             val text = detail(item)
             binding.detail.text = text
             binding.detail.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
-            binding.lock.visibility = if (locked(item)) View.VISIBLE else View.GONE
         }
 
         private fun bindPreviews(item: Category) {

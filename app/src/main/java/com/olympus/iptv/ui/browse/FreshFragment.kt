@@ -15,8 +15,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import coil.load
-import coil.size.Scale
+import coil3.load
+import coil3.request.error
+import coil3.request.placeholder
+import coil3.size.Precision
+import coil3.size.Scale
+import coil3.size.Size
+import coil3.toBitmap
 import com.olympus.iptv.OlympusIptvApp
 import com.olympus.iptv.R
 import com.olympus.iptv.data.Channel
@@ -115,13 +120,13 @@ class FreshFragment : Fragment() {
             )
             binding.freshList.nextFocusUpId = View.NO_ID
         }
-        val columns = if (com.olympus.iptv.ui.DeviceForm.isTouchPrimary(requireContext())) 2 else COLUMNS
+        val columns = posterColumns()
         binding.freshList.layoutManager = GridLayoutManager(requireContext(), columns)
         binding.freshList.adapter = adapter
         binding.freshList.itemAnimator = null
         binding.freshList.setHasFixedSize(false)
-        binding.freshList.setItemViewCacheSize(COLUMNS * 2)
-        (binding.freshList.layoutManager as GridLayoutManager).initialPrefetchItemCount = COLUMNS
+        binding.freshList.setItemViewCacheSize(columns * 2)
+        (binding.freshList.layoutManager as GridLayoutManager).initialPrefetchItemCount = columns
         binding.freshList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                 if (newState != RecyclerView.SCROLL_STATE_IDLE) return
@@ -357,7 +362,15 @@ class FreshFragment : Fragment() {
         val usable = ArrayList<CatalogDb.FreshTitle>(found.size)
         for (row in found) {
             if (row.id.isNullOrEmpty() || row.bucket.isNullOrEmpty()) continue
+            val only = arguments?.getString(EXTRA_BUCKET).orEmpty()
+            if (only.isNotEmpty() && row.bucket != only) continue
             usable.add(row)
+        }
+        if (usable.isEmpty()) {
+            rows.clear()
+            adapter.notifyDataSetChanged()
+            showStatus(R.string.fresh_none_this_week)
+            return
         }
         val same = rows.size == usable.size && rows.indices.all { rows[it] == usable[it] }
         if (!same) {
@@ -765,9 +778,9 @@ class FreshFragment : Fragment() {
         val episodes = grouped[season].orEmpty()
         episodeAdapter.submit(episodes)
         updatePrimaryPlayButton(episodes)
-        if (focusSeasons) {
-            focusSeasonChip(numbers.indexOf(season).coerceAtLeast(0))
-        }
+        val seasonIndex = numbers.indexOf(season).coerceAtLeast(0)
+        revealSeasonChip(seasonIndex)
+        if (focusSeasons) focusSeasonChip(seasonIndex)
     }
 
     private fun selectSeason(number: Int) {
@@ -788,18 +801,46 @@ class FreshFragment : Fragment() {
         if (episodes.isEmpty()) {
             binding.detailEpisodeStatus.text = getString(R.string.fresh_season_missing, number)
         }
+        if (nextIndex >= 0) revealSeasonChip(nextIndex)
         binding.detailEpisodeList.post {
             if (!viewActive() || token != seasonSwitchToken || shown == null) return@post
             if (nextIndex >= 0) {
-                binding.detailSeasonList.scrollToPosition(nextIndex)
                 binding.detailSeasonList.findViewHolderForAdapterPosition(nextIndex)?.itemView?.requestFocus()
             }
         }
     }
 
+    private fun revealSeasonChip(index: Int) {
+        if (index < 0 || !viewActive()) return
+        val list = binding.detailSeasonList
+        list.post {
+            if (!viewActive()) return@post
+            val manager = list.layoutManager as? LinearLayoutManager ?: return@post
+            manager.scrollToPositionWithOffset(index, list.paddingStart)
+            list.post {
+                if (!viewActive()) return@post
+                val child = manager.findViewByPosition(index) ?: return@post
+                val slack = (8 * resources.displayMetrics.density).toInt()
+                val overflow = child.right - (list.width - list.paddingEnd) + slack
+                if (overflow > 0) list.scrollBy(overflow, 0)
+            }
+        }
+    }
+
+    private fun episodeName(show: String, seasonNum: Int, number: Int, raw: String): String {
+        val heading = ShowNames.episodeHeading(show, seasonNum, number, raw)
+        val code = "S${seasonNum.toString().padStart(2, '0')}-E${number.toString().padStart(2, '0')}"
+        val name = heading.removePrefix("$code - ").trim()
+        return if (name.isBlank() || name.equals(code, ignoreCase = true)) {
+            getString(R.string.fresh_episode_only, number)
+        } else {
+            name
+        }
+    }
+
     private fun focusSeasonChip(index: Int) {
         if (index < 0) return
-        binding.detailSeasonList.scrollToPosition(index)
+        revealSeasonChip(index)
         binding.detailSeasonList.post {
             if (!viewActive() || binding.freshDetail.visibility != View.VISIBLE) return@post
             val holder = binding.detailSeasonList.findViewHolderForAdapterPosition(index)
@@ -867,6 +908,29 @@ class FreshFragment : Fragment() {
         }
     }
 
+    private fun bindPoster(view: ImageView, url: String?) {
+        if (url.isNullOrBlank()) {
+            view.setImageResource(R.drawable.ic_channel_placeholder)
+            return
+        }
+        val density = view.resources.displayMetrics.density
+        val width = (148 * density).toInt().coerceAtLeast(1)
+        val height = width * 3 / 2
+        view.scaleType = ImageView.ScaleType.CENTER_CROP
+        view.load(url) {
+            size(Size(width, height))
+            precision(Precision.INEXACT)
+            scale(Scale.FILL)
+            placeholder(R.drawable.ic_channel_placeholder)
+            error(R.drawable.ic_channel_placeholder)
+        }
+    }
+
+    private fun posterColumns(): Int {
+        val usable = (resources.configuration.screenWidthDp - 48).coerceAtLeast(280)
+        return (usable / 148).coerceIn(2, 7)
+    }
+
     private fun bindArt(view: ImageView, url: String?, widthDp: Int, heightDp: Int) {
         if (url.isNullOrBlank()) {
             view.setImageResource(R.drawable.ic_channel_placeholder)
@@ -881,7 +945,7 @@ class FreshFragment : Fragment() {
             error(R.drawable.ic_channel_placeholder)
             if (view === binding.detailLogo) {
                 listener(onSuccess = { _, result ->
-                    val bitmap = (result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return@listener
+                    val bitmap = result.image.toBitmap()
                     com.olympus.iptv.ui.BackdropGlow.apply(bitmap, binding.freshDetail)
                 })
             }
@@ -951,52 +1015,17 @@ class FreshFragment : Fragment() {
                 }
 
                 val badgeNum = BADGE_DIGITS.find(title.detail)?.value
-                when {
-                    !badgeNum.isNullOrBlank() -> {
-                        rowBinding.freshCountBadge.visibility = View.VISIBLE
-                        rowBinding.freshCountBadge.text = badgeNum
-                    }
-                    title.bucket == CatalogDb.SERIES -> {
-                        rowBinding.freshCountBadge.visibility = View.VISIBLE
-                        rowBinding.freshCountBadge.text = "NEW"
-                    }
-                    else -> rowBinding.freshCountBadge.visibility = View.GONE
+                if (!badgeNum.isNullOrBlank()) {
+                    rowBinding.freshCountBadge.visibility = View.VISIBLE
+                    rowBinding.freshCountBadge.text = badgeNum
+                } else {
+                    rowBinding.freshCountBadge.visibility = View.GONE
                 }
 
-                val key = if (title.bucket == CatalogDb.SERIES) "series:${title.id}" else "vod:${title.id}"
-                val isFav = key in favoriteKeys
-                rowBinding.btnCardFavorite.setImageResource(
-                    if (isFav) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline
-                )
-                rowBinding.btnCardFavorite.setOnClickListener { toggleFavorite(title) }
-                rowBinding.btnCardWatched.setOnClickListener { markWatched(title) }
-                rowBinding.btnCardMore.setOnClickListener { showDetail(title) }
-
-                bindArt(rowBinding.freshPoster, title.logoUrl, 160, 220)
-
-                val frame = rowBinding.freshPoster.parent as? View
-                val width = rowBinding.root.width
-                if (width > 0 && frame != null) {
-                    val height = (width * 1.32f).toInt().coerceAtLeast(width)
-                    if (frame.layoutParams.height != height) {
-                        frame.layoutParams.height = height
-                        frame.layoutParams = frame.layoutParams
-                    }
-                } else if (frame != null) {
-                    rowBinding.root.post {
-                        val w = rowBinding.root.width
-                        if (w <= 0) return@post
-                        val height = (w * 1.32f).toInt().coerceAtLeast(w)
-                        if (frame.layoutParams.height != height) {
-                            frame.layoutParams.height = height
-                            frame.requestLayout()
-                        }
-                    }
-                }
+                bindPoster(rowBinding.freshPoster, title.logoUrl)
 
                 val touch = com.olympus.iptv.ui.DeviceForm.isTouchPrimary(requireContext())
                 rowBinding.root.setOnFocusChangeListener { _, hasFocus ->
-                    rowBinding.freshHoverOverlay.visibility = if (hasFocus) View.VISIBLE else View.GONE
                     if (hasFocus) {
                         val pos = bindingAdapterPosition
                         if (pos != RecyclerView.NO_POSITION) listFocusPos = pos
@@ -1105,43 +1134,46 @@ class FreshFragment : Fragment() {
         inner class Holder(private val row: ItemFreshEpisodeBinding) : RecyclerView.ViewHolder(row.root) {
             fun bind(episode: Channel, position: Int) {
                 val number = episode.number ?: (position + 1)
+                val seasonNum = episode.season ?: season
                 val title = shown?.name.orEmpty()
-                row.episodeTitle.text = ShowNames.episodeHeading(
-                    title,
-                    episode.season ?: season,
-                    number,
-                    episode.name
-                )
+                row.episodeTitle.text = episodeName(title, seasonNum, number, episode.name)
                 val runtime = episode.runtime?.takeIf { it.isNotBlank() }.orEmpty()
                 row.episodeRuntimeBadge.text = runtime
                 row.episodeRuntimeBadge.visibility = if (runtime.isBlank()) View.GONE else View.VISIBLE
                 val aired = episode.aired?.takeIf { it.isNotBlank() }.orEmpty()
-                row.episodeMeta.text = aired
-                row.episodeMeta.visibility = if (aired.isBlank()) View.GONE else View.VISIBLE
+                val meta = listOfNotNull(
+                    "S$seasonNum:E$number",
+                    runtime.takeIf { it.isNotBlank() },
+                    aired.takeIf { it.isNotBlank() }
+                ).joinToString("  ·  ")
+                row.episodeMeta.text = meta
+                row.episodeMeta.visibility = if (meta.isBlank()) View.GONE else View.VISIBLE
                 val plot = episode.blurb.orEmpty()
                 row.episodePlot.text = plot
                 row.episodePlot.visibility = if (plot.isBlank()) View.GONE else View.VISIBLE
                 val art = episode.logoUrl?.takeIf { it.isNotBlank() } ?: shown?.logoUrl
                 if (row.episodeArt.tag != art) {
                     row.episodeArt.tag = art
-                    bindArt(row.episodeArt, art, 116, 66)
+                    bindArt(row.episodeArt, art, 200, 112)
                 }
-                val play = View.OnClickListener { playEpisode(episode) }
-                row.root.setOnClickListener(play)
-                row.episodePlay.setOnClickListener(play)
+                row.root.setOnClickListener { playEpisode(episode) }
             }
         }
     }
 
     companion object {
         const val EXTRA_PLAYLIST_ID = "playlist_id"
-        private const val COLUMNS = 4
         private val SEASON_ONLY = Regex("Season \\d+\\.")
         private val BADGE_DIGITS = Regex("\\d+")
 
-        fun newInstance(playlistId: String): FreshFragment =
+        const val EXTRA_BUCKET = "fresh_bucket"
+
+        fun newInstance(playlistId: String, bucket: String = ""): FreshFragment =
             FreshFragment().apply {
-                arguments = Bundle().apply { putString(EXTRA_PLAYLIST_ID, playlistId) }
+                arguments = Bundle().apply {
+                    putString(EXTRA_PLAYLIST_ID, playlistId)
+                    putString(EXTRA_BUCKET, bucket)
+                }
             }
     }
 }

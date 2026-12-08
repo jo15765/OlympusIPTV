@@ -4,10 +4,14 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import android.view.View
-import coil.Coil
-import coil.ImageLoader
-import coil.disk.DiskCache
-import coil.memory.MemoryCache
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import okio.Path.Companion.toOkioPath
 import com.olympus.iptv.data.Channel
 import com.olympus.iptv.data.LineupConfig
 import com.olympus.iptv.data.PlaylistStore
@@ -34,7 +38,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 
-class OlympusIptvApp : Application() {
+class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
     private val appErrors = CoroutineExceptionHandler { _, error ->
         AppLog.error("App", "Background work failed", error)
         if (error is OutOfMemoryError ||
@@ -472,6 +476,12 @@ class OlympusIptvApp : Application() {
         val lowRam = com.olympus.iptv.ui.DeviceForm.isLowRam(this)
         val highEndTv = com.olympus.iptv.ui.DeviceForm.isHighEndTv(this)
         com.olympus.iptv.ui.BackdropGlow.motion = !lowRam
+    }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader {
+        val touch = com.olympus.iptv.ui.DeviceForm.isTouchPrimary(this)
+        val lowRam = com.olympus.iptv.ui.DeviceForm.isLowRam(this)
+        val highEndTv = com.olympus.iptv.ui.DeviceForm.isHighEndTv(this)
         val imageBytes = when {
             lowRam -> 16L * 1024 * 1024
             highEndTv -> 80L * 1024 * 1024
@@ -483,28 +493,27 @@ class OlympusIptvApp : Application() {
             highEndTv -> 64L * 1024 * 1024
             else -> 48L * 1024 * 1024
         }
-        Coil.setImageLoader(
-            ImageLoader.Builder(this)
-                .okHttpClient { com.olympus.iptv.playlist.HttpClients.shared }
-                .crossfade(false)
-                .bitmapConfig(
-                    if (lowRam) android.graphics.Bitmap.Config.RGB_565
-                    else android.graphics.Bitmap.Config.ARGB_8888
+        return ImageLoader.Builder(this)
+            .components {
+                add(
+                    OkHttpNetworkFetcherFactory(
+                        callFactory = { com.olympus.iptv.playlist.HttpClients.shared }
+                    )
                 )
-                .respectCacheHeaders(false)
-                .memoryCache {
-                    MemoryCache.Builder(this)
-                        .maxSizeBytes(imageBytes.toInt())
-                        .build()
-                }
-                .diskCache {
-                    DiskCache.Builder()
-                        .directory(cacheDir.resolve("logos"))
-                        .maxSizeBytes(diskBytes)
-                        .build()
-                }
-                .build()
-        )
+            }
+            .crossfade(false)
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizeBytes(imageBytes)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("logos").toOkioPath())
+                    .maxSizeBytes(diskBytes)
+                    .build()
+            }
+            .build()
     }
 
     override fun onTrimMemory(level: Int) {
@@ -513,7 +522,7 @@ class OlympusIptvApp : Application() {
             runCatching { catalogDb.releaseMemory() }
             runCatching { com.olympus.iptv.portal.DashboardHost.clearGuideCache() }
             freshHold = null
-            runCatching { Coil.imageLoader(this).memoryCache?.clear() }
+            runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }
         }
     }
 }

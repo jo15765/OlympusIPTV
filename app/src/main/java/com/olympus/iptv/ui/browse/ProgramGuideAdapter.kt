@@ -1,17 +1,7 @@
 package com.olympus.iptv.ui.browse
 
 import android.content.Context
-import android.graphics.drawable.GradientDrawable
-import android.text.SpannableString
-import android.text.style.AbsoluteSizeSpan
-import android.text.style.ForegroundColorSpan
-import android.view.Gravity
-import android.view.LayoutInflater
-import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
-import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.olympus.iptv.R
 import com.olympus.iptv.data.Channel
@@ -46,6 +36,29 @@ class ProgramGuideAdapter(
         setHasStableIds(true)
     }
 
+    private var host: RecyclerView? = null
+
+    override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
+        host = recyclerView
+    }
+
+    override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        if (host == recyclerView) host = null
+    }
+
+    private fun refreshAttachedRows() {
+        val list = host ?: return
+        if (list.isComputingLayout) {
+            list.post { refreshAttachedRows() }
+            return
+        }
+        for (index in 0 until list.childCount) {
+            val holder = list.getChildViewHolder(list.getChildAt(index)) as? Holder ?: continue
+            val position = holder.bindingAdapterPosition
+            if (position in channels.indices) holder.bind(channels[position], position)
+        }
+    }
+
     private fun rebuildIndex() {
         indexById.clear()
         for (i in channels.indices) indexById.putIfAbsent(channels[i].id, i)
@@ -62,7 +75,7 @@ class ProgramGuideAdapter(
         if (next == slotPx) return false
         slotPx = next
         blockCache.clear()
-        if (channels.isNotEmpty()) notifyItemRangeChanged(0, channels.size)
+        refreshAttachedRows()
         return true
     }
     var windowStart = 0L
@@ -80,7 +93,7 @@ class ProgramGuideAdapter(
         windowStart = start
         windowEnd = end
         blockCache.clear()
-        if (channels.isNotEmpty()) notifyItemRangeChanged(0, channels.size)
+        refreshAttachedRows()
         return true
     }
 
@@ -164,13 +177,19 @@ class ProgramGuideAdapter(
 
     fun put(id: String, list: List<EpgProgram>) {
         programs[id] = list
-        indexById[id]?.let { notifyItemChanged(it) }
+        indexById[id]?.let { notifyItemChanged(it, PAYLOAD_EPG) }
     }
 
     fun columnAt(channel: Channel, time: Long): Int {
         val blocks = cachedBlocks(channel, programs[channel.id])
         val index = blocks.indexOfFirst { time >= it.program.startMillis && time < it.program.endMillis }
         return if (index >= 0) index else 0
+    }
+
+    fun columnCount(channel: Channel?): Int {
+        if (channel == null) return 0
+        val blocks = cachedBlocks(channel, programs[channel.id])
+        return if (blocks.isEmpty()) 1 else blocks.size
     }
 
     fun pxFor(time: Long): Int {
@@ -184,12 +203,11 @@ class ProgramGuideAdapter(
     }
 
     fun refreshLabelShift(list: RecyclerView): Boolean {
-        var needTall = false
         for (index in 0 until list.childCount) {
-            val holder = list.getChildViewHolder(list.getChildAt(index)) as? Holder ?: continue
-            if (holder.shiftLabels()) needTall = true
+            val row = list.getChildAt(index) as? ProgramRowView ?: continue
+            if (row.scrollX != scrollX) row.scrollTo(scrollX, 0)
         }
-        return needTall
+        return false
     }
 
     override fun getItemCount(): Int = channels.size
@@ -197,13 +215,31 @@ class ProgramGuideAdapter(
     override fun getItemViewType(position: Int): Int = VIEW_PROGRAM
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
-        val view = LayoutInflater.from(parent.context).inflate(R.layout.item_program_row, parent, false)
+        val view = ProgramRowView(parent.context)
+        view.id = R.id.programTrack
+        view.layoutParams = RecyclerView.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            rowHeight
+        )
+        view.onPlay = onPlay
+        view.onHold = onHold
+        view.onFocused = onFocus
+        view.onReveal = onScroll
         return Holder(view)
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val row = holder as? Holder ?: return
         row.bind(channels[position], position)
+    }
+
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.isEmpty()) {
+            onBindViewHolder(holder, position)
+            return
+        }
+        val row = holder as? Holder ?: return
+        if (position in channels.indices) row.bind(channels[position], position)
     }
 
     private fun dp(value: Int): Int = (value * density).toInt()
@@ -309,269 +345,73 @@ class ProgramGuideAdapter(
     private fun normalize(value: String): String =
         value.lowercase(Locale.US).replace(wordBreaks, " ").trim()
 
-    inner class Holder(view: View) : RecyclerView.ViewHolder(view) {
-        private val scroll: HorizontalScrollView = view.findViewById(R.id.programRowScroll)
-        private val track: FrameLayout = view.findViewById(R.id.programTrack)
-        private val pool = ArrayList<TextView>(24)
-
-        fun bind(channel: Channel, position: Int) {
-            val params = itemView.layoutParams
-            if (params != null && params.height != rowHeight) {
-                params.height = rowHeight
-                itemView.layoutParams = params
-            }
-            itemView.setBackgroundColor(
-                if (position % 2 == 1) 0x0FFFFFFF else android.graphics.Color.TRANSPARENT
-            )
-            val width = timelineWidth()
-            val trackParams = track.layoutParams
-            if (trackParams == null || trackParams.width != width) {
-                track.layoutParams = FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.MATCH_PARENT)
-            }
-            val loaded = programs[channel.id] ?: emptyList()
-            val blocks = cachedBlocks(channel, loaded)
-            val needed = if (blocks.isEmpty()) 1 else blocks.size
-            while (track.childCount > needed) {
-                val child = track.getChildAt(track.childCount - 1) as? TextView
-                track.removeViewAt(track.childCount - 1)
-                if (child != null) pool.add(child)
-            }
-            while (track.childCount < needed) {
-                track.addView(obtainBlock())
-            }
-            if (blocks.isEmpty()) {
-                bindBlock(
-                    view = track.getChildAt(0) as TextView,
-                    channel = channel,
-                    program = null,
-                    title = itemView.context.getString(R.string.epg_none),
-                    time = null,
+    private fun cellsFor(channel: Channel): List<ProgramRowView.Cell> {
+        val blocks = cachedBlocks(channel, programs[channel.id])
+        if (blocks.isEmpty()) {
+            return listOf(
+                ProgramRowView.Cell(
+                    title = appContext.getString(R.string.epg_none),
                     left = 0,
-                    width = width,
-                    slot = Slot(position, 0)
+                    width = timelineWidth(),
+                    kind = EpgKind.OTHER,
+                    channel = channel,
+                    program = null
                 )
-            } else {
-                val maskSports = com.olympus.iptv.data.ProFeatureStore.load(itemView.context).playback.spoilerFreeSports
-                blocks.forEachIndexed { index, block ->
-                    val rawTitle = block.program.guideTitle.ifEmpty { block.program.title }
-                    bindBlock(
-                        view = track.getChildAt(index) as TextView,
-                        channel = channel,
-                        program = block.program,
-                        title = com.olympus.iptv.data.ProFilters.maskSportsSpoilers(rawTitle, maskSports),
-                        time = null,
-                        left = block.left,
-                        width = block.width,
-                        slot = Slot(position, index)
-                    )
-                }
-            }
-            if (scroll.scrollX != scrollX) scroll.scrollTo(scrollX, 0)
-            shiftLabels()
+            )
         }
-
-        private fun obtainBlock(): TextView {
-            val recycled = if (pool.isEmpty()) null else pool.removeAt(pool.lastIndex)
-            val block = recycled ?: TextView(itemView.context).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                maxLines = 1
-                isSingleLine = true
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                marqueeRepeatLimit = -1
-                textSize = 13f
-                isFocusable = true
-                isClickable = true
-            }
-            block.translationX = 0f
-            block.maxLines = 1
-            block.isSingleLine = true
-            block.ellipsize = android.text.TextUtils.TruncateAt.END
-            block.isSelected = false
-            block.setPaddingRelative(labelPad, 0, labelPad, 0)
-            return block
-        }
-
-        fun shiftLabels(): Boolean {
-            var needTall = false
-            for (index in 0 until track.childCount) {
-                val child = track.getChildAt(index) as? TextView ?: continue
-                val layout = child.layoutParams as? FrameLayout.LayoutParams ?: continue
-                if (shiftLabel(child, layout.leftMargin, layout.width)) needTall = true
-            }
-            return needTall
-        }
-
-        private fun shiftLabel(view: TextView, left: Int, width: Int): Boolean {
-            val focused = view.hasFocus()
-            view.maxLines = 1
-            view.isSingleLine = true
-            view.ellipsize = if (focused) {
-                android.text.TextUtils.TruncateAt.MARQUEE
-            } else {
-                android.text.TextUtils.TruncateAt.END
-            }
-            view.isSelected = focused
-            view.translationX = 0f
-            if (width <= 0) {
-                view.setPaddingRelative(labelPad, 0, labelPad, 0)
-                return false
-            }
-            val visibleLeft = maxOf(left, 0)
-            val overflow = if (scrollX > visibleLeft) (scrollX - visibleLeft) else 0
-            val maxShift = (width - labelMinVisible - labelPad).coerceAtLeast(0)
-            val start = labelPad + overflow.coerceAtMost(maxShift)
-            if (view.paddingStart != start || view.paddingEnd != labelPad) {
-                view.setPaddingRelative(start, 0, labelPad, 0)
-            }
-            return false
-        }
-
-        private fun bindBlock(
-            view: TextView,
-            channel: Channel,
-            program: EpgProgram?,
-            title: String,
-            time: String?,
-            left: Int,
-            width: Int,
-            slot: Slot
-        ) {
-            val hadFocus = view.hasFocus()
-            val isChannelFallback = program != null && isChannelFiller(program.title, com.olympus.iptv.data.NameStrip.shown(channel.name, channel.groupTitle))
-            val kind = if (program != null && !isChannelFallback) EpgProgramStyle.kind(program, channel) else EpgKind.OTHER
-            view.tag = slot
-            view.background = backgroundFor(kind, focused = false)
-            view.setTextColor(primary)
-            val catchupPast = program != null &&
-                program.endMillis < System.currentTimeMillis() &&
-                channel.supportsCatchup()
-            view.text = label(sportsTitle(title, channel, program), time, kind, false, catchupPast, plain = !time.isNullOrBlank())
-            val layout = view.layoutParams as? FrameLayout.LayoutParams
-                ?: FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.MATCH_PARENT)
-            layout.width = width
-            layout.height = ViewGroup.LayoutParams.MATCH_PARENT
-            layout.leftMargin = left
-            layout.topMargin = dp(6)
-            layout.bottomMargin = dp(6)
-            view.layoutParams = layout
-            shiftLabel(view, left, width)
-            view.setOnClickListener { onPlay(channel, program) }
-            view.setOnLongClickListener {
-                onHold(channel, program)
-                true
-            }
-            view.setOnFocusChangeListener { _, hasFocus ->
-                view.background = backgroundFor(kind, hasFocus)
-                view.setTextColor(if (hasFocus) ink else primary)
-                view.text = label(sportsTitle(title, channel, program), time, kind, hasFocus, catchupPast, plain = !time.isNullOrBlank())
-                view.ellipsize = if (hasFocus) {
-                    android.text.TextUtils.TruncateAt.MARQUEE
-                } else {
-                    android.text.TextUtils.TruncateAt.END
-                }
-                view.isSelected = hasFocus
-                if (hasFocus) {
-                    reveal(view)
-                    onFocus(channel, program)
-                }
-            }
-            if (hadFocus) {
-                view.background = backgroundFor(kind, true)
-                view.setTextColor(ink)
-                view.text = label(sportsTitle(title, channel, program), time, kind, true, catchupPast, plain = !time.isNullOrBlank())
-                view.ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
-                view.isSelected = true
-            }
-        }
-
-        private fun sportsTitle(title: String, channel: Channel, program: EpgProgram?): String {
-            val clean = com.olympus.iptv.data.NameStrip.shown(title, channel.groupTitle)
-                .trim(' ', ':', '|', '-', '–', '—')
-                .ifBlank { title.trim(' ', ':', '|', '-', '–', '—') }
-            if (program == null) return clean
-            if (program.guideTitle.isNotEmpty()) {
-                val stripped = program.guideTitle.replace(LIVE_EVENT_PREFIX, "")
-                return com.olympus.iptv.data.NameStrip.shown(stripped, channel.groupTitle)
-                    .trim(' ', ':', '|', '-', '–', '—')
-                    .ifBlank { stripped.trim(' ', ':', '|', '-', '–', '—') }
-            }
-            return clean
-        }
-
-        private fun label(
-            title: String,
-            time: String?,
-            kind: EpgKind,
-            focused: Boolean,
-            catchupPast: Boolean = false,
-            plain: Boolean = false
-        ): CharSequence {
+        val maskSports = com.olympus.iptv.data.ProFeatureStore.load(appContext).playback.spoilerFreeSports
+        return blocks.map { block ->
+            val rawTitle = block.program.guideTitle.ifEmpty { block.program.title }
+            val masked = com.olympus.iptv.data.ProFilters.maskSportsSpoilers(rawTitle, maskSports)
+            val shown = sportsTitle(masked, channel, block.program)
+            val filler = isChannelFiller(
+                block.program.title,
+                com.olympus.iptv.data.NameStrip.shown(channel.name, channel.groupTitle)
+            )
+            val kind = if (filler) EpgKind.OTHER else EpgProgramStyle.kind(block.program, channel)
+            val catchup = block.program.endMillis < System.currentTimeMillis() && channel.supportsCatchup()
             val pill = EpgProgramStyle.pill(kind)
             val headline = buildString {
-                if (catchupPast) append("↺ ")
-                append(title)
-                if (pill != null) append(" · ").append(pill.uppercase(Locale.US))
+                if (catchup) append("\u21ba ")
+                append(shown)
+                if (pill != null) append(" \u00b7 ").append(pill.uppercase(Locale.US))
             }
-            if (time.isNullOrBlank()) {
-                if (pill == null) return headline
-                val span = SpannableString(headline)
-                val tagStart = headline.length - pill.length
-                span.setSpan(AbsoluteSizeSpan(11, true), tagStart, headline.length, 0)
-                span.setSpan(
-                    ForegroundColorSpan(if (focused) ink else EpgProgramStyle.stroke(itemView.context, kind, false)),
-                    tagStart,
-                    headline.length,
-                    0
-                )
-                return span
-            }
-            if (plain) return "$headline\n$time"
-            val text = SpannableString("$headline\n$time")
-            val start = headline.length + 1
-            text.setSpan(AbsoluteSizeSpan(12, true), start, text.length, 0)
-            text.setSpan(
-                ForegroundColorSpan(if (focused) ink else secondary),
-                start,
-                text.length,
-                0
-            )
-            if (pill != null) {
-                val tagStart = headline.length - pill.length
-                text.setSpan(AbsoluteSizeSpan(11, true), tagStart, headline.length, 0)
-                text.setSpan(
-                    ForegroundColorSpan(if (focused) ink else EpgProgramStyle.stroke(itemView.context, kind, false)),
-                    tagStart,
-                    headline.length,
-                    0
-                )
-            }
-            return text
+            ProgramRowView.Cell(headline, block.left, block.width, kind, channel, block.program)
         }
+    }
 
-        private fun backgroundFor(kind: EpgKind, focused: Boolean): GradientDrawable {
-            return GradientDrawable().apply {
-                cornerRadius = 8f * density
-                setColor(EpgProgramStyle.fill(itemView.context, kind, focused))
-                setStroke(dp(1), EpgProgramStyle.stroke(itemView.context, kind, focused))
-            }
+    private fun sportsTitle(title: String, channel: Channel, program: EpgProgram?): String {
+        val clean = com.olympus.iptv.data.NameStrip.shown(title, channel.groupTitle)
+            .trim(' ', ':', '|', '-', '\u2013', '\u2014')
+            .ifBlank { title.trim(' ', ':', '|', '-', '\u2013', '\u2014') }
+        if (program == null) return clean
+        if (program.guideTitle.isNotEmpty()) {
+            val stripped = program.guideTitle.replace(LIVE_EVENT_PREFIX, "")
+            return com.olympus.iptv.data.NameStrip.shown(stripped, channel.groupTitle)
+                .trim(' ', ':', '|', '-', '\u2013', '\u2014')
+                .ifBlank { stripped.trim(' ', ':', '|', '-', '\u2013', '\u2014') }
         }
+        return clean
+    }
 
-        private fun reveal(target: View) {
-            val width = scroll.width
-            if (width <= 0) return
-            val left = target.left
-            val right = target.right
-            val shownLeft = scroll.scrollX
-            val shownRight = shownLeft + width
-            val pad = dp(16)
-            val next = when {
-                left >= shownLeft && right <= shownRight -> shownLeft
-                left < shownLeft -> (left - pad).coerceAtLeast(0)
-                right > shownRight && right - left >= width -> (left - pad).coerceAtLeast(0)
-                right > shownRight -> (right - width + pad).coerceAtLeast(0)
-                else -> shownLeft
+    inner class Holder(private val row: ProgramRowView) : RecyclerView.ViewHolder(row) {
+        fun bind(channel: Channel, position: Int) {
+            val params = itemView.layoutParams
+            if (params != null && (params.height != rowHeight || itemView.minimumHeight != rowHeight)) {
+                params.height = rowHeight
+                itemView.minimumHeight = rowHeight
+                itemView.layoutParams = params
             }
-            if (next != shownLeft) onScroll(next)
+            row.striped = position % 2 == 1
+            val cells = cellsFor(channel)
+            val kept = (row.tag as? Slot)?.takeIf { row.hasFocus() && it.row == position }?.column
+                ?: row.focusedColumn
+            row.rowIndex = position
+            row.cells = cells
+            row.focusedColumn = kept.coerceIn(0, cells.lastIndex)
+            row.tag = Slot(position, row.focusedColumn)
+            if (row.scrollX != scrollX) row.scrollTo(scrollX, 0)
+            (row.parent as? android.view.View)?.invalidate()
         }
     }
 
@@ -579,6 +419,7 @@ class ProgramGuideAdapter(
 
     companion object {
         const val VIEW_PROGRAM = 20
+        const val PAYLOAD_EPG = "epg"
         private val LIVE_EVENT_PREFIX = Regex("""(?i)^LIVE EVENT(?:\s*·\s*\d+m\s+left)?\s*(?:·\s*)?""")
         private val wordBreaks = Regex("[^a-z0-9]+")
         private val fillerWords = setOf(

@@ -192,6 +192,8 @@ internal fun BrowseActivity.tightenNavRail() {
             binding.tabShows,
             binding.btnLibrary,
             binding.btnRecord,
+            binding.navQueue,
+            binding.navRemind,
             binding.btnAdmin,
             binding.refreshLine
         )
@@ -221,7 +223,34 @@ internal fun BrowseActivity.tightenNavRail() {
         binding.navRail.layoutParams = params
     }
 
-internal fun BrowseActivity.openSection(next: GuideSection) {
+internal fun BrowseActivity.railBrowse(): Boolean =
+        !(touchPrimary && com.olympus.iptv.ui.DeviceForm.isCompact(this))
+
+internal fun BrowseActivity.openFresh(sectionNow: GuideSection) {
+        val saved = playlist ?: return
+        val bucket = when (sectionNow) {
+            GuideSection.TV -> com.olympus.iptv.playlist.CatalogDb.LIVE
+            GuideSection.MOVIES -> com.olympus.iptv.playlist.CatalogDb.VOD
+            GuideSection.SHOWS -> com.olympus.iptv.playlist.CatalogDb.SERIES
+        }
+        startActivity(LibraryActivity.intent(this, saved.id, tab = 1, bucket = bucket))
+    }
+
+internal fun BrowseActivity.openSection(next: GuideSection, moveFocus: Boolean = true) {
+        if (railBrowse()) {
+            val showing = next == section &&
+                guideMenu == GuideMenu.CHANNELS &&
+                binding.groupColumn.visibility == View.VISIBLE
+            if (showing) {
+                if (moveFocus) {
+                    armGroupFocus()
+                    focusGroups()
+                }
+                return
+            }
+            setSection(next, moveFocus)
+            return
+        }
         if (next == section && binding.groupColumn.visibility == View.VISIBLE && guideMenu == GuideMenu.GROUPS) {
             armGroupFocus()
             focusGroups()
@@ -230,12 +259,12 @@ internal fun BrowseActivity.openSection(next: GuideSection) {
         setSection(next)
     }
 
-internal fun BrowseActivity.setSection(next: GuideSection) {
+internal fun BrowseActivity.setSection(next: GuideSection, moveFocus: Boolean = true) {
         if (next != GuideSection.TV) ensureSavedBuckets(false)
         landOnOpened = false
-        guideMenu = GuideMenu.GROUPS
-        previousMenu = GuideMenu.GROUPS
-        armGroupFocus()
+        guideMenu = if (railBrowse()) GuideMenu.CHANNELS else GuideMenu.GROUPS
+        previousMenu = guideMenu
+        if (moveFocus) armGroupFocus() else landOnGroups = false
 
         landOnContinue = next != GuideSection.TV
         section = next
@@ -248,7 +277,7 @@ internal fun BrowseActivity.setSection(next: GuideSection) {
             paintGroupGenreChips()
         }
         (binding.categoryList.layoutManager as? androidx.recyclerview.widget.GridLayoutManager)?.let { glm ->
-            val targetSpan = com.olympus.iptv.ui.DeviceForm.categoryColumns(this)
+            val targetSpan = if (railBrowse()) 1 else com.olympus.iptv.ui.DeviceForm.categoryColumns(this)
             if (glm.spanCount != targetSpan) {
                 glm.spanCount = targetSpan
                 binding.categoryList.recycledViewPool.clear()
@@ -265,16 +294,19 @@ internal fun BrowseActivity.setSection(next: GuideSection) {
         if (renderedSection == next && loaded != null) {
             showGuide()
             paintHomeContinue()
-            if (landOnContinue && binding.homeContinue.visibility == View.VISIBLE) {
-                focusHomeContinue()
-            } else {
-                focusGroups()
+            if (binding.contentColumn.visibility == View.VISIBLE) showChannels()
+            if (moveFocus) {
+                if (landOnContinue && binding.homeContinue.visibility == View.VISIBLE) {
+                    focusHomeContinue()
+                } else {
+                    focusGroups()
+                }
             }
             return
         }
         categoryAdapter.submit(emptyList(), null)
         channelAdapter.submit(emptyList())
-        binding.groupColumn.post { render(restoreFocus = true) }
+        binding.groupColumn.post { render(restoreFocus = moveFocus) }
     }
 
 internal fun BrowseActivity.rememberGuideSection(next: GuideSection) {
@@ -668,6 +700,11 @@ internal fun BrowseActivity.focusIsIn(root: View): Boolean {
     }
 
 internal fun BrowseActivity.setupMobileChrome() {
+        if (railBrowse()) {
+            binding.mobileTopBar.visibility = View.GONE
+            binding.mobileBottomTabs.visibility = View.GONE
+            return
+        }
         binding.mobileTopBar.visibility = View.VISIBLE
         binding.mobileBottomTabs.visibility = View.VISIBLE
         binding.mobileSectionRow.visibility = View.GONE
@@ -913,7 +950,7 @@ internal fun BrowseActivity.focusOpenedGuide() {
             openFocusTries = 0
             return
         }
-        if (section == GuideSection.TV && touchPrimary) {
+        if (section == GuideSection.TV && touchPrimary && !railBrowse()) {
             if (binding.contentColumn.visibility != View.VISIBLE) {
                 retryOpenedFocus()
                 return
@@ -983,6 +1020,7 @@ internal fun BrowseActivity.focusCurrentProgram(row: Int) {
             scrollProgramGuide(0)
             syncProgramRowHeight()
             focusProgram(safe, programAdapter.columnAt(channel, now))
+            queuePreview(channel)
         }
     }
 
@@ -1046,17 +1084,15 @@ internal fun BrowseActivity.focusProgram(row: Int, column: Int, retry: Boolean =
         binding.programList.post {
             guideScrollSync = false
             val track = binding.programList.findViewHolderForAdapterPosition(safeRow)
-                ?.itemView
-                ?.findViewById<android.widget.FrameLayout>(R.id.programTrack)
-            if (track == null || track.childCount == 0) {
+                ?.itemView as? ProgramRowView
+            if (track == null || track.columnCount == 0) {
                 if ((retry || landOnOpened) && openFocusTries < 40) {
                     openFocusTries++
                     binding.programList.post { focusProgram(safeRow, column, false) }
                 }
                 return@post
             }
-            val target = track.getChildAt(column.coerceIn(0, track.childCount - 1))
-            if (!target.requestFocus() || !target.hasFocus()) {
+            if (!track.focusColumn(column) || !track.hasFocus()) {
                 if ((retry || landOnOpened) && openFocusTries < 40) {
                     openFocusTries++
                     binding.programList.post { focusProgram(safeRow, column, false) }
@@ -1102,19 +1138,18 @@ internal fun BrowseActivity.navItems(): List<View> = listOf(
         binding.tabLive,
         binding.tabVod,
         binding.tabShows,
+        binding.btnLibrary,
         binding.btnRecord,
-        binding.btnAdmin,
-        binding.btnAbout
+        binding.navQueue,
+        binding.navRemind,
+        binding.btnAdmin
     )
 
 internal fun BrowseActivity.focusNav(direction: Int) {
-        val items = navItems().filter { it.visibility == View.VISIBLE }
+        val items = navItems().filter { it.visibility == View.VISIBLE && it.isFocusable }
         val index = items.indexOf(currentFocus)
         val next = if (index < 0) 0 else index + direction
-        if (next in items.indices) {
-            items[next].requestFocus()
-            if (touchPrimary) activateNavItem(items[next])
-        }
+        if (next in items.indices) items[next].requestFocus()
     }
 
 internal fun BrowseActivity.activateNavItem(item: View) {

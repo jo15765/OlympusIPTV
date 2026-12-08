@@ -35,7 +35,7 @@ class LibraryActivity : AppCompatActivity(), LibraryHost {
         }
         if (savedInstanceState == null) {
             val queue = QueueFragment.newInstance(playlistId)
-            val fresh = FreshFragment.newInstance(playlistId)
+            val fresh = FreshFragment.newInstance(playlistId, intent.getStringExtra(EXTRA_BUCKET).orEmpty())
             val reminders = RemindersFragment.newInstance()
             supportFragmentManager.beginTransaction()
                 .add(R.id.libraryHost, queue, TAGS[0])
@@ -52,12 +52,16 @@ class LibraryActivity : AppCompatActivity(), LibraryHost {
         listOf(binding.pillQueue, binding.pillFresh, binding.pillReminders, binding.libraryBack)
             .forEach { FocusMotion.bind(it, enabled = !com.olympus.iptv.ui.DeviceForm.isTouchPrimary(this)) }
         val start = savedInstanceState?.getInt(STATE_TAB) ?: intent.getIntExtra(EXTRA_TAB, 0)
+        if (intent.getStringExtra(EXTRA_BUCKET).orEmpty().isNotEmpty()) {
+            binding.libraryHeader.visibility = android.view.View.GONE
+            binding.libraryPills.visibility = android.view.View.GONE
+        }
         showTab(start)
         binding.libraryHost.post {
             if (tab == 1) {
                 val focused = (supportFragmentManager.findFragmentByTag(TAGS[1]) as? FreshFragment)
                     ?.focusFirstCard() == true
-                if (!focused) focusPill()
+                if (!focused && binding.libraryPills.visibility == android.view.View.VISIBLE) focusPill()
             } else {
                 focusPill()
             }
@@ -130,12 +134,14 @@ class LibraryActivity : AppCompatActivity(), LibraryHost {
     companion object {
         private const val EXTRA_PLAYLIST_ID = "playlist_id"
         private const val EXTRA_TAB = "library_tab_start"
+        private const val EXTRA_BUCKET = "library_fresh_bucket"
         private const val STATE_TAB = "library_tab"
         private val TAGS = arrayOf("library_queue", "library_fresh", "library_reminders")
 
-        fun intent(context: Context, playlistId: String, tab: Int = 0): Intent =
+        fun intent(context: Context, playlistId: String, tab: Int = 0, bucket: String = ""): Intent =
             Intent(context, LibraryActivity::class.java)
                 .putExtra(EXTRA_PLAYLIST_ID, playlistId)
                 .putExtra(EXTRA_TAB, tab)
+                .putExtra(EXTRA_BUCKET, bucket)
     }
 }

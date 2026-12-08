@@ -14,7 +14,7 @@ import androidx.lifecycle.lifecycleScope
 
 internal fun BrowseActivity.glowFrom(url: String?) {
     if (url.isNullOrBlank()) return
-    val request = coil.request.ImageRequest.Builder(this)
+    val request = coil3.request.ImageRequest.Builder(this)
         .data(url)
         .size(com.olympus.iptv.ui.BackdropGlow.THUMB_W, com.olympus.iptv.ui.BackdropGlow.THUMB_H)
         .target { drawable ->
@@ -22,7 +22,7 @@ internal fun BrowseActivity.glowFrom(url: String?) {
             com.olympus.iptv.ui.BackdropGlow.apply(bitmap, binding.guideShell)
         }
         .build()
-    coil.Coil.imageLoader(this).enqueue(request)
+    coil3.SingletonImageLoader.get(this).enqueue(request)
 }
 
 internal fun BrowseActivity.showChannelDetail(channel: Channel) {

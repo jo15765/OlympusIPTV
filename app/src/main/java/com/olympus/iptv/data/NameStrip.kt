@@ -89,8 +89,13 @@ object NameStrip {
         val suffixWords: List<String>
     )
 
+    fun hasShown(name: String): Boolean = name.isBlank() || shown.containsKey(name)
+
     fun prepare(names: Collection<String>) {
-        for (name in names) shown(name)
+        for (name in names) {
+            if (shown.containsKey(name)) continue
+            shown(name)
+        }
     }
 
     fun sanitizeRaw(raw: String): String {

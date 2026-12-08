@@ -4,7 +4,7 @@ import android.view.View
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.exoplayer.ExoPlayer
-import coil.load
+import coil3.load
 import com.olympus.iptv.OlympusIptvApp
 import com.olympus.iptv.R
 import com.olympus.iptv.data.Channel

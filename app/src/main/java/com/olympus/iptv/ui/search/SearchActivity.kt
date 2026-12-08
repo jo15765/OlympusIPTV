@@ -32,8 +32,7 @@ import com.olympus.iptv.databinding.ActivitySearchBinding
 import com.olympus.iptv.playlist.CatalogDb
 import com.olympus.iptv.playlist.CountryIndex
 import com.olympus.iptv.playlist.LineupClient
-import com.olympus.iptv.playlist.EpisodeSequence
-import com.olympus.iptv.ui.player.SeriesPlay
+import com.olympus.iptv.ui.browse.MediaDetailActivity
 import com.olympus.iptv.ui.SoftKeyboard
 import com.olympus.iptv.ui.player.PlayerActivity
 import kotlinx.coroutines.Dispatchers
@@ -538,14 +537,10 @@ class SearchActivity : AppCompatActivity() {
                     val movies = async { libraryMatches(app, CatalogDb.VOD, query) { it.seriesId.isNullOrBlank() } }
                     val shows = async {
                         val primary = libraryMatches(app, CatalogDb.SERIES, query) { true }
-                        if (primary.size >= PER_SECTION) {
+                        if (primary.isNotEmpty()) {
                             primary
                         } else {
-                            val seenIds = primary.mapTo(HashSet()) { it.seriesId ?: it.id }
-                            val fromVod = libraryMatches(app, CatalogDb.VOD, query) {
-                                !it.seriesId.isNullOrBlank() && seenIds.add(it.seriesId)
-                            }
-                            (primary + fromVod).take(PER_SECTION)
+                            libraryMatches(app, CatalogDb.VOD, query) { !it.seriesId.isNullOrBlank() }
                         }
                     }
                     Triple(live.await(), movies.await(), shows.await())
@@ -650,20 +645,22 @@ class SearchActivity : AppCompatActivity() {
     }
 
     private fun play(channel: Channel, index: Int, queue: List<Channel>) {
-        if (!channel.seriesId.isNullOrBlank() && channel.streamUrl.isBlank()) {
-            val seriesId = channel.seriesId
-            lifecycleScope.launch {
-                val saved = (application as OlympusIptvApp).playlistStore.session.first() ?: return@launch
-                val app = application as OlympusIptvApp
-                val episodes = EpisodeSequence.load(filesDir, saved, seriesId, app.appScope)
-                if (episodes.isEmpty()) return@launch
-                val spot = withContext(Dispatchers.IO) {
-                    app.playlistStore.recent(saved.id).firstOrNull { it.seriesId == seriesId && it.canResume() }
-                }
-                val ordered = EpisodeSequence.ordered(episodes)
-                val episode = ordered.firstOrNull { it.id == spot?.channelId } ?: ordered.first()
-                SeriesPlay.open(this@SearchActivity, saved.id, ordered, episode)
-            }
+        val series = !channel.seriesId.isNullOrBlank()
+        val movie = !series && channel.kind == ContentKind.VOD
+        val savedId = playlistId ?: (application as OlympusIptvApp).guidePlaylistId
+        if ((series || movie) && !savedId.isNullOrBlank()) {
+            startActivity(
+                MediaDetailActivity.intent(
+                    this,
+                    playlistId = savedId,
+                    itemId = if (series) channel.seriesId!! else channel.id,
+                    bucket = if (series) CatalogDb.SERIES else CatalogDb.VOD,
+                    name = channel.name,
+                    logoUrl = channel.logoUrl,
+                    service = channel.groupTitle.orEmpty(),
+                    season = if (series) channel.season ?: -1 else -1
+                )
+            )
             return
         }
         openPlayer(channel, index, queue)

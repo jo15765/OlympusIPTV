@@ -2,7 +2,7 @@ package com.olympus.iptv.playlist
 
 import android.content.Context
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.olympus.iptv.data.Channel
 import org.json.JSONObject
 import java.io.File
@@ -62,11 +62,8 @@ object StreamHeaders {
     ): DataSource.Factory {
         return DataSource.Factory {
             val pair = lookup(context, playlistId(), channel())
-            val factory = DefaultHttpDataSource.Factory()
+            val factory = OkHttpDataSource.Factory(HttpClients.stream)
                 .setUserAgent(pair.userAgent?.ifBlank { null } ?: "Olympus-IPTV")
-                .setConnectTimeoutMs(10_000)
-                .setReadTimeoutMs(15_000)
-                .setAllowCrossProtocolRedirects(true)
             val referer = pair.referer
             if (!referer.isNullOrBlank()) {
                 factory.setDefaultRequestProperties(mapOf("Referer" to referer))

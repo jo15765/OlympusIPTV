@@ -135,7 +135,10 @@ internal fun BrowseActivity.refreshUnhealthy() {
 
 internal fun BrowseActivity.rememberEpg(channelId: String, epg: EpgNowNext) {
         epgCache[channelId] = epg
-        if (section == GuideSection.TV && groupSampleIds.values.any { channelId in it }) {
+        if (!categoryAdapter.textOnly &&
+            section == GuideSection.TV &&
+            groupSampleIds.values.any { channelId in it }
+        ) {
             categoryAdapter.refreshDetails()
         }
         if (epgCache.size <= EPG_CACHE_CAP) return
@@ -149,7 +152,7 @@ internal fun BrowseActivity.wireLazyPanes() {
             if (touchPrimary) {
                 listOf(
                     admin.cardAdminRefresh, admin.cardAdminWeb, admin.cardAdminEpg, admin.cardAdminVpn,
-                    admin.cardAdminAbout, admin.cardAdminFavorites, admin.cardAdminSetup
+                    admin.cardAdminAbout, admin.cardAdminFavorites, admin.cardAdminParental, admin.cardAdminSetup
                 ).forEach { card -> card.isFocusableInTouchMode = false }
             }
             admin.cardAdminRefresh.setOnClickListener {
@@ -164,6 +167,10 @@ internal fun BrowseActivity.wireLazyPanes() {
             admin.cardAdminVpn.setOnClickListener { showVpnPane() }
             admin.cardAdminAbout.setOnClickListener { showAboutPane(fromAdmin = true) }
             admin.cardAdminFavorites.setOnClickListener { openFavoritesSetup() }
+            admin.cardAdminParental.setOnClickListener {
+                val saved = playlist ?: return@setOnClickListener
+                showTool(ParentalFragment.newInstance(saved.id))
+            }
             admin.cardAdminSetup.setOnClickListener { showAdminTools() }
             admin.adminToolsBack.setOnClickListener { showAdminPane(admin.cardAdminSetup) }
             admin.btnMagicCleanup.setOnClickListener { runMagicCleanup() }
@@ -269,10 +276,22 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
             touchPrimary = touchPrimary,
             epgNowTitle = { epgCache[it]?.now?.title },
             focusAllowsPreview = {
-                focusIsIn(binding.channelList) || focusIsIn(binding.programPane)
+                binding.previewCard.visibility == View.VISIBLE ||
+                    focusIsIn(binding.channelList) ||
+                    focusIsIn(binding.programPane)
             },
-            focusedChannelId = { focusedChannel?.id }
+            focusedChannelId = { focusedChannel?.id },
+            allowPlayback = {
+                !touchPrimary || binding.previewCard.visibility == View.VISIBLE
+            }
         )
+        window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, newFocus ->
+            val watching = newFocus != null &&
+                (focusIsIn(binding.channelList) || focusIsIn(binding.programPane))
+            val guidePreview = binding.previewCard.visibility == View.VISIBLE &&
+                guideMenu == GuideMenu.PROGRAMS
+            if (!watching && !guidePreview) previewCtl.pause()
+        }
         epgCtl = BrowseEpgController(
             activity = this,
             binding = binding,
@@ -317,15 +336,33 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
                 (application as OlympusIptvApp).playlistStore.pipSwipeHome()
             }
         }
+        val guideRepaintObserver = object : androidx.recyclerview.widget.RecyclerView.AdapterDataObserver() {
+            override fun onChanged() = scheduleGuideRealign()
+            override fun onItemRangeChanged(positionStart: Int, itemCount: Int) = scheduleGuideRealign()
+            override fun onItemRangeChanged(positionStart: Int, itemCount: Int, payload: Any?) {
+                if (payload == null) scheduleGuideRealign()
+            }
+            override fun onItemRangeInserted(positionStart: Int, itemCount: Int) = scheduleGuideRealign()
+            override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) = scheduleGuideRealign()
+            override fun onItemRangeMoved(fromPosition: Int, toPosition: Int, itemCount: Int) = scheduleGuideRealign()
+        }
+        channelAdapter.registerAdapterDataObserver(guideRepaintObserver)
+        programAdapter.registerAdapterDataObserver(guideRepaintObserver)
         binding.channelList.addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: androidx.recyclerview.widget.RecyclerView, newState: Int) {
                 if (newState == androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_DRAGGING) {
                     binding.programList.stopScroll()
+                    guideScrollDriver = recyclerView
                 }
                 val idle = newState == androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE
                 channelAdapter.setScrolling(!idle)
                 if (idle) {
-                    alignGuide(recyclerView, binding.programList)
+                    if (guideScrollDriver == null || guideScrollDriver == recyclerView) {
+                        alignGuide(recyclerView, binding.programList)
+                    }
+                    if (binding.programList.scrollState == androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE) {
+                        guideScrollDriver = null
+                    }
                     val layout = recyclerView.layoutManager as? LinearLayoutManager ?: return
                     val last = layout.findLastVisibleItemPosition()
                     channelAdapter.refreshLogos(layout.findFirstVisibleItemPosition(), last)
@@ -338,9 +375,9 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
             }
 
             override fun onScrolled(recyclerView: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
-                if (dy != 0) {
-                    if (touchPrimary) alignGuide(recyclerView, binding.programList)
-                    else scheduleGuideAlign(recyclerView, binding.programList)
+                if (dy != 0 && !guideScrollSync && (guideScrollDriver == null || guideScrollDriver == recyclerView)) {
+                    guideScrollDriver = recyclerView
+                    alignGuide(recyclerView, binding.programList)
                 }
                 if (dy <= 0 || selectedCategoryId == null || selectedCategoryId == PlaylistLoader.FAVORITES_ID) return
                 maybePrefetchGroupPage(recyclerView)
@@ -350,17 +387,23 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
             override fun onScrollStateChanged(recyclerView: androidx.recyclerview.widget.RecyclerView, newState: Int) {
                 if (newState == androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_DRAGGING) {
                     binding.channelList.stopScroll()
+                    guideScrollDriver = recyclerView
                 }
                 if (newState == androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE) {
-                    alignGuide(recyclerView, binding.channelList)
+                    if (guideScrollDriver == null || guideScrollDriver == recyclerView) {
+                        alignGuide(recyclerView, binding.channelList)
+                    }
+                    if (binding.channelList.scrollState == androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE) {
+                        guideScrollDriver = null
+                    }
                     loadVisibleGuidePrograms()
                 }
             }
 
             override fun onScrolled(recyclerView: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
-                if (dy != 0) {
-                    if (touchPrimary) alignGuide(recyclerView, binding.channelList)
-                    else scheduleGuideAlign(recyclerView, binding.channelList)
+                if (dy != 0 && !guideScrollSync && (guideScrollDriver == null || guideScrollDriver == recyclerView)) {
+                    guideScrollDriver = recyclerView
+                    alignGuide(recyclerView, binding.channelList)
                 }
             }
         })
@@ -429,9 +472,11 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
             }
         }, 30_000)
 
-        binding.tabLive.setOnClickListener { openSection(GuideSection.TV) }
-        binding.tabVod.setOnClickListener { openSection(GuideSection.MOVIES) }
-        binding.tabShows.setOnClickListener { openSection(GuideSection.SHOWS) }
+        binding.tabLive.setOnClickListener { openSection(GuideSection.TV, moveFocus = true) }
+        binding.tabVod.setOnClickListener { openSection(GuideSection.MOVIES, moveFocus = true) }
+        binding.tabShows.setOnClickListener { openSection(GuideSection.SHOWS, moveFocus = true) }
+        binding.navQueue.setOnClickListener { binding.btnQueue.performClick() }
+        binding.navRemind.setOnClickListener { binding.btnRemind.performClick() }
         if (touchPrimary) {
             listOf(
                 binding.btnSearch, binding.tabLive, binding.tabVod, binding.tabShows,
@@ -453,6 +498,7 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
             startActivity(LibraryActivity.intent(this, saved.id))
         }
         binding.btnSearch.setOnClickListener { openSearch() }
+        binding.channelFinder.setOnClickListener { openSearch() }
         binding.btnRecord.setOnClickListener {
             val saved = playlist ?: return@setOnClickListener
             startActivity(RecordActivity.intent(this, saved.id))
@@ -532,9 +578,11 @@ internal fun BrowseActivity.showSavedGroups(
         kind = ContentKind.LIVE
         showGuide()
         showLoading(false)
-        binding.tabLive.isSelected = true
-        binding.tabVod.isSelected = false
-        binding.tabShows.isSelected = false
+        if (!welcomeHome()) {
+            binding.tabLive.isSelected = true
+            binding.tabVod.isSelected = false
+            binding.tabShows.isSelected = false
+        }
         if (binding.groupColumn.visibility == View.VISIBLE) render(restoreFocus = landOnGroups)
     }
 
@@ -636,10 +684,12 @@ internal suspend fun BrowseActivity.bootstrap(savedIn: SavedPlaylist) {
         kind = ContentKind.LIVE
         selectedCategoryId = PlaylistLoader.FAVORITES_ID
         showGuide()
-        binding.tabLive.isSelected = true
-        binding.tabVod.isSelected = false
-        binding.tabShows.isSelected = false
-        armGroupFocus()
+        if (!welcomeHome()) {
+            binding.tabLive.isSelected = true
+            binding.tabVod.isSelected = false
+            binding.tabShows.isSelected = false
+            armGroupFocus()
+        }
         val db = app.catalogDb
         coroutineScope {
             val favoritesJob = async(Dispatchers.IO) { store.favorites(saved.id) }
@@ -1126,9 +1176,14 @@ internal fun BrowseActivity.goBackOneScreen() {
         }
         if (binding.programPane.visibility == View.VISIBLE && focusIsIn(binding.programPane)) {
             landOnOpened = false
-            showMenu(GuideMenu.GROUPS)
-            armGroupFocus()
-            focusGroups()
+            if (railBrowse()) {
+                showMenu(GuideMenu.CHANNELS)
+                focusGroups()
+            } else {
+                showMenu(GuideMenu.GROUPS)
+                armGroupFocus()
+                focusGroups()
+            }
             return
         }
         if (focusIsIn(binding.channelList) ||
@@ -1137,6 +1192,10 @@ internal fun BrowseActivity.goBackOneScreen() {
             (binding.contentColumn.visibility == View.VISIBLE && binding.groupColumn.visibility != View.VISIBLE)
         ) {
             landOnOpened = false
+            if (railBrowse() && binding.groupColumn.visibility == View.VISIBLE) {
+                focusGroups()
+                return
+            }
             rememberGroupScroll()
             showMenu(GuideMenu.GROUPS)
             armGroupFocus()
@@ -1154,6 +1213,10 @@ internal fun BrowseActivity.showGuide() {
         binding.btnAdmin.isSelected = false
         binding.btnAbout.isSelected = false
         panes.hideAllSettingPanes()
+        if (welcomeHome()) {
+            applyWelcomeHome()
+            return
+        }
         binding.blankPane.visibility = View.GONE
         binding.groupColumn.visibility = View.VISIBLE
         applyGuideColumns()
@@ -1178,6 +1241,7 @@ internal fun BrowseActivity.hostOnStop() {
         AppTunnel.removeListener(vpnWatch)
         if (vpnReady()) vpnUi.stop()
         focusHandler.removeCallbacks(clockTick)
+        focusHandler.removeCallbacks(welcomeClock)
         runCatching { unregisterReceiver(systemClock) }
         if (previewReady()) previewCtl.release()
     }
@@ -1376,6 +1440,14 @@ internal fun BrowseActivity.hostDispatchKey(event: KeyEvent): Boolean {
                     }
                     else if (panes.isDeviceVisible()) panes.deviceBack.requestFocus()
                     else if (panes.isRefreshVisible()) panes.refreshNowCard.requestFocus()
+                    else if (railBrowse()) {
+                        when (currentFocus) {
+                            binding.tabLive -> openSection(GuideSection.TV, moveFocus = true)
+                            binding.tabVod -> openSection(GuideSection.MOVIES, moveFocus = true)
+                            binding.tabShows -> openSection(GuideSection.SHOWS, moveFocus = true)
+                            else -> if (binding.groupColumn.visibility == View.VISIBLE) focusGroups()
+                        }
+                    }
                     else if (binding.groupColumn.visibility == View.VISIBLE) {
                         showMenu(GuideMenu.GROUPS)
                         focusGroups()
@@ -1422,22 +1494,14 @@ internal fun BrowseActivity.hostDispatchKey(event: KeyEvent): Boolean {
                             val ch = visibleChannels.getOrNull(slot.row)
                             val lastCol = if (ch != null) programAdapter.columnAt(ch, GuideMetrics.end(prevStart) - 60_000L) else 0
                             focusProgram(slot.row, lastCol)
-                        } else {
-                            landOnOpened = false
-                            rememberGroupScroll()
-                            showMenu(GuideMenu.GROUPS)
-                            armGroupFocus()
-                            focusGroups()
                         }
+                        // Already on the current air time. Stay in the guide.
                     }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (slot != null) {
-                        val track = binding.programList.findViewHolderForAdapterPosition(slot.row)
-                            ?.itemView
-                            ?.findViewById<android.widget.FrameLayout>(R.id.programTrack)
-                        val count = track?.childCount ?: 0
+                        val count = programAdapter.columnCount(visibleChannels.getOrNull(slot.row))
                         if (slot.column + 1 < count) {
                             focusProgram(slot.row, slot.column + 1)
                         } else {
@@ -1477,7 +1541,9 @@ internal fun BrowseActivity.hostDispatchKey(event: KeyEvent): Boolean {
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     if (!staysIn(binding.channelList, View.FOCUS_LEFT)) {
-                        showMenu(GuideMenu.GROUPS)
+                        if (!(railBrowse() && guideMenu == GuideMenu.CHANNELS)) {
+                            showMenu(GuideMenu.GROUPS)
+                        }
                         focusGroups()
                         return true
                     }
@@ -1738,18 +1804,61 @@ internal fun BrowseActivity.enlargeTouchChips() {
         }
     }
 
+internal fun BrowseActivity.welcomeHome(): Boolean =
+        railBrowse() && guideMenu != GuideMenu.CHANNELS && guideMenu != GuideMenu.PROGRAMS
+
+internal fun BrowseActivity.paintWelcomeClock() {
+        if (!viewReady() || binding.blankPane.visibility != View.VISIBLE) return
+        val now = java.util.Date()
+        binding.welcomeDate.text = welcomeDateFormat.format(now)
+        binding.welcomeTime.text = welcomeTimeFormat.format(now)
+    }
+
+internal fun BrowseActivity.applyWelcomeHome() {
+        binding.navRail.visibility = View.VISIBLE
+        binding.navDivider.visibility = View.VISIBLE
+        binding.groupColumn.visibility = View.GONE
+        binding.contentDivider.visibility = View.GONE
+        binding.contentColumn.visibility = View.GONE
+        binding.programPane.visibility = View.GONE
+        binding.previewCard.visibility = View.GONE
+        if (previewReady()) previewCtl.pause()
+        panes.hideAllSettingPanes()
+        binding.blankPane.visibility = View.VISIBLE
+        binding.tabLive.isSelected = false
+        binding.tabVod.isSelected = false
+        binding.tabShows.isSelected = false
+        binding.mobileTopBar.visibility = View.GONE
+        binding.mobileBottomTabs.visibility = View.GONE
+        focusHandler.removeCallbacks(welcomeClock)
+        paintWelcomeClock()
+        focusHandler.postDelayed(welcomeClock, 1_000L)
+    }
+
 internal fun BrowseActivity.applyGuideColumns() {
+        if (welcomeHome()) {
+            applyWelcomeHome()
+            return
+        }
+        focusHandler.removeCallbacks(welcomeClock)
+        binding.blankPane.visibility = View.GONE
+        if (railBrowse()) {
+            binding.mobileTopBar.visibility = View.GONE
+            binding.mobileBottomTabs.visibility = View.GONE
+        }
         val live = section == GuideSection.TV
         val full = guideMenu == GuideMenu.CHANNELS || guideMenu == GuideMenu.PROGRAMS
         val showSettings = !full
         val tablet = touchPrimary && !com.olympus.iptv.ui.DeviceForm.isCompact(this)
-        val showGroups = !full || tablet
-        val showChannels = full
         val phoneCards = touchPrimary && com.olympus.iptv.ui.DeviceForm.isCompact(this)
         val stacked = phoneCards && com.olympus.iptv.ui.DeviceForm.isPortrait(this)
         val phoneChrome = phoneCards
+        val titanRails = !phoneChrome && guideMenu == GuideMenu.CHANNELS
+        val immersiveGuide = railBrowse() && live && guideMenu == GuideMenu.PROGRAMS
+        val showGroups = !immersiveGuide && (titanRails || !full || tablet)
+        val showChannels = full
 
-        val showPrograms = live && full
+        val showPrograms = live && full && !phoneChrome
         setNavExpanded(true)
         val blockChannels = live && guideMenu == GuideMenu.PROGRAMS && !phoneChrome
         channelAdapter.guideRowsFocusable = !blockChannels
@@ -1760,8 +1869,10 @@ internal fun BrowseActivity.applyGuideColumns() {
         }
         channelAdapter.paintRowFocus(binding.channelList)
         val row = binding.guideRow
-
-        if (!phoneChrome && row.isLaidOut && !skipGuideTransition) {
+        val reshape = binding.groupColumn.visibility != (if (showGroups) View.VISIBLE else View.GONE) ||
+            binding.contentColumn.visibility != (if (showChannels) View.VISIBLE else View.GONE) ||
+            binding.programPane.visibility != (if (showPrograms) View.VISIBLE else View.GONE)
+        if (!phoneChrome && reshape && row.isLaidOut && !skipGuideTransition) {
             TransitionManager.beginDelayedTransition(row, AutoTransition().apply { duration = 180 })
         }
         skipGuideTransition = false
@@ -1769,7 +1880,7 @@ internal fun BrowseActivity.applyGuideColumns() {
             binding.groupColumn.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             binding.categoryList.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         }
-        val showRail = showSettings && !phoneChrome
+        val showRail = !immersiveGuide && (railBrowse() || (showSettings && !phoneChrome))
         binding.mobileTopBar.visibility = if (phoneChrome) View.VISIBLE else View.GONE
         binding.mobileBottomTabs.visibility = if (phoneChrome) View.VISIBLE else View.GONE
         binding.navRail.visibility = if (showRail) View.VISIBLE else View.GONE
@@ -1823,7 +1934,7 @@ internal fun BrowseActivity.applyGuideColumns() {
             binding.groupsFilter.visibility = if (showGroups) View.VISIBLE else View.GONE
         }
         (binding.categoryList.layoutManager as? androidx.recyclerview.widget.GridLayoutManager)?.let { glm ->
-            val desired = com.olympus.iptv.ui.DeviceForm.categoryColumns(this)
+            val desired = if (titanRails) 1 else com.olympus.iptv.ui.DeviceForm.categoryColumns(this)
             if (glm.spanCount != desired) {
                 glm.spanCount = desired
                 binding.categoryList.recycledViewPool.clear()
@@ -1836,38 +1947,101 @@ internal fun BrowseActivity.applyGuideColumns() {
         val programs = binding.programPane.layoutParams as LinearLayout.LayoutParams
         val density = resources.displayMetrics.density
         binding.channelList.setHasFixedSize(!phoneCards)
-        if (tablet && showGroups && showChannels) {
+        val textRows = !phoneChrome
+        if (categoryAdapter.textOnly != textRows) {
+            categoryAdapter.textOnly = textRows
+            categoryAdapter.notifyDataSetChanged()
+        }
+        binding.channelHeader.visibility = View.VISIBLE
+        if (titanRails) {
             val groups = binding.groupColumn.layoutParams as LinearLayout.LayoutParams
-            val width = (260 * density).toInt()
-            if (groups.width != width || groups.weight != 0f) {
-                groups.width = width
+            val groupWidth = (188 * density).toInt()
+            if (groups.width != groupWidth || groups.weight != 0f) {
+                groups.width = groupWidth
                 groups.weight = 0f
                 binding.groupColumn.layoutParams = groups
             }
-        } else if (showGroups) {
-            val groups = binding.groupColumn.layoutParams as LinearLayout.LayoutParams
-            if (groups.width != 0 || groups.weight != 1f) {
-                groups.width = 0
-                groups.weight = 1f
-                binding.groupColumn.layoutParams = groups
+            if (showPrograms) {
+                if (programs.width != 0 || programs.weight != 1f) {
+                    programs.width = 0
+                    programs.weight = 1f
+                    binding.programPane.layoutParams = programs
+                }
+            } else if (content.width != 0 || content.weight != 1f) {
+                content.width = 0
+                content.weight = 1f
+                binding.contentColumn.layoutParams = content
+            }
+            alignGroupRail()
+            if (!railSurfacesPainted) {
+                binding.groupColumn.setBackgroundColor(getColor(R.color.nav_rail))
+                binding.contentColumn.setBackgroundColor(getColor(R.color.bg_elevated))
+                railSurfacesPainted = true
+            }
+            binding.shortcutRow.visibility = View.GONE
+            binding.groupGenreRow.visibility = View.GONE
+            binding.groupsHeader.visibility = View.GONE
+            binding.groupsFilter.visibility = View.GONE
+            binding.nowPlayingBar.visibility = View.GONE
+            binding.homeContinue.visibility = View.GONE
+            binding.channelFinder.visibility = View.GONE
+        } else {
+            val topPad = (18 * density).toInt()
+            val bottomPad = (12 * density).toInt()
+            binding.groupColumn.setPadding(0, topPad, 0, bottomPad)
+            binding.groupsHeader.visibility = View.VISIBLE
+            if (railSurfacesPainted) {
+                binding.groupColumn.background = null
+                binding.contentColumn.background = null
+                railSurfacesPainted = false
+            }
+            binding.channelFinder.visibility = View.GONE
+            if (binding.homeContinue.tag != null) binding.homeContinue.visibility = View.VISIBLE
+            if (tablet && showGroups && showChannels) {
+                val groups = binding.groupColumn.layoutParams as LinearLayout.LayoutParams
+                val width = (260 * density).toInt()
+                if (groups.width != width || groups.weight != 0f) {
+                    groups.width = width
+                    groups.weight = 0f
+                    binding.groupColumn.layoutParams = groups
+                }
+            } else if (showGroups) {
+                val groups = binding.groupColumn.layoutParams as LinearLayout.LayoutParams
+                if (groups.width != 0 || groups.weight != 1f) {
+                    groups.width = 0
+                    groups.weight = 1f
+                    binding.groupColumn.layoutParams = groups
+                }
+            }
+            val nextContentW = if (showChannels && showPrograms) ((if (phoneCards) 150 else 220) * density).toInt() else 0
+            val nextContentWeight = if (showChannels && !showPrograms) 1f else 0f
+            if (content.width != nextContentW || content.weight != nextContentWeight) {
+                content.width = nextContentW
+                content.weight = nextContentWeight
+                binding.contentColumn.layoutParams = content
+            }
+            val nextProgramsWeight = if (showChannels && showPrograms) 1f else 0f
+            if (programs.width != 0 || programs.weight != nextProgramsWeight) {
+                programs.width = 0
+                programs.weight = nextProgramsWeight
+                binding.programPane.layoutParams = programs
             }
         }
-        val nextContentW = if (showChannels && showPrograms) ((if (phoneCards) 150 else 220) * density).toInt() else 0
-        val nextContentWeight = if (showChannels && !showPrograms) 1f else 0f
-        if (content.width != nextContentW || content.weight != nextContentWeight) {
-            content.width = nextContentW
-            content.weight = nextContentWeight
-            binding.contentColumn.layoutParams = content
+        if (immersiveGuide) {
+            val preview = binding.previewCard.layoutParams as LinearLayout.LayoutParams
+            val previewWidth = (300 * density).toInt()
+            if (preview.width != previewWidth || preview.weight != 0f) {
+                preview.width = previewWidth
+                preview.weight = 0f
+                binding.previewCard.layoutParams = preview
+            }
+            binding.previewCard.visibility = View.VISIBLE
+        } else if (binding.previewCard.visibility != View.GONE) {
+            binding.previewCard.visibility = View.GONE
+            if (previewReady()) previewCtl.pause()
         }
-        val nextProgramsWeight = if (showChannels && showPrograms) 1f else 0f
-        if (programs.width != 0 || programs.weight != nextProgramsWeight) {
-            programs.width = 0
-            programs.weight = nextProgramsWeight
-            binding.programPane.layoutParams = programs
-        }
-        binding.previewCard.visibility = View.GONE
-        if (previewReady()) previewCtl.pause()
         styleGuideHeader()
+        applyChannelLayout()
         if (showPrograms) {
             if (full) fitChannelColumn()
             ensureProgramGuide()
@@ -1883,6 +2057,20 @@ internal fun BrowseActivity.hidePreviewChrome() {
         if (previewReady()) previewCtl.pause()
     }
 
+internal fun BrowseActivity.enterAiringProgram() {
+        if (section != GuideSection.TV) return
+        openStamp += 1
+        channelsStamp = -1
+        landOnOpened = true
+        openFocusTries = 0
+        skipGuideTransition = true
+        if (guideMenu != GuideMenu.PROGRAMS) {
+            previousMenu = guideMenu
+            guideMenu = GuideMenu.PROGRAMS
+        }
+        applyGuideColumns()
+    }
+
 internal fun BrowseActivity.openFullGuide() {
         openStamp += 1
         channelsStamp = -1
@@ -1893,14 +2081,8 @@ internal fun BrowseActivity.openFullGuide() {
         binding.groupColumn.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         if (focusIsIn(binding.categoryList)) currentFocus?.clearFocus()
 
-        val phoneCards = touchPrimary && com.olympus.iptv.ui.DeviceForm.isCompact(this)
-        if (section == GuideSection.TV && !phoneCards) {
-            if (guideMenu != GuideMenu.PROGRAMS) previousMenu = guideMenu
-            guideMenu = GuideMenu.PROGRAMS
-        } else {
-            if (guideMenu != GuideMenu.CHANNELS) previousMenu = guideMenu
-            guideMenu = GuideMenu.CHANNELS
-        }
+        if (guideMenu != GuideMenu.CHANNELS) previousMenu = guideMenu
+        guideMenu = GuideMenu.CHANNELS
         applyGuideColumns()
         focusOpenedGuide()
     }
@@ -1994,9 +2176,16 @@ internal fun BrowseActivity.ensureProgramGuide() {
         syncProgramRowHeight()
         programAdapter.submit(visibleChannels)
         loadVisibleGuidePrograms()
-        binding.programList.post {
-            syncProgramRowHeight()
+        val rowsReady = programAdapter.rowHeight > 0 &&
+            channelAdapter.guideRowHeight == programAdapter.rowHeight &&
+            binding.programList.childCount > 0
+        if (rowsReady) {
             positionNowLine(programAdapter.scrollX)
+        } else {
+            binding.programList.post {
+                syncProgramRowHeight()
+                positionNowLine(programAdapter.scrollX)
+            }
         }
     }
 
@@ -2065,8 +2254,14 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                     val epgId = channel.epgChannelId
                     if (!epgId.isNullOrBlank() && epgId != channel.id) ids.add(epgId)
                 }
+                val nowMs = System.currentTimeMillis()
                 val cached = withContext(Dispatchers.IO) {
-                    (application as OlympusIptvApp).catalogDb.readEpgForChannels(saved.id, ids)
+                    (application as OlympusIptvApp).catalogDb.readEpgForChannels(
+                        saved.id,
+                        ids,
+                        nowMs - 3_600_000L,
+                        nowMs + 14L * 3_600_000L
+                    )
                 }
                 if (generation != guideEpgStamp || isDestroyed) return@launch
                 val now = com.olympus.iptv.playlist.EpgUtils.now()
@@ -2082,9 +2277,9 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                     programAdapter.put(channel.id, upcoming)
                     guideEpgBusy.remove(channel.id)
                 }
-                fetchGuidePrograms(saved, still.take(24), 8)
+                fetchGuidePrograms(saved, still.take(24))
                 if (generation == guideEpgStamp && !isDestroyed) {
-                    fetchGuidePrograms(saved, still.drop(24), 6)
+                    fetchGuidePrograms(saved, still.drop(24))
                 }
             } finally {
                 if (generation == guideEpgStamp) missing.forEach { guideEpgBusy.remove(it.id) }
@@ -2097,16 +2292,13 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
         }
     }
 
-internal suspend fun BrowseActivity.fetchGuidePrograms(saved: SavedPlaylist, channels: List<Channel>, width: Int) {
+internal suspend fun BrowseActivity.fetchGuidePrograms(saved: SavedPlaylist, channels: List<Channel>) {
         if (channels.isEmpty()) return
-        channels.chunked(width).forEach { batch ->
-            coroutineScope {
-                batch.map { channel ->
-                    async(Dispatchers.IO) {
-                        channel.id to runCatching { epgRepo.upcoming(saved, channel) }.getOrDefault(emptyList())
-                    }
-                }.awaitAll()
-            }.forEach { (id, list) ->
+        channels.chunked(24).forEach { batch ->
+            val pulled = epgRepo.pullUpcoming(saved, batch)
+            batch.forEach { channel ->
+                val id = channel.id
+                val list = pulled[id].orEmpty()
                 val nowNext = com.olympus.iptv.playlist.EpgUtils.nowNext(list)
                 epgCache[id] = nowNext
                 val firstTitle = nowNext.now?.title ?: list.firstOrNull()?.title
@@ -2164,17 +2356,38 @@ internal fun BrowseActivity.scheduleGuideAlign(
         target: androidx.recyclerview.widget.RecyclerView
     ) {
         if (guideScrollSync || binding.programPane.visibility != View.VISIBLE) return
-        val from = source.layoutManager as? LinearLayoutManager ?: return
-        val index = from.findFirstVisibleItemPosition()
-        if (index == androidx.recyclerview.widget.RecyclerView.NO_POSITION) return
-        val child = from.findViewByPosition(index) ?: return
-        if (index == lastAlignIndex && child.top == lastAlignTop) return
-        lastAlignIndex = index
-        lastAlignTop = child.top
         alignGuideSource = source
         alignGuideTarget = target
         source.removeCallbacks(alignGuideRunnable)
         source.postOnAnimation(alignGuideRunnable)
+    }
+
+internal fun BrowseActivity.scheduleGuideRealign() {
+        if (binding.programPane.visibility != View.VISIBLE) return
+        val idle = androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE
+        if (binding.channelList.scrollState != idle || binding.programList.scrollState != idle) return
+        if (guideRealignPosted) return
+        guideRealignPosted = true
+        binding.channelList.post {
+            guideRealignPosted = false
+            if (binding.programPane.visibility != View.VISIBLE) return@post
+            if (binding.channelList.scrollState != idle || binding.programList.scrollState != idle) return@post
+            alignGuide(binding.channelList, binding.programList)
+        }
+    }
+
+internal fun BrowseActivity.scheduleGuideLock() {
+        if (!epgReady() || binding.programPane.visibility != View.VISIBLE) return
+        val idle = androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE
+        if (binding.channelList.scrollState != idle || binding.programList.scrollState != idle) return
+        if (guideLockPosted) return
+        guideLockPosted = true
+        binding.channelList.post {
+            guideLockPosted = false
+            if (!epgReady() || binding.programPane.visibility != View.VISIBLE) return@post
+            if (binding.channelList.scrollState != idle || binding.programList.scrollState != idle) return@post
+            epgCtl.syncChannelOffset()
+        }
     }
 
 internal fun BrowseActivity.paintProgramSynopsis(channel: Channel, program: EpgProgram?) {
@@ -2213,34 +2426,36 @@ internal fun BrowseActivity.alignGuide(
         val index = from.findFirstVisibleItemPosition()
         if (index == androidx.recyclerview.widget.RecyclerView.NO_POSITION) return
         val child = from.findViewByPosition(index) ?: return
-        if (touchPrimary) {
-            val offset = child.top - source.paddingTop
-            val shown = to.findViewByPosition(index)
-            if (shown != null && (shown.top - target.paddingTop) == offset) {
-                lastAlignIndex = index
-                lastAlignTop = offset
-                return
-            }
-            guideScrollSync = true
-            try {
-                lastAlignIndex = index
-                lastAlignTop = offset
-                to.scrollToPositionWithOffset(index, offset)
-            } finally {
-                guideScrollSync = false
-            }
-        } else {
-            val shown = to.findViewByPosition(index)
-            if (shown != null && shown.top == child.top) {
-                lastAlignIndex = index
-                lastAlignTop = child.top
-                return
-            }
-            guideScrollSync = true
+        val offset = child.top - source.paddingTop
+        val shown = to.findViewByPosition(index)
+        if (shown != null && (shown.top - target.paddingTop) == offset) {
             lastAlignIndex = index
-            lastAlignTop = child.top
-            to.scrollToPositionWithOffset(index, child.top)
-            target.post { guideScrollSync = false }
+            lastAlignTop = offset
+            return
+        }
+        guideScrollSync = true
+        lastAlignIndex = index
+        lastAlignTop = offset
+        to.scrollToPositionWithOffset(index, offset)
+        target.post {
+            val followIndex = from.findFirstVisibleItemPosition()
+            val followChild = if (followIndex == androidx.recyclerview.widget.RecyclerView.NO_POSITION) {
+                null
+            } else {
+                from.findViewByPosition(followIndex)
+            }
+            val followShown = if (followChild == null) null else to.findViewByPosition(followIndex)
+            if (followChild != null && followShown != null) {
+                val want = followChild.top - source.paddingTop
+                val got = followShown.top - target.paddingTop
+                val delta = got - want
+                if (kotlin.math.abs(delta) > 1) {
+                    target.scrollBy(0, delta)
+                }
+                lastAlignIndex = followIndex
+                lastAlignTop = followChild.top - source.paddingTop
+            }
+            guideScrollSync = false
         }
     }
 
@@ -2337,9 +2552,8 @@ internal fun BrowseActivity.onScreenChannels(): List<Channel> {
 internal fun BrowseActivity.prefetchEpg(channels: List<Channel>) {
         val saved = playlist ?: return
         epgPrefetchJob?.cancel()
-        val window = if (touchPrimary) onScreenChannels() else channels
-        val limit = if (touchPrimary) 8 else 24
-        val pending = window.filter { it.kind == ContentKind.LIVE && !epgCache.containsKey(it.id) }.take(limit)
+        val window = onScreenChannels().ifEmpty { channels.take(8) }
+        val pending = window.filter { it.kind == ContentKind.LIVE && !epgCache.containsKey(it.id) }.take(8)
         if (pending.isEmpty()) return
         epgPrefetchJob = lifecycleScope.launch {
             val loaded = coroutineScope {
@@ -2350,9 +2564,9 @@ internal fun BrowseActivity.prefetchEpg(channels: List<Channel>) {
                 }.awaitAll()
             }
             if (!isActive) return@launch
-            loaded.forEach { (id, nowNext) -> rememberEpg(id, nowNext) }
-            if (loaded.isNotEmpty()) {
-                channelAdapter.notifyItemRangeChanged(0, channelAdapter.itemCount, ChannelAdapter.PAYLOAD_EPG)
+            loaded.forEach { (id, nowNext) ->
+                rememberEpg(id, nowNext)
+                channelAdapter.notifyEpgChanged(id)
             }
         }
     }

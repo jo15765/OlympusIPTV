@@ -2,20 +2,28 @@ package com.olympus.iptv.ui.browse
 
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import coil3.load
+import coil3.request.error
+import coil3.request.placeholder
 import com.olympus.iptv.OlympusIptvApp
 import com.olympus.iptv.R
 import com.olympus.iptv.data.Channel
 import com.olympus.iptv.data.ContentKind
 import com.olympus.iptv.databinding.ActivityBrowseBinding
 import com.olympus.iptv.ui.player.StreamSessions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class BrowsePreviewController(
     private val activity: AppCompatActivity,
@@ -23,63 +31,130 @@ class BrowsePreviewController(
     private val touchPrimary: Boolean,
     private val epgNowTitle: (String) -> String?,
     private val focusAllowsPreview: () -> Boolean,
-    private val focusedChannelId: () -> String?
+    private val focusedChannelId: () -> String?,
+    private val allowPlayback: () -> Boolean = { !touchPrimary }
 ) {
     private var previewPlayer: ExoPlayer? = null
     private var previewChannelId: String? = null
+    private var previewChannel: Channel? = null
     private var previewJob: Job? = null
 
     fun queue(channel: Channel, liveSection: Boolean) {
-        if (!liveSection || channel.kind != ContentKind.LIVE || channel.streamUrl.isBlank()) return
+        if (!liveSection || channel.kind != ContentKind.LIVE) return
         updateCaption(channel)
-        if (touchPrimary || com.olympus.iptv.ui.DeviceForm.isTelevision(activity)) return
-        if (channel.id == previewChannelId && previewPlayer != null) return
+        if (channel.id != previewChannelId) {
+            pause()
+            showStill(channel)
+        }
+        if (!allowPlayback() || !focusAllowsPreview()) {
+            previewJob?.cancel()
+            pause()
+            return
+        }
+        if (channel.streamUrl.isNotBlank()) {
+            playWhenReady(channel)
+            return
+        }
         previewJob?.cancel()
+        val wanted = channel.id
         previewJob = activity.lifecycleScope.launch {
-            delay(240)
-            if (activity.isDestroyed) return@launch
-            if (focusAllowsPreview() && focusedChannelId() != null && focusedChannelId() != channel.id) return@launch
+            val playable = withContext(Dispatchers.IO) { channelWithUrl(channel) }
+            if (activity.isDestroyed || playable.streamUrl.isBlank()) return@launch
+            if (focusedChannelId() != null && focusedChannelId() != wanted) return@launch
+            updateCaption(playable)
+            playWhenReady(playable)
+        }
+    }
+
+    private fun playWhenReady(channel: Channel) {
+        val immediate = binding.previewCard.visibility == android.view.View.VISIBLE
+        if (channel.id == previewChannelId && previewPlayer != null) {
+            if (previewPlayer?.playWhenReady == false) {
+                if (immediate) {
+                    attachSurface()
+                    previewPlayer?.playWhenReady = true
+                } else {
+                    previewJob = activity.lifecycleScope.launch {
+                        delay(SETTLE_MS)
+                        if (activity.isDestroyed || !focusAllowsPreview()) return@launch
+                        if (focusedChannelId() != channel.id) return@launch
+                        attachSurface()
+                        previewPlayer?.playWhenReady = true
+                    }
+                }
+            }
+            return
+        }
+        if (immediate) {
+            start(channel)
+            return
+        }
+        previewJob = activity.lifecycleScope.launch {
+            delay(SETTLE_MS)
+            if (activity.isDestroyed || !focusAllowsPreview()) return@launch
+            if (focusedChannelId() != null && focusedChannelId() != channel.id) return@launch
             start(channel)
         }
     }
 
+    private fun channelWithUrl(channel: Channel): Channel {
+        if (channel.streamUrl.isNotBlank()) return channel
+        val browse = activity as? BrowseActivity ?: return channel
+        val playlistId = browse.playlist?.id ?: return channel
+        val stored = (browse.application as OlympusIptvApp).catalogDb.readChannel(
+            playlistId,
+            com.olympus.iptv.playlist.CatalogDb.LIVE,
+            channel.id
+        )
+        return stored?.takeIf { it.streamUrl.isNotBlank() } ?: channel
+    }
+
     fun start(channel: Channel) {
-        if (touchPrimary || com.olympus.iptv.ui.DeviceForm.isTelevision(activity)) return
+        if (!allowPlayback() || channel.streamUrl.isBlank()) return
+        previewChannel = channel
         val player = previewPlayer ?: ExoPlayer.Builder(activity)
+            .setTrackSelector(DefaultTrackSelector(activity))
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(1_000, 6_000, 250, 500)
-                    .setTargetBufferBytes(4 * 1024 * 1024)
+                    .setBufferDurationsMs(1_000, 8_000, 500, 1_000)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             )
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(activity).setDataSourceFactory(
-                    com.olympus.iptv.playlist.HttpClients.streamDataSourceFactory
+                    com.olympus.iptv.playlist.StreamHeaders.httpFactory(
+                        activity,
+                        { (activity as? BrowseActivity)?.playlist?.id },
+                        { previewChannel }
+                    )
                 )
             )
             .build()
             .also { created ->
-                created.volume = 0f
+                created.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(),
+                    true
+                )
+                created.volume = 1f
+                created.addListener(object : Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_READY) {
+                            binding.previewStill.visibility = android.view.View.GONE
+                        }
+                    }
+                })
                 previewPlayer = created
-                binding.previewPlayer.player = created
             }
         previewChannelId?.let { previous ->
             if (previous != channel.id) StreamSessions.remove("preview:$previous")
         }
         previewChannelId = channel.id
-        player.setMediaItem(
-            MediaItem.Builder()
-                .setUri(channel.streamUrl)
-                .setLiveConfiguration(
-                    MediaItem.LiveConfiguration.Builder()
-                        .setTargetOffsetMs(8_000)
-                        .setMinOffsetMs(2_000)
-                        .setMaxOffsetMs(24_000)
-                        .build()
-                )
-                .build()
-        )
+        player.volume = 1f
+        attachSurface()
+        player.setMediaItem(MediaItem.fromUri(channel.streamUrl))
         player.prepare()
         player.playWhenReady = true
         StreamSessions.set("preview:${channel.id}", channel.name, "Guide preview")
@@ -94,9 +169,10 @@ class BrowsePreviewController(
             app.warmChannelId = channel.id
             previewPlayer = null
             previewChannelId = null
+            previewChannel = null
             StreamSessions.remove("preview:${channel.id}")
             previewJob?.cancel()
-            binding.previewPlayer.player = null
+            detachSurface(warm)
         } else {
             stop()
         }
@@ -106,24 +182,40 @@ class BrowsePreviewController(
         previewJob?.cancel()
         previewChannelId?.let { StreamSessions.remove("preview:$it") }
         previewChannelId = null
+        previewChannel = null
+        detachSurface(previewPlayer)
         previewPlayer?.stop()
         previewPlayer?.clearMediaItems()
         previewPlayer?.release()
         previewPlayer = null
-        binding.previewPlayer.player = null
     }
 
     fun pause() {
         previewPlayer?.playWhenReady = false
+        detachSurface(previewPlayer)
+        if (previewChannelId != null) binding.previewStill.visibility = android.view.View.VISIBLE
     }
 
     fun release() {
         previewJob?.cancel()
         previewChannelId?.let { StreamSessions.remove("preview:$it") }
+        detachSurface(previewPlayer)
         previewPlayer?.release()
         previewPlayer = null
         previewChannelId = null
-        binding.previewPlayer.player = null
+        previewChannel = null
+    }
+
+    private fun attachSurface() {
+        val player = previewPlayer ?: return
+        if (binding.previewPlayer.player !== player) binding.previewPlayer.player = player
+    }
+
+    private fun detachSurface(player: ExoPlayer?) {
+        if (binding.previewPlayer.player === player || binding.previewPlayer.player != null) {
+            binding.previewPlayer.player = null
+        }
+        player?.clearVideoSurface()
     }
 
     fun showGuidePip(channel: Channel, onExpand: (Channel) -> Unit) {
@@ -140,7 +232,25 @@ class BrowsePreviewController(
     }
 
     private fun updateCaption(channel: Channel) {
-        val title = epgNowTitle(channel.id)?.takeIf { it.isNotBlank() } ?: channel.name
-        binding.previewCaption.text = activity.getString(R.string.preview_live_return, title)
+        binding.previewTitle.text = channel.name
+        val program = epgNowTitle(channel.id)?.takeIf { it.isNotBlank() }
+        binding.previewCaption.text = program ?: "Select a channel to watch"
+    }
+
+    private fun showStill(channel: Channel) {
+        binding.previewStill.visibility = android.view.View.VISIBLE
+        val logo = channel.logoUrl?.takeIf { it.isNotBlank() }
+        if (logo == null) {
+            binding.previewStill.setImageResource(R.drawable.ic_channel_placeholder)
+            return
+        }
+        binding.previewStill.load(logo) {
+            placeholder(R.drawable.ic_channel_placeholder)
+            error(R.drawable.ic_channel_placeholder)
+        }
+    }
+
+    private companion object {
+        const val SETTLE_MS = 1_200L
     }
 }

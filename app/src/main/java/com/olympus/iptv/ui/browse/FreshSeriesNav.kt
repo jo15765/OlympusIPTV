@@ -22,7 +22,7 @@ object FreshSeriesNav {
 
     fun pickSeason(available: List<Int>, current: Int, prefer: Int? = null): Int {
         if (available.isEmpty()) return current
-        val wanted = prefer?.takeIf { it > 0 }
+        val wanted = prefer?.takeIf { it >= 0 }
         if (wanted != null && wanted in available) return wanted
         if (current in available) return current
         return available.first()

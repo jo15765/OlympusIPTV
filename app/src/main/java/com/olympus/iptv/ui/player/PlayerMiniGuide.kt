@@ -8,7 +8,9 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import coil.load
+import coil3.load
+import coil3.request.error
+import coil3.request.placeholder
 import com.olympus.iptv.ui.channelLogo
 import com.olympus.iptv.R
 import com.olympus.iptv.data.Channel
@@ -152,7 +154,7 @@ class PlayerMiniGuide(
                     logo.setTag(R.id.miniGuideLogo, url)
                     logo.load(channel.logoUrl) {
                         channelLogo(logoPx)
-                        scale(coil.size.Scale.FIT)
+                        scale(coil3.size.Scale.FIT)
                         placeholder(R.drawable.ic_channel_placeholder)
                         error(R.drawable.ic_channel_placeholder)
                     }

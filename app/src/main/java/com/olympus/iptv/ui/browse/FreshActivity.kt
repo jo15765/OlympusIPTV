@@ -12,7 +12,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import coil.load
+import coil3.load
+import coil3.request.error
+import coil3.request.placeholder
 import com.olympus.iptv.OlympusIptvApp
 import com.olympus.iptv.R
 import com.olympus.iptv.data.Channel
@@ -28,7 +30,6 @@ import com.olympus.iptv.ui.DeviceForm
 import com.olympus.iptv.ui.FocusMotion
 import com.olympus.iptv.ui.Haptics
 import com.olympus.iptv.ui.InsetsPad
-import com.olympus.iptv.ui.channelLogo
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -72,12 +73,8 @@ class FreshActivity : AppCompatActivity() {
     }
 
     private fun embyGridColumns(): Int {
-        val width = resources.configuration.screenWidthDp
-        return when {
-            DeviceForm.isTelevision(this) || width >= 1000 -> 6
-            width >= 600 -> 4
-            else -> 2
-        }
+        val usable = (resources.configuration.screenWidthDp - 48).coerceAtLeast(280)
+        return (usable / 148).coerceIn(2, 7)
     }
 
     private fun cardKey(card: CatalogDb.FreshTitle): String {
@@ -131,7 +128,7 @@ class FreshActivity : AppCompatActivity() {
                 name = card.name,
                 logoUrl = card.logoUrl,
                 service = card.service,
-                season = card.season ?: 1
+                season = card.season ?: -1
             )
         )
     }
@@ -214,28 +211,19 @@ class FreshActivity : AppCompatActivity() {
                 b.freshService.visibility = if (sub.isBlank()) View.GONE else View.VISIBLE
 
                 val badgeNum = FRESH_BADGE_DIGITS.find(card.detail)?.value
-                when {
-                    !badgeNum.isNullOrBlank() -> {
-                        b.freshCountBadge.visibility = View.VISIBLE
-                        b.freshCountBadge.text = badgeNum
-                    }
-                    card.bucket == CatalogDb.SERIES -> {
-                        b.freshCountBadge.visibility = View.VISIBLE
-                        b.freshCountBadge.text = "NEW"
-                    }
-                    else -> b.freshCountBadge.visibility = View.GONE
+                if (!badgeNum.isNullOrBlank()) {
+                    b.freshCountBadge.visibility = View.VISIBLE
+                    b.freshCountBadge.text = badgeNum
+                } else {
+                    b.freshCountBadge.visibility = View.GONE
                 }
 
-                b.btnCardFavorite.setImageResource(
-                    if (isFavorite(card)) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline
-                )
-                b.btnCardFavorite.setOnClickListener { onToggleFavorite(card) }
-                b.btnCardWatched.setOnClickListener { onToggleWatched(card) }
-                b.btnCardMore.setOnClickListener { onMore(card) }
-
-                val px = (240 * b.root.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+                val density = b.root.resources.displayMetrics.density
+                val width = (148 * density).toInt().coerceAtLeast(1)
+                b.freshPoster.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
                 b.freshPoster.load(card.logoUrl) {
-                    channelLogo(px)
+                    size(coil3.size.Size(width, width * 3 / 2))
+                    scale(coil3.size.Scale.FILL)
                     placeholder(R.drawable.ic_channel_placeholder)
                     error(R.drawable.ic_channel_placeholder)
                 }
@@ -248,7 +236,6 @@ class FreshActivity : AppCompatActivity() {
                     true
                 }
                 b.root.setOnFocusChangeListener { _, hasFocus ->
-                    b.freshHoverOverlay.visibility = if (hasFocus) View.VISIBLE else View.GONE
                     if (!touchPrimary) FocusMotion.animate(b.root, hasFocus)
                 }
             }

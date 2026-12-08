@@ -292,7 +292,9 @@
                     android:clipToPadding="false"
                     android:descendantFocusability="afterDescendants"
                     android:nextFocusLeft="@id/detailQueue"
-                    android:nextFocusDown="@id/detailEpisodeList" />
+                    android:nextFocusDown="@id/detailEpisodeList"
+                    android:paddingStart="2dp"
+                    android:paddingEnd="28dp" />
 
                 <TextView
                     android:id="@+id/detailEpisodeStatus"

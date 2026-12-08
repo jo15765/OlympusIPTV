@@ -42,6 +42,7 @@ fun signingValue(key: String): String {
 android {
     namespace = "com.olympus.iptv"
     compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "com.olympus.iptv"
@@ -287,12 +288,14 @@ dependencies {
     implementation(libs.media3.ui)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.exoplayer.dash)
+    implementation(libs.media3.datasource.okhttp)
     implementation(libs.play.services.cast.framework)
     implementation(libs.androidx.mediarouter)
     implementation(libs.okhttp)
     implementation(libs.gson)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil)
+    implementation(libs.coil.network.okhttp)
     implementation(libs.androidx.profileinstaller)
     implementation(libs.smbj)
     implementation(libs.bouncycastle)

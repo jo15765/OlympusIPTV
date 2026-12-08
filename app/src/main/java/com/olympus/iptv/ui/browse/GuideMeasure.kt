@@ -15,12 +15,26 @@ internal fun BrowseActivity.widestNamePx(): Float {
         namePaint.typeface = android.graphics.Typeface.DEFAULT
         namePaintReady = true
         fittedList = null
+        fittedNameCount = 0
+        fittedNameFirstId = null
     }
+    val channels = visibleChannels
+    val firstId = channels.firstOrNull()?.id
+    if (firstId == fittedNameFirstId && channels.size == fittedNameCount && fittedNameCount > 0) {
+        return fittedTextPx
+    }
+    var start = 0
     var widest = 0f
-    for (channel in visibleChannels) {
-        val measured = namePaint.measureText(NameStrip.shown(channel.name))
+    if (firstId != null && firstId == fittedNameFirstId && fittedNameCount in 1..channels.size) {
+        start = fittedNameCount
+        widest = fittedTextPx
+    }
+    for (index in start until channels.size) {
+        val measured = namePaint.measureText(NameStrip.shown(channels[index].name))
         if (measured > widest) widest = measured
     }
+    fittedNameFirstId = firstId
+    fittedNameCount = channels.size
     fittedTextPx = widest
     return widest
 }
@@ -51,15 +65,22 @@ internal fun BrowseActivity.applyGuideRowHeight(tall: Boolean) {
     if (!programChanged && !channelChanged) return
     programAdapter.rowHeight = height
     channelAdapter.guideRowHeight = height
-    if (programAdapter.itemCount > 0) {
-        programAdapter.notifyItemRangeChanged(0, programAdapter.itemCount)
-    }
-    if (channelAdapter.itemCount > 0 && binding.programPane.visibility == android.view.View.VISIBLE) {
-        channelAdapter.notifyItemRangeChanged(0, channelAdapter.itemCount)
-    }
+    applyAttachedRowHeight(binding.programList, height)
     if (binding.programPane.visibility == android.view.View.VISIBLE) {
+        applyAttachedRowHeight(binding.channelList, height)
         binding.programList.post {
             alignGuide(binding.channelList, binding.programList)
         }
+    }
+}
+
+private fun applyAttachedRowHeight(list: androidx.recyclerview.widget.RecyclerView, height: Int) {
+    for (index in 0 until list.childCount) {
+        val child = list.getChildAt(index)
+        val params = child.layoutParams ?: continue
+        if (params.height == height && child.minimumHeight == height) continue
+        params.height = height
+        child.minimumHeight = height
+        child.layoutParams = params
     }
 }

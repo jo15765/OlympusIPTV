@@ -7,9 +7,12 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import android.graphics.drawable.GradientDrawable
 import android.view.ViewOutlineProvider
-import coil.dispose
-import coil.load
-import coil.transform.RoundedCornersTransformation
+import coil3.dispose
+import coil3.load
+import coil3.request.error
+import coil3.request.placeholder
+import coil3.request.transformations
+import coil3.transform.RoundedCornersTransformation
 import com.olympus.iptv.R
 import com.olympus.iptv.ui.DeviceForm
 import com.olympus.iptv.ui.FocusMotion
@@ -80,6 +83,12 @@ class ChannelAdapter(
             if (field == value) return
             field = value
             notifyDataSetChanged()
+        }
+    var plainRows = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!posterMode) notifyDataSetChanged()
         }
     var guideRowsFocusable = true
     var guideRowHeight = 0
@@ -396,8 +405,13 @@ class ChannelAdapter(
     inner class RowHolder(private val binding: ItemChannelBinding) : Holder(binding.root) {
 
         override fun bind(item: Channel, position: Int, full: Boolean) {
+            if (full && plainRows) {
+                bindPlain(item, position)
+                return
+            }
             if (full) {
                 val ctx = binding.root.context
+                binding.logo.visibility = View.VISIBLE
                 val inSideBySideGuide = guideRowHeight > 0
                 val phoneCard = DeviceForm.isTouchPrimary(ctx) && DeviceForm.isCompact(ctx) && !inSideBySideGuide
                 val portraitCard = phoneCard && DeviceForm.isPortrait(ctx)
@@ -420,16 +434,16 @@ class ChannelAdapter(
                 binding.logo.background = null
                 binding.logo.setPadding(0, 0, 0, 0)
                 binding.name.text = com.olympus.iptv.data.NameStrip.shown(item.name, item.groupTitle)
-                binding.name.maxLines = if (phoneCard || inSideBySideGuide) 2 else 1
-                binding.name.textSize = if (phoneCard) 16f else if (inSideBySideGuide) 13f else 15f
-                val badge = qualityBadgeFor(item.name)
+                binding.name.maxLines = if (phoneCard && !inSideBySideGuide) 2 else 1
+                binding.name.textSize = if (phoneCard) 16f else if (inSideBySideGuide) 14f else 15f
+                val badge = if (inSideBySideGuide) null else qualityBadgeFor(item.name)
                 if (badge == null) {
                     binding.qualityBadge.visibility = View.GONE
                 } else {
                     binding.qualityBadge.text = badge
                     binding.qualityBadge.visibility = View.VISIBLE
                 }
-                binding.catchupBadge.visibility = if (item.supportsCatchup()) View.VISIBLE else View.GONE
+                binding.catchupBadge.visibility = if (!inSideBySideGuide && item.supportsCatchup()) View.VISIBLE else View.GONE
                 binding.root.alpha = if (unhealthy(item)) 0.45f else 1f
                 binding.group.visibility = View.GONE
                 binding.country.visibility = View.GONE
@@ -484,7 +498,59 @@ class ChannelAdapter(
             }
         }
 
+        private fun bindPlain(item: Channel, position: Int) {
+            val density = binding.root.resources.displayMetrics.density
+            val params = binding.root.layoutParams
+            if (params != null && (params.width != ViewGroup.LayoutParams.MATCH_PARENT || params.height != ViewGroup.LayoutParams.WRAP_CONTENT)) {
+                params.width = ViewGroup.LayoutParams.MATCH_PARENT
+                params.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                binding.root.layoutParams = params
+            }
+            val row = (48 * density).toInt()
+            if (binding.root.minimumHeight != row) binding.root.minimumHeight = row
+            binding.root.alpha = if (unhealthy(item)) 0.45f else 1f
+            val live = item.kind == ContentKind.LIVE && item.seriesId.isNullOrBlank()
+            binding.number.visibility = if (live) View.VISIBLE else View.GONE
+            if (live) binding.number.text = (position + 1).toString()
+            binding.logo.visibility = View.GONE
+            binding.liveBars.visibility = View.GONE
+            binding.qualityBadge.visibility = View.GONE
+            binding.catchupBadge.visibility = View.GONE
+            binding.group.visibility = View.GONE
+            binding.country.visibility = View.GONE
+            binding.epgNow.visibility = View.GONE
+            binding.epgProgress.visibility = View.GONE
+            binding.epgNext.visibility = View.GONE
+            hideActions()
+            binding.name.maxLines = 1
+            binding.name.textSize = 16f
+            binding.name.text = com.olympus.iptv.data.NameStrip.shown(item.name, item.groupTitle)
+            val pad = (12 * density).toInt()
+            binding.playTarget.setPadding(pad, pad, pad, pad)
+            binding.root.setPadding(0, 0, 0, 0)
+            bindGuideHighlight(item, position)
+            binding.playTarget.isFocusable = true
+            binding.playTarget.isFocusableInTouchMode = true
+            val touch = DeviceForm.isTouchPrimary(binding.root.context)
+            binding.playTarget.setOnClickListener {
+                if (touch) Haptics.tick(binding.playTarget)
+                onClick(item)
+            }
+            binding.playTarget.setOnLongClickListener {
+                if (touch) Haptics.tick(binding.playTarget)
+                onLongClick(item)
+            }
+            binding.playTarget.setOnFocusChangeListener { _, hasFocus ->
+                if (!touch) FocusMotion.animate(binding.playTarget, hasFocus)
+                if (hasFocus) onFocused(item)
+            }
+        }
+
         fun bindPlaying(item: Channel) {
+            if (plainRows) {
+                binding.liveBars.visibility = View.GONE
+                return
+            }
             com.olympus.iptv.ui.LiveBars.show(binding.liveBars, item.id == playingId)
         }
 
@@ -526,6 +592,11 @@ class ChannelAdapter(
         }
 
         override fun bindLogo(item: Channel) {
+            if (plainRows) {
+                binding.logo.visibility = View.GONE
+                return
+            }
+            binding.logo.visibility = View.VISIBLE
             loadLogo(binding.logo, item.logoUrl, 24)
         }
 
@@ -542,10 +613,15 @@ class ChannelAdapter(
         }
 
         override fun bindEpg(item: Channel) {
+            if (plainRows) {
+                binding.epgNow.visibility = View.GONE
+                binding.epgProgress.visibility = View.GONE
+                binding.epgNext.visibility = View.GONE
+                return
+            }
             val context = binding.root.context
-            val touch = DeviceForm.isTouchPrimary(context)
 
-            if ((touch && guideRowHeight > 0) || item.kind != ContentKind.LIVE || !item.seriesId.isNullOrBlank()) {
+            if (guideRowHeight > 0 || item.kind != ContentKind.LIVE || !item.seriesId.isNullOrBlank()) {
                 binding.epgNow.visibility = View.GONE
                 binding.epgProgress.visibility = View.GONE
                 binding.epgNext.visibility = View.GONE

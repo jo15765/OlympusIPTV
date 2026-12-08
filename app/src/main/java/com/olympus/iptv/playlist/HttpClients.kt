@@ -103,13 +103,17 @@ object HttpClients {
             .build()
     }
 
-    val streamDataSourceFactory: androidx.media3.datasource.DefaultHttpDataSource.Factory by lazy {
-        androidx.media3.datasource.DefaultHttpDataSource.Factory()
+    val stream: OkHttpClient by lazy {
+        shared.newBuilder()
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .cache(null)
+            .build()
+    }
+
+    val streamDataSourceFactory: androidx.media3.datasource.okhttp.OkHttpDataSource.Factory by lazy {
+        androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(stream)
             .setUserAgent("Olympus-IPTV")
-            .setConnectTimeoutMs(8_000)
-            .setReadTimeoutMs(15_000)
-            .setAllowCrossProtocolRedirects(true)
-            .setKeepPostFor302Redirects(true)
     }
 
     private fun buildShared(): OkHttpClient {

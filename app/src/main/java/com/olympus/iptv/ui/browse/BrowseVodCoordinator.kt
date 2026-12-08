@@ -991,6 +991,7 @@ internal fun BrowseActivity.showBlank() {
         binding.blankPane.visibility = View.VISIBLE
         hidePreviewChrome()
         updateGroupClock()
+        paintWelcomeClock()
     }
 
 internal fun BrowseActivity.paintLastGroupChip() {
@@ -1212,8 +1213,11 @@ internal fun BrowseActivity.channelStep(): Int {
     }
 
 internal fun BrowseActivity.applyChannelLayout() {
-        val posters = section != GuideSection.TV
+        val phoneChrome = touchPrimary && com.olympus.iptv.ui.DeviceForm.isCompact(this)
+        val titanRails = !phoneChrome && guideMenu == GuideMenu.CHANNELS
+        val posters = section != GuideSection.TV && !titanRails
         if (channelAdapter.posterMode != posters) binding.channelList.recycledViewPool.clear()
+        channelAdapter.plainRows = false
         channelAdapter.posterMode = posters
         binding.contentHint.visibility = if (posters) View.VISIBLE else View.GONE
         val manager = binding.channelList.layoutManager
@@ -1608,7 +1612,7 @@ internal fun BrowseActivity.refreshGroupCounts() {
                 val changed = groupCounts != cached
                 if (!changed) return@launch
                 groupCounts = cached
-                categoryAdapter.refreshDetails()
+                if (!categoryAdapter.textOnly) categoryAdapter.refreshDetails()
                 if (hideEmptyGroups) render(restoreFocus = false, reloadChannels = false)
                 return@launch
             }
@@ -1632,9 +1636,19 @@ internal fun BrowseActivity.refreshGroupCounts() {
             if (!changed) return@launch
             groupCounts = counts
             if (bucket == CatalogDb.LIVE) rememberGuideCounts(saved.id, counts)
-            categoryAdapter.refreshDetails()
+            if (!categoryAdapter.textOnly) categoryAdapter.refreshDetails()
             if (hideEmptyGroups) render(restoreFocus = false, reloadChannels = false)
         }
+    }
+
+internal fun BrowseActivity.withFresh(categories: List<Category>): List<Category> {
+        if (!railBrowse()) return categories
+        val fresh = Category(PlaylistLoader.FRESH_ID, getString(R.string.nav_fresh), kind)
+        val favoritesAt = categories.indexOfFirst { it.id == PlaylistLoader.FAVORITES_ID }
+        if (favoritesAt < 0) return listOf(fresh) + categories
+        val next = categories.toMutableList()
+        next.add(favoritesAt + 1, fresh)
+        return next
     }
 
 internal fun BrowseActivity.render(restoreFocus: Boolean = false, reloadChannels: Boolean = true) {
@@ -1653,20 +1667,19 @@ internal fun BrowseActivity.render(restoreFocus: Boolean = false, reloadChannels
                 } else {
                     base
                 }
-                val spotlight = Category(PlaylistLoader.FOR_YOU_ID, getString(R.string.for_you), kind)
-                val liveEvents = Category(PlaylistLoader.LIVE_EVENTS_ID, "Live Games Now", kind)
-                val assembled = listOf(spotlight, liveEvents) + withRecent(listOf(favorites) + withAll)
+                val assembled = listOf(favorites) + withAll
                 val adultTail = assembled.filter { it.id == com.olympus.iptv.playlist.AdultGroup.GROUP_ID }
-                if (adultTail.isEmpty()) assembled else assembled.filterNot { it.id == com.olympus.iptv.playlist.AdultGroup.GROUP_ID } + adultTail
+                val ordered = if (adultTail.isEmpty()) assembled else assembled.filterNot { it.id == com.olympus.iptv.playlist.AdultGroup.GROUP_ID } + adultTail
+                withFresh(ordered)
             }
-            GuideSection.MOVIES -> withContinue(
+            GuideSection.MOVIES -> withFresh(
                 listOf(favorites) + withoutEmptyGroups(visibleGroups(data.vodCategories, config))
             )
             GuideSection.SHOWS -> {
                 val shows = data.seriesCategories.orEmpty().ifEmpty {
                     data.vodCategories.filter { PlaylistLoader.isSeriesName(it.name) }
                 }
-                withContinue(listOf(favorites) + withoutEmptyGroups(visibleGroups(shows, config)))
+                withFresh(listOf(favorites) + withoutEmptyGroups(visibleGroups(shows, config)))
             }
         }
         if (section != GuideSection.TV &&
@@ -1680,7 +1693,7 @@ internal fun BrowseActivity.render(restoreFocus: Boolean = false, reloadChannels
             selectedCategoryId = categories.firstOrNull()?.id
         }
         categoryAdapter.submit(categories, selectedCategoryId)
-        if (section == GuideSection.TV) warmGroupNow(categories)
+        if (section == GuideSection.TV && !categoryAdapter.textOnly) warmGroupNow(categories)
         refreshGroupCounts()
         if (binding.groupPills.visibility == View.VISIBLE) syncGroupPills()
         paintHomeContinue()
@@ -1772,6 +1785,29 @@ internal fun BrowseActivity.stillShowing(query: Int, sectionNow: GuideSection, c
             selectedCategoryId == categoryId
     }
 
+internal fun BrowseActivity.fillCachedEpg(channels: List<Channel>, categoryId: String) {
+        if (channels.isEmpty() || section != GuideSection.TV) return
+        val savedId = playlist?.id ?: return
+        val pending = channels.filter { it.kind == ContentKind.LIVE && !epgCache.containsKey(it.id) }
+        if (pending.isEmpty()) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            val db = (application as OlympusIptvApp).catalogDb
+            val loaded = ArrayList<Pair<String, com.olympus.iptv.data.EpgNowNext>>(pending.size)
+            for (channel in pending) {
+                val row = runCatching { db.readEpg(savedId, channel.epgChannelId ?: channel.id) }.getOrNull() ?: continue
+                loaded.add(channel.id to com.olympus.iptv.playlist.EpgUtils.nowNext(row.second))
+            }
+            if (loaded.isEmpty()) return@launch
+            withContext(Dispatchers.Main) {
+                if (isDestroyed || selectedCategoryId != categoryId) return@withContext
+                for ((id, epg) in loaded) {
+                    rememberEpg(id, epg)
+                    channelAdapter.notifyEpgChanged(id)
+                }
+            }
+        }
+    }
+
 internal fun BrowseActivity.showChannelWait(text: String) {
         pageCursor = null
         pageExhausted = false
@@ -1786,8 +1822,14 @@ internal fun BrowseActivity.showChannelWait(text: String) {
     }
 
 internal fun BrowseActivity.publishChannels(channels: List<Channel>, scrollTop: Boolean) {
-        (application as OlympusIptvApp).appScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-            com.olympus.iptv.data.NameStrip.prepare(channels.map { it.name })
+        val coldNames = ArrayList<String>()
+        for (channel in channels) {
+            if (!com.olympus.iptv.data.NameStrip.hasShown(channel.name)) coldNames.add(channel.name)
+        }
+        if (coldNames.isNotEmpty()) {
+            (application as OlympusIptvApp).appScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                com.olympus.iptv.data.NameStrip.prepare(coldNames)
+            }
         }
         visibleChannels.clear()
         visibleChannels.addAll(channels)
@@ -1939,16 +1981,6 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
                     )
                 }
             }
-            if (sectionNow == GuideSection.TV && page.channels.isNotEmpty()) {
-                withContext(Dispatchers.IO) {
-                    val db = (application as OlympusIptvApp).catalogDb
-                    for (ch in page.channels.take(25)) {
-                        if (epgCache.containsKey(ch.id)) continue
-                        val cached = db.readEpg(saved.id, ch.epgChannelId ?: ch.id) ?: continue
-                        epgCache[ch.id] = com.olympus.iptv.playlist.EpgUtils.nowNext(cached.second)
-                    }
-                }
-            }
             val named = prepareGroup(page.channels, config)
             if (!stillShowing(query, sectionNow, categoryId)) {
                 pageLoading = false
@@ -2033,6 +2065,9 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
                     if (visibleChannels.isEmpty() && pageExhausted) finishChannelPane(emptyList())
                     revealPendingChannel()
                 }
+            }
+            if (sectionNow == GuideSection.TV && named.isNotEmpty() && stillShowing(query, sectionNow, categoryId)) {
+                fillCachedEpg(named.take(16), categoryId)
             }
             if (section == GuideSection.TV && binding.programPane.visibility == View.VISIBLE) {
                 syncProgramGuide()
@@ -2176,13 +2211,36 @@ internal fun BrowseActivity.ensureGroupCountries() {
     }
 
 internal fun BrowseActivity.selectCategory(category: Category, immediate: Boolean) {
+        if (category.id == PlaylistLoader.FRESH_ID) {
+            categoryLoad?.let { focusHandler.removeCallbacks(it) }
+            categoryLoad = null
+            if (immediate) openFresh(section)
+            return
+        }
         categoryAdapter.setSelected(category.id)
         selectedCategoryName = category.name
-        styleGuideHeader()
+        if (immediate || binding.contentTitle.visibility == View.VISIBLE) styleGuideHeader()
         if (binding.groupPills.visibility == View.VISIBLE) syncGroupPills()
         categoryLoad?.let { focusHandler.removeCallbacks(it) }
         categoryLoad = null
-        if (!immediate) return
+        if (!immediate) {
+            if (railBrowse() &&
+                guideMenu == GuideMenu.CHANNELS &&
+                binding.contentColumn.visibility == View.VISIBLE &&
+                category.id != selectedCategoryId &&
+                !GroupLock.locked(activeConfig, category.id)
+            ) {
+                val picked = category
+                val load = Runnable {
+                    if (isDestroyed || selectedCategoryId == picked.id) return@Runnable
+                    selectedCategoryId = picked.id
+                    showChannels()
+                }
+                categoryLoad = load
+                focusHandler.postDelayed(load, 100L)
+            }
+            return
+        }
         if (GroupLock.locked(activeConfig, category.id)) {
             showGroupPin(category, open = true)
             return
@@ -2200,19 +2258,23 @@ internal fun BrowseActivity.selectCategory(category: Category, immediate: Boolea
             paintLastGroupChip()
         }
         showChannels()
-        openFullGuide()
+        if (railBrowse() && section == GuideSection.TV) {
+            enterAiringProgram()
+        } else if (!(railBrowse() && binding.programPane.visibility == View.VISIBLE)) {
+            openFullGuide()
+        }
     }
 
 internal fun BrowseActivity.scheduleEpisodePrefetch() {
         if (section != GuideSection.SHOWS) return
         binding.channelList.post {
             if (section != GuideSection.SHOWS) return@post
-            val layout = binding.channelList.layoutManager as? androidx.recyclerview.widget.GridLayoutManager
+            val layout = binding.channelList.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager
                 ?: return@post
             val first = layout.findFirstVisibleItemPosition()
             val last = layout.findLastVisibleItemPosition()
             if (first < 0 || last < first) return@post
-            val end = (last + layout.spanCount).coerceAtMost(visibleChannels.lastIndex)
+            val end = (last + 24).coerceAtMost(visibleChannels.lastIndex)
             val ids = ArrayList<String>(end - first + 1)
             for (index in first..end) {
                 val channel = visibleChannels.getOrNull(index) ?: continue
@@ -2237,7 +2299,7 @@ internal fun BrowseActivity.prefetchEpisodeLists(seriesIds: List<String>) {
                 seriesIds.filter { !EpisodeCache.contains(filesDir, saved.id, it) }
             }
             if (pending.isEmpty() || !isActive) return@launch
-            pending.chunked(2).forEach { batch ->
+            pending.chunked(6).forEach { batch ->
                 if (!isActive || section != GuideSection.SHOWS || playlist?.id != saved.id) return@launch
                 coroutineScope {
                     batch.map { seriesId ->
@@ -2545,7 +2607,7 @@ internal fun BrowseActivity.play(
                     name = channel.name,
                     logoUrl = channel.logoUrl,
                     service = channel.groupTitle.orEmpty(),
-                    season = channel.season ?: 1
+                    season = channel.season ?: -1
                 )
             )
             return

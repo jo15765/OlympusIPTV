@@ -194,6 +194,8 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
 
     internal val epgCache = java.util.concurrent.ConcurrentHashMap<String, EpgNowNext>()
     internal val groupClockFormat = SimpleDateFormat("MM/dd/yyyy  hh:mm a", Locale.US)
+    internal val welcomeDateFormat = SimpleDateFormat("MM/dd/yyyy", Locale.US)
+    internal val welcomeTimeFormat = SimpleDateFormat("h:mm:ss a", Locale.US)
     internal var groupClockMinute = Long.MIN_VALUE
     internal var guideRowsTall = false
     internal var lastLabelShiftScroll = Int.MIN_VALUE
@@ -310,6 +312,12 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
 
     internal var fittedTextPx = 0f
 
+    internal var fittedNameCount = 0
+
+    internal var fittedNameFirstId: String? = null
+
+    internal var railSurfacesPainted = false
+
     internal var alignGuideSource: androidx.recyclerview.widget.RecyclerView? = null
 
     internal var alignGuideTarget: androidx.recyclerview.widget.RecyclerView? = null
@@ -403,6 +411,12 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
 
     internal var guideScrollSync = false
 
+    internal var guideScrollDriver: androidx.recyclerview.widget.RecyclerView? = null
+
+    internal var guideLockPosted = false
+
+    internal var guideRealignPosted = false
+
     internal val halfHourMs = 30L * 60L * 1000L
 
     internal var guideHeaderHalfHour = -1L
@@ -423,6 +437,14 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
         override fun onReceive(context: Context?, intent: Intent?) {
             updateGroupClock(force = true)
             alignGuideToSystemClock()
+        }
+    }
+
+    internal val welcomeClock: Runnable = object : Runnable {
+        override fun run() {
+            if (isDestroyed || binding.blankPane.visibility != android.view.View.VISIBLE) return
+            paintWelcomeClock()
+            focusHandler.postDelayed(this, 1_000L)
         }
     }
 

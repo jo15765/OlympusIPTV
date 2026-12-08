@@ -4,7 +4,9 @@ import android.content.Context
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
-import coil.load
+import coil3.load
+import coil3.request.error
+import coil3.request.placeholder
 import com.olympus.iptv.R
 import com.olympus.iptv.ui.channelLogo
 import com.olympus.iptv.ui.prefetchLogos

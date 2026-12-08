@@ -34,16 +34,34 @@ internal fun BrowseActivity.styleGuideHeader() {
         binding.programHeaderScroll.layoutParams = programHeader
     }
     binding.guideDate.visibility = if (guide) View.VISIBLE else View.GONE
-    binding.guideNow.visibility = if (guide) View.VISIBLE else View.GONE
-    if (selectedCategoryName.isEmpty()) return
+    binding.guideNow.visibility = if (guide && !railBrowse()) View.VISIBLE else View.GONE
+    val hideCategoryTitle = guide || railBrowse()
+    binding.contentTitle.visibility = if (hideCategoryTitle) View.GONE else View.VISIBLE
     if (guide) {
+        val dateParams = binding.guideDate.layoutParams
+        if (dateParams.height != android.view.ViewGroup.LayoutParams.MATCH_PARENT) {
+            dateParams.height = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            binding.guideDate.layoutParams = dateParams
+        }
+        binding.guideDate.gravity = android.view.Gravity.CENTER_VERTICAL
         val now = com.olympus.iptv.playlist.EpgUtils.now()
         guideHeaderHalfHour = now / halfHourMs
         binding.guideDate.text = com.olympus.iptv.playlist.EpgUtils.formatWhen(now)
     } else {
         guideHeaderHalfHour = -1L
     }
-    paintBreadcrumb(selectedCategoryName)
+    if (!hideCategoryTitle && selectedCategoryName.isNotEmpty()) paintBreadcrumb(selectedCategoryName)
+}
+
+internal fun BrowseActivity.alignGroupRail() {
+    binding.btnSearch.post {
+        if (!viewReady() || isDestroyed) return@post
+        val top = binding.btnSearch.top
+        if (top <= 0) return@post
+        val bottom = (8 * resources.displayMetrics.density).toInt()
+        if (binding.groupColumn.paddingTop == top && binding.groupColumn.paddingBottom == bottom) return@post
+        binding.groupColumn.setPadding(0, top, 0, bottom)
+    }
 }
 
 internal fun BrowseActivity.jumpGuideToNow() {
@@ -77,14 +95,10 @@ internal fun BrowseActivity.scrollProgramGuide(x: Int) {
     binding.programHeaderScroll.scrollTo(x, 0)
     positionNowLine(x)
     for (index in 0 until binding.programList.childCount) {
-        val row = binding.programList.getChildAt(index)
-        row.findViewById<android.widget.HorizontalScrollView>(R.id.programRowScroll)?.scrollTo(x, 0)
+        val row = binding.programList.getChildAt(index) as? ProgramRowView ?: continue
+        if (row.scrollX != x) row.scrollTo(x, 0)
     }
-    if (kotlin.math.abs(x - lastLabelShiftScroll) >= 12) {
-        lastLabelShiftScroll = x
-        val needTall = programAdapter.refreshLabelShift(binding.programList)
-        applyGuideRowHeight(needTall)
-    }
+    binding.programList.invalidate()
     guideScrollSync = false
 }
 

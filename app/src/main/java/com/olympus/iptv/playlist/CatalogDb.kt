@@ -875,7 +875,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     ).use { cursor -> collectList(cursor).forEach(::add) }
                 }.isSuccess
             }
-            if (found.size >= limit || (indexed && found.isNotEmpty())) return found
+            if (indexed || found.size >= limit) return found
             fun take(where: String, args: Array<String>) {
                 if (found.size >= limit) return
                 db.query(
@@ -3248,7 +3248,9 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
 
     fun readEpgForChannels(
         playlistId: String,
-        ids: Collection<String>
+        ids: Collection<String>,
+        fromMs: Long = Long.MIN_VALUE,
+        toMs: Long = Long.MAX_VALUE
     ): Map<String, List<com.olympus.iptv.data.EpgProgram>> = read {
         if (playlistId.isBlank() || ids.isEmpty()) return@read emptyMap()
         val out = HashMap<String, List<com.olympus.iptv.data.EpgProgram>>()
@@ -3267,7 +3269,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     if (cursor.getLong(2) < freshAfter) continue
                     val id = cursor.getString(0) ?: continue
                     val payload = cursor.getString(1) ?: continue
-                    out[id] = decodeEpg(payload)
+                    out[id] = decodeEpg(payload, fromMs, toMs)
                 }
             }
         }
@@ -3290,13 +3292,46 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     }
 
     fun writeEpg(playlistId: String, channelId: String, programs: List<com.olympus.iptv.data.EpgProgram>) = write {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            applyEpgRow(db, System.currentTimeMillis(), playlistId, channelId, programs)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun writeEpgBatch(
+        playlistId: String,
+        rows: List<Pair<String, List<com.olympus.iptv.data.EpgProgram>>>
+    ) = write {
+        if (rows.isEmpty()) return@write
+        val db = writableDatabase
         val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            for ((channelId, programs) in rows) {
+                applyEpgRow(db, now, playlistId, channelId, programs)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun applyEpgRow(
+        db: SQLiteDatabase,
+        now: Long,
+        playlistId: String,
+        channelId: String,
+        programs: List<com.olympus.iptv.data.EpgProgram>
+    ) {
         val values = ContentValues()
         values.put("playlist_id", playlistId)
         values.put("channel_id", channelId)
         values.put("fetched_at", now)
         values.put("payload", encodeEpg(programs))
-        val db = writableDatabase
         db.insertWithOnConflict("epg_cache", null, values, SQLiteDatabase.CONFLICT_REPLACE)
         val activeProg = programs.firstOrNull { now >= it.startMillis && now < it.endMillis }
             ?: programs.firstOrNull { it.startMillis > now }
@@ -3322,8 +3357,8 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         val db = writableDatabase
         db.delete("epg_cache", "fetched_at < ?", arrayOf(cutoff.toString()))
 
-        runCatching { db.execSQL("VACUUM") }
-        runCatching { db.execSQL("PRAGMA wal_checkpoint(TRUNCATE)") }
+        runCatching { db.execSQL("PRAGMA incremental_vacuum(200)") }
+        runCatching { db.execSQL("PRAGMA wal_checkpoint(PASSIVE)") }
         runCatching { db.execSQL("PRAGMA optimize") }
         runCatching { stamp.writeText(day.toString()) }
     }
@@ -3457,7 +3492,11 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             ).joinToString("\t")
         }
 
-    private fun decodeEpg(payload: String?): List<com.olympus.iptv.data.EpgProgram> {
+    private fun decodeEpg(
+        payload: String?,
+        fromMs: Long = Long.MIN_VALUE,
+        toMs: Long = Long.MAX_VALUE
+    ): List<com.olympus.iptv.data.EpgProgram> {
         if (payload.isNullOrBlank()) return emptyList()
         val programs = ArrayList<com.olympus.iptv.data.EpgProgram>()
         for (line in payload.lineSequence()) {
@@ -3465,6 +3504,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             if (parts.size < 3) continue
             val start = parts[0].toLongOrNull() ?: continue
             val end = parts[1].toLongOrNull() ?: continue
+            if (end <= fromMs || start >= toMs) continue
             programs.add(
                 com.olympus.iptv.data.EpgProgram(
                     title = parts[2],

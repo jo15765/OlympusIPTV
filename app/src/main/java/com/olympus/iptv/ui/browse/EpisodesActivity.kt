@@ -12,8 +12,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import coil.load
-import coil.size.Scale
+import coil3.load
+import coil3.request.error
+import coil3.request.placeholder
+import coil3.size.Scale
+import coil3.toBitmap
 import com.olympus.iptv.OlympusIptvApp
 import com.olympus.iptv.R
 import com.olympus.iptv.data.Channel
@@ -306,7 +309,7 @@ class EpisodesActivity : AppCompatActivity() {
             error(R.drawable.ic_channel_placeholder)
             if (view === binding.showArt) {
                 listener(onSuccess = { _, result ->
-                    val bitmap = (result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return@listener
+                    val bitmap = result.image.toBitmap()
                     com.olympus.iptv.ui.BackdropGlow.apply(bitmap, binding.root)
                 })
             }
