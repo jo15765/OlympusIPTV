@@ -178,6 +178,7 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
     internal var emptyPageSkips = 0
     internal var pendingChannelFocus = -1
     internal var pendingChannelFocusId = View.NO_ID
+    internal var pendingGuideFocus = false
     internal var pageLoading = false
     internal var loadingFromDb = false
     internal val libraryMutex = Mutex()
@@ -186,6 +187,7 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
     internal val favoriteOrder = mutableListOf<String>()
     internal var recentEntries: List<WatchEntry> = emptyList()
     internal var groupCounts: Map<String, Int> = emptyMap()
+    internal var heldLiveCategories: List<com.olympus.iptv.data.Category> = emptyList()
     internal var groupCountToken = 0
     internal val groupCountCache = HashMap<String, Map<String, Int>>()
     internal var hideEmptyGroups = true
@@ -666,9 +668,9 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
         const val CARD_SPAN = 3
         const val PAGE_SIZE_TV = 200
         const val PAGE_SIZE_PHONE = 100
-        const val PAGE_SIZE_HUGE = 20
+        const val PAGE_SIZE_HUGE = 80
         const val LARGE_LIVE_GROUP = 250
-        const val HUGE_PREFETCH_REMAIN = 5
+        const val HUGE_PREFETCH_REMAIN = 24
         const val DEFAULT_PREFETCH_REMAIN = 30
         const val MAX_EMPTY_PAGE_SKIPS = 40
         const val FOCUS_SETTLE_MS = 160L

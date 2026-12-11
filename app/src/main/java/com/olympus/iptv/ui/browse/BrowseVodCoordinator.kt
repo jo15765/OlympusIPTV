@@ -1500,11 +1500,18 @@ internal fun BrowseActivity.revealPendingChannel() {
         val index = pendingChannelFocus
         if (index < 0) return
         val focusId = pendingChannelFocusId
+        val guide = pendingGuideFocus
         pendingChannelFocus = -1
         pendingChannelFocusId = View.NO_ID
+        pendingGuideFocus = false
         val count = channelAdapter.itemCount
         if (count == 0) return
-        focusRowAt(binding.channelList, if (index < count) index else 0, focusId)
+        val row = if (index < count) index else count - 1
+        if (guide && binding.programPane.visibility == View.VISIBLE) {
+            focusProgram(row, currentProgramColumn(row))
+        } else {
+            focusRowAt(binding.channelList, row, focusId)
+        }
     }
 
 internal fun BrowseActivity.openFavoritesSetup() {
@@ -1679,7 +1686,9 @@ internal fun BrowseActivity.render(restoreFocus: Boolean = false, reloadChannels
         val config = activeConfig
         val categories = when (section) {
             GuideSection.TV -> {
-                val visible = withoutEmptyGroups(visibleGroups(data.liveCategories, config))
+                val listed = data.liveCategories.ifEmpty { heldLiveCategories }
+                if (data.liveCategories.isNotEmpty()) heldLiveCategories = data.liveCategories
+                val visible = withoutEmptyGroups(visibleGroups(listed, config))
                 val base = if (config.groupOrder.isNullOrEmpty()) LiveGroupOrder.arrange(visible) else visible
                 val withAll = if (base.none { it.id == PlaylistLoader.ALL_ID }) {
                     listOf(Category(PlaylistLoader.ALL_ID, getString(R.string.all_channels))) + base

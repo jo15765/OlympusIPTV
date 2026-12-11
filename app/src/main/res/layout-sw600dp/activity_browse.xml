@@ -204,6 +204,14 @@
                 android:text="@string/search" />
 
             <TextView
+                android:id="@+id/tabSports"
+                style="@style/OlympusIptvNavItem"
+                android:drawableStart="@drawable/ic_nav_sports"
+                android:drawablePadding="8dp"
+                android:drawableTint="@color/nav_icon"
+                android:text="@string/nav_sports" />
+
+            <TextView
                 android:id="@+id/tabLive"
                 style="@style/OlympusIptvNavItem"
                 android:drawableStart="@drawable/ic_nav_tv"
@@ -226,14 +234,6 @@
                 android:drawablePadding="8dp"
                 android:drawableTint="@color/nav_icon"
                 android:text="@string/nav_shows" />
-
-            <TextView
-                android:id="@+id/tabSports"
-                style="@style/OlympusIptvNavItem"
-                android:drawableStart="@drawable/ic_nav_sports"
-                android:drawablePadding="8dp"
-                android:drawableTint="@color/nav_icon"
-                android:text="@string/nav_sports" />
 
             <TextView
                 android:id="@+id/tabMusic"
@@ -264,7 +264,8 @@
                 android:drawableStart="@drawable/ic_nav_shows"
                 android:drawablePadding="8dp"
                 android:drawableTint="@color/nav_icon"
-                android:text="@string/nav_library" />
+                android:text="@string/nav_library"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/btnRecord"
@@ -884,6 +885,75 @@
             android:visibility="gone">
 
             <LinearLayout
+                android:id="@+id/previewCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:background="@drawable/bg_info_card"
+                android:focusable="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="8dp"
+                android:visibility="gone">
+
+                <FrameLayout
+                    android:layout_width="240dp"
+                    android:layout_height="135dp"
+                    android:background="@color/bg">
+
+                    <androidx.media3.ui.PlayerView
+                        android:id="@+id/previewPlayer"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:focusable="false"
+                        android:keepScreenOn="true"
+                        app:resize_mode="fit"
+                        app:show_buffering="when_playing"
+                        app:surface_type="texture_view"
+                        app:use_controller="false" />
+
+                    <ImageView
+                        android:id="@+id/previewStill"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:contentDescription="@null"
+                        android:padding="28dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_channel_placeholder" />
+                </FrameLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/previewTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:text="Olympus IPTV"
+                        android:textColor="@color/text_primary"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/previewCaption"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:text="Select a channel to watch"
+                        android:textColor="@color/accent"
+                        android:textSize="13sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
@@ -951,114 +1021,6 @@
                     android:background="@drawable/bg_now_line"
                     android:visibility="invisible" />
             </FrameLayout>
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/previewCard"
-            android:layout_width="300dp"
-            android:layout_height="match_parent"
-            android:layout_weight="0"
-            android:background="@color/bg"
-            android:orientation="vertical"
-            android:padding="18dp"
-            android:visibility="gone">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingBottom="10dp">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:letterSpacing="0.12"
-                    android:text="LIVE PREVIEW"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextClock
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:format12Hour="h:mm a"
-                    android:format24Hour="HH:mm"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <FrameLayout
-                android:layout_width="match_parent"
-                android:layout_height="220dp"
-                android:background="@drawable/bg_info_card">
-
-                <androidx.media3.ui.PlayerView
-                    android:id="@+id/previewPlayer"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:focusable="false"
-                    android:keepScreenOn="true"
-                    app:resize_mode="fit"
-                    app:show_buffering="when_playing"
-                    app:surface_type="texture_view"
-                    app:use_controller="false" />
-
-                <ImageView
-                    android:id="@+id/previewStill"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:contentDescription="@null"
-                    android:padding="36dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_channel_placeholder" />
-            </FrameLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_marginTop="14dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_info_card"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <TextView
-                    android:id="@+id/previewTitle"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:maxLines="2"
-                    android:text="Olympus IPTV"
-                    android:textColor="@color/text_primary"
-                    android:textSize="18sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/previewCaption"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:ellipsize="end"
-                    android:maxLines="4"
-                    android:text="Select a channel to watch"
-                    android:textColor="@color/accent"
-                    android:textSize="14sp" />
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="OK: Play  •  Left: Groups  •  Right: Guide"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-            </LinearLayout>
         </LinearLayout>
 
         <FrameLayout
@@ -1223,7 +1185,8 @@
             android:text="@string/nav_library"
             android:textColor="@color/text_primary"
             android:textSize="12sp"
-            android:textStyle="bold" />
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/bottomTabAdmin"

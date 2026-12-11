@@ -114,6 +114,7 @@ internal fun BrowseActivity.visibleGroups(categories: List<com.olympus.iptv.data
 }
 
 internal fun BrowseActivity.withoutEmptyGroups(categories: List<com.olympus.iptv.data.Category>): List<com.olympus.iptv.data.Category> {
+    if (section == GuideSection.TV) return categories
     if (!hideEmptyGroups || groupCounts.isEmpty()) return categories
     return categories.filter { category ->
         category.id == PlaylistLoader.ALL_ID ||

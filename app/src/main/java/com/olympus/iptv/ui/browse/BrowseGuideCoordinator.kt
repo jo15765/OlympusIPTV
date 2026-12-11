@@ -405,6 +405,7 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
                     guideScrollDriver = recyclerView
                     alignGuide(recyclerView, binding.channelList)
                 }
+                if (dy > 0) maybePrefetchGroupPage(recyclerView)
             }
         })
         focusHandler.postDelayed(object : Runnable {
@@ -788,8 +789,9 @@ internal suspend fun BrowseActivity.bootstrap(savedIn: SavedPlaylist) {
                     moviesPending = true
                     showsPending = true
                     loadingFromDb = true
+                    val remembered = withContext(Dispatchers.IO) { readGuideOpen(saved.id) }?.first.orEmpty()
                     showCatalog(
-                        LoadedPlaylist(liveCategories = emptyList(), liveChannels = emptyList()),
+                        LoadedPlaylist(liveCategories = remembered, liveChannels = emptyList()),
                         localLineup,
                         openGuide = true
                     )
@@ -1756,30 +1758,19 @@ internal fun BrowseActivity.moveWithin(list: androidx.recyclerview.widget.Recycl
         val holder = currentFocus?.let { list.findContainingViewHolder(it) }
         val current = holder?.bindingAdapterPosition?.takeIf { it != androidx.recyclerview.widget.RecyclerView.NO_POSITION } ?: 0
         val focusId = currentFocus?.id ?: View.NO_ID
-        if (direction > 0 && current == count - 1) {
+        val nextIndex = current + direction
+        if (direction > 0 && nextIndex >= count) {
             if (moreBelow && list === binding.channelList) {
                 pendingChannelFocus = count
                 pendingChannelFocusId = focusId
+                pendingGuideFocus = false
                 loadGroupPage(reset = false)
-                return
             }
-            focusRowAt(list, 0, focusId)
             return
         }
-        val nextIndex = current + direction
-        if (direction > 0 && nextIndex >= count) {
-            if (moreBelow && list === binding.channelList && current < count - 1) {
-                pendingChannelFocus = count
-                pendingChannelFocusId = focusId
-                loadGroupPage(reset = false)
-                return
-            }
-            focusRowAt(list, 0, focusId)
-            return
-        }
-        if (nextIndex < 0) {
-            focusRowAt(list, count - 1, focusId)
-            return
+        if (nextIndex < 0) return
+        if (moreBelow && list === binding.channelList && nextIndex >= count - pagePrefetchRemain(selectedCategoryId)) {
+            loadGroupPage(reset = false)
         }
         focusRowAt(list, nextIndex, focusId)
     }
@@ -1869,7 +1860,11 @@ internal fun BrowseActivity.applyGuideColumns() {
         val phoneChrome = phoneCards
         val titanRails = !phoneChrome && guideMenu == GuideMenu.CHANNELS
         val immersiveGuide = railBrowse() && live && guideMenu == GuideMenu.PROGRAMS
-        val showGroups = !immersiveGuide && (titanRails || !full || tablet)
+        val showGroups = if (!phoneChrome && live && full) {
+            true
+        } else {
+            !immersiveGuide && (titanRails || !full || tablet)
+        }
         val showChannels = full
 
         val showPrograms = live && full && !phoneChrome
@@ -2043,9 +2038,12 @@ internal fun BrowseActivity.applyGuideColumns() {
         }
         if (immersiveGuide) {
             val preview = binding.previewCard.layoutParams as LinearLayout.LayoutParams
-            val previewWidth = (300 * density).toInt()
-            if (preview.width != previewWidth || preview.weight != 0f) {
-                preview.width = previewWidth
+            if (preview.width != LinearLayout.LayoutParams.MATCH_PARENT ||
+                preview.height != LinearLayout.LayoutParams.WRAP_CONTENT ||
+                preview.weight != 0f
+            ) {
+                preview.width = LinearLayout.LayoutParams.MATCH_PARENT
+                preview.height = LinearLayout.LayoutParams.WRAP_CONTENT
                 preview.weight = 0f
                 binding.previewCard.layoutParams = preview
             }
@@ -2820,6 +2818,7 @@ internal fun BrowseActivity.maybeShowGuidePip() {
         } ?: return
         if (app.lastPlayedPlaylistId != playlist?.id) return
         previewCtl.showGuidePip(channel) { play(it) }
+        if (epgReady()) binding.guideRow.post { epgCtl.syncChannelOffset() }
         paintNowPlayingBar()
     }
 

@@ -52,18 +52,19 @@ class LibraryActivity : AppCompatActivity(), LibraryHost {
         listOf(binding.pillQueue, binding.pillFresh, binding.pillReminders, binding.libraryBack)
             .forEach { FocusMotion.bind(it, enabled = !com.olympus.iptv.ui.DeviceForm.isTouchPrimary(this)) }
         val start = savedInstanceState?.getInt(STATE_TAB) ?: intent.getIntExtra(EXTRA_TAB, 0)
+        binding.libraryPills.visibility = android.view.View.GONE
+        binding.libraryTitle.text = when (start) {
+            1 -> getString(R.string.nav_fresh)
+            2 -> getString(R.string.nav_reminders)
+            else -> getString(R.string.nav_queue)
+        }
         if (intent.getStringExtra(EXTRA_BUCKET).orEmpty().isNotEmpty()) {
             binding.libraryHeader.visibility = android.view.View.GONE
-            binding.libraryPills.visibility = android.view.View.GONE
         }
         showTab(start)
         binding.libraryHost.post {
             if (tab == 1) {
-                val focused = (supportFragmentManager.findFragmentByTag(TAGS[1]) as? FreshFragment)
-                    ?.focusFirstCard() == true
-                if (!focused && binding.libraryPills.visibility == android.view.View.VISIBLE) focusPill()
-            } else {
-                focusPill()
+                (supportFragmentManager.findFragmentByTag(TAGS[1]) as? FreshFragment)?.focusFirstCard()
             }
         }
     }
@@ -84,8 +85,9 @@ class LibraryActivity : AppCompatActivity(), LibraryHost {
         }
         if (event.action == KeyEvent.ACTION_DOWN) {
             val focused = currentFocus
-            val onChrome = focused === binding.pillQueue || focused === binding.pillFresh ||
-                focused === binding.pillReminders || focused === binding.libraryBack
+            val onChrome = binding.libraryPills.visibility == android.view.View.VISIBLE &&
+                (focused === binding.pillQueue || focused === binding.pillFresh ||
+                    focused === binding.pillReminders || focused === binding.libraryBack)
             if (onChrome) {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {

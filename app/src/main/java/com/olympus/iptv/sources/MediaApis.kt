@@ -96,8 +96,79 @@ object JellyfinApi {
         "X-Emby-Authorization" to authHeader(link.deviceId)
     )
 
-    private fun authHeader(deviceId: String): String =
+    internal fun authHeader(deviceId: String): String =
         "MediaBrowser Client=\"Olympus IPTV\", Device=\"Android TV\", DeviceId=\"$deviceId\", Version=\"1\""
+}
+
+object EmbyConnect {
+    fun signIn(email: String, password: String, deviceId: String): List<JellyfinLink> {
+        if (email.isBlank() || password.isBlank()) {
+            throw SourceException("Email and password are required")
+        }
+        val app = mapOf(
+            "Accept" to "application/json",
+            "X-Application" to "Olympus IPTV/1.0"
+        )
+        val auth = Net.post(
+            "https://connect.emby.media/service/user/authenticate",
+            """{"nameOrEmail":${json(email)},"rawpw":${json(password)}}""",
+            app
+        )
+        val root = JsonParser.parseString(auth).asJsonObject
+        val connectToken = root.get("AccessToken")?.asString.orEmpty()
+        val userId = root.getAsJsonObject("User")?.get("Id")?.asString.orEmpty()
+        if (connectToken.isBlank() || userId.isBlank()) {
+            throw SourceException("Emby Connect did not return a sign-in")
+        }
+        val listed = Net.get(
+            "https://connect.emby.media/service/servers?userId=${enc(userId)}",
+            app + ("X-Connect-UserToken" to connectToken)
+        )
+        val parsed = JsonParser.parseString(listed)
+        val servers = when {
+            parsed.isJsonArray -> parsed.asJsonArray
+            parsed.isJsonObject -> parsed.asJsonObject.getAsJsonArray("Items")
+            else -> null
+        } ?: throw SourceException("Emby Connect did not list a server")
+        val jobs = ArrayList<java.util.concurrent.CompletableFuture<JellyfinLink?>>(servers.size())
+        for (element in servers) {
+            val server = element.asJsonObject
+            val name = server.get("Name")?.asString ?: "Emby"
+            val url = sourceUrl(
+                server.get("Url")?.asString ?: server.get("LocalAddress")?.asString.orEmpty()
+            )
+            val accessKey = server.get("AccessKey")?.asString.orEmpty()
+            if (url.isBlank()) continue
+            jobs.add(java.util.concurrent.CompletableFuture.supplyAsync {
+                val exchanged = runCatching { exchange(url, userId, accessKey, deviceId) }.getOrNull() ?: return@supplyAsync null
+                JellyfinLink(name, url, email, exchanged.first, exchanged.second, deviceId)
+            })
+        }
+        val links = ArrayList<JellyfinLink>(jobs.size)
+        for (job in jobs) job.get()?.let { links.add(it) }
+        if (links.isEmpty()) throw SourceException("Emby Connect signed in, but no server accepted it")
+        return links
+    }
+
+    private fun exchange(url: String, connectUserId: String, accessKey: String, deviceId: String): Pair<String, String> {
+        val headers = buildMap {
+            put("Accept", "application/json")
+            put("X-Emby-Authorization", JellyfinApi.authHeader(deviceId))
+            if (accessKey.isNotBlank()) put("X-Emby-Token", accessKey)
+        }
+        val text = Net.post(
+            "$url/Connect/Exchange?format=json",
+            """{"ConnectUserId":${json(connectUserId)}}""",
+            headers
+        )
+        val json = JsonParser.parseString(text).asJsonObject
+        val user = json.get("LocalUserId")?.asString.orEmpty()
+        val token = json.get("AccessToken")?.asString.orEmpty()
+        if (user.isBlank() || token.isBlank()) throw SourceException("Emby did not finish the sign-in")
+        return user to token
+    }
+
+    private fun enc(value: String): String = java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
 }
 
 object PlexApi {
@@ -339,56 +410,90 @@ object MusicApi {
 }
 
 object SportsApi {
+    private const val HOLD_MS = 45_000L
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<MediaRow>>>()
+    private val inflight = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<List<MediaRow>>>()
 
-    fun scoreboard(sport: String, league: String): List<MediaRow> {
-        val key = "$sport/$league"
-        val now = System.currentTimeMillis()
-        val hit = cache[key]
-        if (hit != null && now - hit.first < 45_000L) return hit.second
+    fun scoreboard(sport: String, league: String): List<MediaRow> = load("$sport/$league") {
         val text = Net.get("https://site.api.espn.com/apis/site/v2/sports/$sport/$league/scoreboard")
-        val events = JsonParser.parseString(text).asJsonObject.getAsJsonArray("events")
-        val rows = ArrayList<MediaRow>()
-        if (events != null) {
-            for (element in events) {
-                val event = element.asJsonObject
-                val id = event.get("id")?.asString ?: continue
-                val competition = event.getAsJsonArray("competitions")?.firstOrNull()?.asJsonObject
-                val teams = competition?.getAsJsonArray("competitors")
-                var home = ""
-                var away = ""
-                var homeScore = ""
-                var awayScore = ""
-                if (teams != null) {
-                    for (teamElement in teams) {
-                        val team = teamElement.asJsonObject
-                        val name = team.getAsJsonObject("team")?.get("shortDisplayName")?.asString
-                            ?: team.getAsJsonObject("team")?.get("displayName")?.asString
-                            ?: continue
-                        val score = team.get("score")?.asString.orEmpty()
-                        if (team.get("homeAway")?.asString == "home") {
-                            home = name
-                            homeScore = score
-                        } else {
-                            away = name
-                            awayScore = score
-                        }
-                    }
-                }
-                val status = competition?.getAsJsonObject("status")?.getAsJsonObject("type")
-                val detail = status?.get("shortDetail")?.asString
-                    ?: event.get("status")?.asJsonObject?.getAsJsonObject("type")?.get("shortDetail")?.asString
-                    ?: ""
-                val state = status?.get("state")?.asString ?: ""
-                val title = when {
-                    home.isBlank() -> event.get("shortName")?.asString ?: event.get("name")?.asString ?: "Game"
-                    awayScore.isNotBlank() || homeScore.isNotBlank() -> "$away  $awayScore  –  $homeScore  $home"
-                    else -> "$away  at  $home"
-                }
-                rows.add(MediaRow(id, title, detail, state, "$away|$home"))
+        parse(text)
+    }
+
+    /** Every league at once. A second open of All reuses the board for 45 seconds. */
+    fun boards(leagues: List<Triple<String, String, String>>): List<MediaRow> = load("all") {
+        val parts = leagues.map { (sport, league, label) ->
+            java.util.concurrent.CompletableFuture.supplyAsync {
+                val games = runCatching { scoreboard(sport, league) }.getOrDefault(emptyList())
+                if (label.isEmpty() || games.isEmpty()) games
+                else games.map { game -> game.copy(title = "$label   ${game.title}") }
             }
         }
-        cache[key] = now to rows
+        val rows = ArrayList<MediaRow>()
+        for (part in parts) rows.addAll(part.get())
+        rows
+    }
+
+    private fun load(key: String, fetch: () -> List<MediaRow>): List<MediaRow> {
+        val now = System.currentTimeMillis()
+        val hit = cache[key]
+        if (hit != null && now - hit.first < HOLD_MS) return hit.second
+        val created = java.util.concurrent.CompletableFuture<List<MediaRow>>()
+        val existing = inflight.putIfAbsent(key, created)
+        if (existing != null) return existing.get()
+        return try {
+            val rows = fetch()
+            cache[key] = System.currentTimeMillis() to rows
+            created.complete(rows)
+            rows
+        } catch (error: Throwable) {
+            created.completeExceptionally(error)
+            throw error
+        } finally {
+            inflight.remove(key, created)
+        }
+    }
+
+    private fun parse(text: String): List<MediaRow> {
+        val events = JsonParser.parseString(text).asJsonObject.getAsJsonArray("events") ?: return emptyList()
+        val rows = ArrayList<MediaRow>(events.size())
+        for (element in events) {
+            val event = element.asJsonObject
+            val id = event.get("id")?.asString ?: continue
+            val competition = event.getAsJsonArray("competitions")?.firstOrNull()?.asJsonObject
+            val teams = competition?.getAsJsonArray("competitors")
+            var home = ""
+            var away = ""
+            var homeScore = ""
+            var awayScore = ""
+            if (teams != null) {
+                for (teamElement in teams) {
+                    val team = teamElement.asJsonObject
+                    val club = team.getAsJsonObject("team")
+                    val name = club?.get("shortDisplayName")?.asString
+                        ?: club?.get("displayName")?.asString
+                        ?: continue
+                    val score = team.get("score")?.asString.orEmpty()
+                    if (team.get("homeAway")?.asString == "home") {
+                        home = name
+                        homeScore = score
+                    } else {
+                        away = name
+                        awayScore = score
+                    }
+                }
+            }
+            val status = competition?.getAsJsonObject("status")?.getAsJsonObject("type")
+            val detail = status?.get("shortDetail")?.asString
+                ?: event.get("status")?.asJsonObject?.getAsJsonObject("type")?.get("shortDetail")?.asString
+                ?: ""
+            val state = status?.get("state")?.asString ?: ""
+            val title = when {
+                home.isBlank() -> event.get("shortName")?.asString ?: event.get("name")?.asString ?: "Game"
+                awayScore.isNotBlank() || homeScore.isNotBlank() -> "$away  $awayScore  –  $homeScore  $home"
+                else -> "$away  at  $home"
+            }
+            rows.add(MediaRow(id, title, detail, state, "$away|$home"))
+        }
         return rows
     }
 }

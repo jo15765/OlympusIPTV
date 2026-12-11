@@ -27,6 +27,11 @@ class SourceFormActivity : AppCompatActivity() {
             binding.formUser.visibility = View.GONE
             binding.formSecret.hint = getString(R.string.source_api_key)
         }
+        if (kind == KIND_EMBY_CONNECT) {
+            binding.formAddress.visibility = View.GONE
+            binding.formUser.hint = getString(R.string.source_email)
+            binding.formSecret.hint = getString(R.string.source_secret)
+        }
         val book = SourcesStore.read(this)
         when (kind) {
             KIND_MUSIC -> {
@@ -36,19 +41,23 @@ class SourceFormActivity : AppCompatActivity() {
             KIND_REQUEST -> binding.formAddress.setText(book.jellyseerr?.url.orEmpty())
         }
         binding.formSave.setOnClickListener { save() }
-        binding.formAddress.requestFocus()
+        if (kind == KIND_EMBY_CONNECT) binding.formUser.requestFocus() else binding.formAddress.requestFocus()
     }
 
     private fun titleFor(): String = when (kind) {
         KIND_MUSIC -> getString(R.string.source_music_server)
         KIND_REQUEST -> getString(R.string.source_add_request)
+        KIND_EMBY_CONNECT -> getString(R.string.source_emby_connect)
+        KIND_EMBY -> getString(R.string.source_emby_server)
         else -> getString(R.string.source_add_jellyfin)
     }
 
     private fun leadFor(): String = when (kind) {
         KIND_MUSIC -> getString(R.string.music_sign_in)
         KIND_REQUEST -> "Jellyseerr uses the server address and an API key."
-        else -> "Jellyfin or Emby. The password is checked before it is saved."
+        KIND_EMBY_CONNECT -> getString(R.string.source_emby_connect_lead)
+        KIND_EMBY -> getString(R.string.source_emby_server_lead)
+        else -> "Jellyfin. The password is checked before it is saved."
     }
 
     private fun save() {
@@ -80,6 +89,14 @@ class SourceFormActivity : AppCompatActivity() {
                 val link = JellyseerrApi.check(address, secret)
                 SourcesStore.write(this, book.copy(jellyseerr = link))
             }
+            KIND_EMBY_CONNECT -> {
+                val deviceId = book.servers().firstOrNull()?.deviceId?.takeIf { it.isNotBlank() }
+                    ?: UUID.randomUUID().toString()
+                val links = EmbyConnect.signIn(user, secret, deviceId)
+                val urls = links.map { it.url }.toSet()
+                val next = book.servers().filterNot { it.url in urls } + links
+                SourcesStore.write(this, book.copy(jellyfin = next))
+            }
             else -> {
                 val deviceId = book.servers().firstOrNull()?.deviceId?.takeIf { it.isNotBlank() }
                     ?: UUID.randomUUID().toString()
@@ -92,6 +109,8 @@ class SourceFormActivity : AppCompatActivity() {
 
     companion object {
         const val KIND_JELLYFIN = "jellyfin"
+        const val KIND_EMBY = "emby"
+        const val KIND_EMBY_CONNECT = "emby-connect"
         const val KIND_MUSIC = "music"
         const val KIND_REQUEST = "request"
         private const val EXTRA_KIND = "kind"

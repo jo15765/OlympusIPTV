@@ -223,7 +223,7 @@ class BrowsePreviewController(
         binding.previewCard.visibility = android.view.View.VISIBLE
         binding.previewCard.setOnClickListener { onExpand(channel) }
         binding.previewCard.isClickable = true
-        binding.previewCard.isFocusable = true
+        binding.previewCard.isFocusable = false
         queue(channel, liveSection = true)
     }
 
@@ -232,9 +232,21 @@ class BrowsePreviewController(
     }
 
     private fun updateCaption(channel: Channel) {
-        binding.previewTitle.text = channel.name
+        val show = com.olympus.iptv.playlist.ShowGuide.bingeShowName(channel.name)
+        val episode = com.olympus.iptv.playlist.ShowGuide.airingEpisode(channel.name)
         val program = epgNowTitle(channel.id)?.takeIf { it.isNotBlank() }
-        binding.previewCaption.text = program ?: "Select a channel to watch"
+        if (show != null && episode != null) {
+            binding.previewTitle.text = show
+            binding.previewCaption.text = episode
+            return
+        }
+        binding.previewTitle.text = channel.name
+        val caption = when {
+            program != null && com.olympus.iptv.playlist.ShowGuide.isEpisode(program) -> program
+            episode != null -> episode
+            else -> program
+        }
+        binding.previewCaption.text = caption ?: "Select a channel to watch"
     }
 
     private fun showStill(channel: Channel) {

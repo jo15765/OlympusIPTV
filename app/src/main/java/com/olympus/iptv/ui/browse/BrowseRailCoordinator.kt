@@ -187,10 +187,10 @@ internal fun BrowseActivity.tightenNavRail() {
         val inner = binding.navRail.getChildAt(0) as? android.view.ViewGroup ?: return
         val labels = listOf(
             binding.btnSearch,
+            binding.tabSports,
             binding.tabLive,
             binding.tabVod,
             binding.tabShows,
-            binding.tabSports,
             binding.tabMusic,
             binding.btnSources,
             binding.btnLibrary,
@@ -708,14 +708,13 @@ internal fun BrowseActivity.focusIsIn(root: View): Boolean {
 internal fun BrowseActivity.showPhoneMenu() {
         val popup = android.widget.PopupMenu(this, binding.mobileMenu)
         popup.menu.add(0, 1, 0, R.string.search)
-        popup.menu.add(0, 2, 1, R.string.nav_tv)
-        popup.menu.add(0, 3, 2, R.string.vod)
-        popup.menu.add(0, 4, 3, R.string.nav_shows)
-        popup.menu.add(0, 11, 4, R.string.nav_sports)
+        popup.menu.add(0, 11, 1, R.string.nav_sports)
+        popup.menu.add(0, 2, 2, R.string.nav_tv)
+        popup.menu.add(0, 3, 3, R.string.vod)
+        popup.menu.add(0, 4, 4, R.string.nav_shows)
         popup.menu.add(0, 12, 5, R.string.nav_music)
         popup.menu.add(0, 13, 6, R.string.nav_sources)
-        popup.menu.add(0, 5, 7, R.string.nav_library)
-        popup.menu.add(0, 6, 8, R.string.nav_recordings)
+        popup.menu.add(0, 6, 7, R.string.nav_recordings)
         popup.menu.add(0, 7, 9, R.string.nav_queue)
         popup.menu.add(0, 8, 10, R.string.nav_reminders)
         popup.menu.add(0, 9, 11, R.string.nav_admin)
@@ -729,7 +728,6 @@ internal fun BrowseActivity.showPhoneMenu() {
                 11 -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_SPORTS, playlist?.id))
                 12 -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_MUSIC, playlist?.id))
                 13 -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_SOURCES, playlist?.id))
-                5 -> playlist?.let { startActivity(LibraryActivity.intent(this, it.id)) }
                 6 -> playlist?.let { startActivity(com.olympus.iptv.record.RecordActivity.intent(this, it.id)) }
                 7 -> playlist?.let { startActivity(LibraryActivity.intent(this, it.id, tab = 0)) }
                 8 -> playlist?.let { startActivity(LibraryActivity.intent(this, it.id, tab = 2)) }
@@ -1092,9 +1090,28 @@ internal fun BrowseActivity.guideFocusTime(slot: ProgramGuideAdapter.Slot): Long
 internal fun BrowseActivity.focusProgramAtTime(row: Int, time: Long) {
         val count = programAdapter.itemCount
         if (count == 0) return
-        val safeRow = ((row % count) + count) % count
-        val channel = visibleChannels.getOrNull(safeRow) ?: return
-        focusProgram(safeRow, programAdapter.columnAt(channel, time))
+        if (row < 0) {
+            val channel = visibleChannels.firstOrNull() ?: return
+            focusProgram(0, programAdapter.columnAt(channel, time))
+            return
+        }
+        if (row >= count) {
+            if (channelHasMore()) {
+                pendingChannelFocus = count
+                pendingGuideFocus = true
+                loadGroupPage(reset = false)
+            } else {
+                val last = count - 1
+                val channel = visibleChannels.getOrNull(last) ?: return
+                focusProgram(last, programAdapter.columnAt(channel, time))
+            }
+            return
+        }
+        if (channelHasMore() && row >= count - pagePrefetchRemain(selectedCategoryId)) {
+            loadGroupPage(reset = false)
+        }
+        val channel = visibleChannels.getOrNull(row) ?: return
+        focusProgram(row, programAdapter.columnAt(channel, time))
     }
 
 internal fun BrowseActivity.focusOnGuideRow(): Boolean =
@@ -1121,10 +1138,10 @@ internal fun BrowseActivity.programFocusHeld(): Boolean {
         return slot.column == programAdapter.columnAt(channel, com.olympus.iptv.playlist.EpgUtils.now())
     }
 
-internal fun BrowseActivity.focusProgram(row: Int, column: Int, retry: Boolean = true) {
+internal fun BrowseActivity.focusProgram(row: Int, column: Int, attempts: Int = 8) {
         val count = programAdapter.itemCount
         if (count == 0) return
-        val safeRow = ((row % count) + count) % count
+        val safeRow = row.coerceIn(0, count - 1)
         guideScrollSync = true
         binding.programList.scrollToPosition(safeRow)
         binding.channelList.scrollToPosition(safeRow)
@@ -1133,17 +1150,11 @@ internal fun BrowseActivity.focusProgram(row: Int, column: Int, retry: Boolean =
             val track = binding.programList.findViewHolderForAdapterPosition(safeRow)
                 ?.itemView as? ProgramRowView
             if (track == null || track.columnCount == 0) {
-                if ((retry || landOnOpened) && openFocusTries < 40) {
-                    openFocusTries++
-                    binding.programList.post { focusProgram(safeRow, column, false) }
-                }
+                if (attempts > 0) binding.programList.post { focusProgram(safeRow, column, attempts - 1) }
                 return@post
             }
             if (!track.focusColumn(column) || !track.hasFocus()) {
-                if ((retry || landOnOpened) && openFocusTries < 40) {
-                    openFocusTries++
-                    binding.programList.post { focusProgram(safeRow, column, false) }
-                }
+                if (attempts > 0) binding.programList.post { focusProgram(safeRow, column, attempts - 1) }
                 return@post
             }
             val channel = visibleChannels.getOrNull(safeRow)
@@ -1182,13 +1193,12 @@ internal fun BrowseActivity.focusRow(row: View?, focusId: Int) {
 
 internal fun BrowseActivity.navItems(): List<View> = listOf(
         binding.btnSearch,
+        binding.tabSports,
         binding.tabLive,
         binding.tabVod,
         binding.tabShows,
-        binding.tabSports,
         binding.tabMusic,
         binding.btnSources,
-        binding.btnLibrary,
         binding.btnRecord,
         binding.navQueue,
         binding.navRemind,

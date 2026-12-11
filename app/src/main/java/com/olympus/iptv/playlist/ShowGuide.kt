@@ -15,11 +15,35 @@ object ShowGuide {
 
     fun isEpisode(title: String): Boolean = episode.containsMatchIn(title)
 
+    private val episodeAt = Regex(
+        """(?i)(?:S\s*(\d{1,2})\s*[. ]?\s*E\s*(\d{1,3})|(\d{1,2})\s*x\s*(\d{1,3}))"""
+    )
+
     fun bingeShowName(name: String): String? {
+        val body = bingeBody(name) ?: return null
+        val match = episodeAt.find(body)
+        val show = if (match == null) body else body.substring(0, match.range.first)
+        return show.trim(' ', '|', '-', ':', '–', '—').ifBlank { null }
+    }
+
+    /** `S03E12  Episode name` from a 24/7 or CM channel name, when the listing itself has none. */
+    fun airingEpisode(name: String): String? {
+        val body = bingeBody(name) ?: return null
+        val match = episodeAt.find(body) ?: return null
+        val season = (match.groupValues[1].ifEmpty { match.groupValues[3] }).toIntOrNull() ?: return null
+        val number = (match.groupValues[2].ifEmpty { match.groupValues[4] }).toIntOrNull() ?: return null
+        val rest = body.substring(match.range.last + 1)
+            .replace(leadingBar, "")
+            .replace(suffix, "")
+            .trim(' ', '|', '-', ':', '–', '—')
+        val code = "S${season.toString().padStart(2, '0')}E${number.toString().padStart(2, '0')}"
+        return if (rest.isBlank()) code else "$code  $rest"
+    }
+
+    private fun bingeBody(name: String): String? {
         val trimmed = name.trim()
         if (!looksBinge(trimmed) || !prefix.containsMatchIn(trimmed)) return null
-        val show = trimmed.replace(prefix, "").replace(leadingBar, "").replace(suffix, "").trim()
-        return show.ifBlank { null }
+        return trimmed.replace(prefix, "").replace(leadingBar, "").replace(suffix, "").trim().ifBlank { null }
     }
 
     fun decorate(

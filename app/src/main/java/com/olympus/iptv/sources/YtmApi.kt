@@ -7,15 +7,43 @@ import com.google.gson.JsonParser
 object YtmApi {
     private const val VERSION = "1.20251201.01.00"
     private const val AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
+    private const val HOLD_MS = 90_000L
+    private val pages = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<MediaRow>>>()
 
-    fun home(): List<MediaRow> = songs(browse("FEmusic_home"))
+    fun home(): List<MediaRow> = page("home") { songs(browse("FEmusic_home")) }
 
-    fun charts(): List<MediaRow> = songs(browse("FEmusic_charts"))
+    fun charts(): List<MediaRow> = page("charts") { songs(browse("FEmusic_charts")) }
+
+    fun explore(): List<MediaRow> = page("explore") { songs(browse("FEmusic_explore")) }
+
+    fun radio(): List<MediaRow> = page("radio") { songs(browse("FEmusic_moods_and_genres")) }
+
+    /** New releases. Explore and charts load together, so a thin explore page does not add a second wait. */
+    fun newer(): List<MediaRow> = page("new") {
+        val explore = java.util.concurrent.CompletableFuture.supplyAsync {
+            runCatching { explore() }.getOrDefault(emptyList())
+        }
+        val charts = java.util.concurrent.CompletableFuture.supplyAsync {
+            runCatching { charts() }.getOrDefault(emptyList())
+        }
+        val found = explore.get()
+        if (found.isNotEmpty()) found else charts.get()
+    }
 
     fun search(query: String): List<MediaRow> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
-        return songs(post("search", """{"query":${json(trimmed)}}"""))
+        return page("search:$trimmed") { songs(post("search", """{"query":${json(trimmed)}}""")) }
+    }
+
+    private fun page(key: String, fetch: () -> List<MediaRow>): List<MediaRow> {
+        val now = System.currentTimeMillis()
+        val hit = pages[key]
+        if (hit != null && now - hit.first < HOLD_MS) return hit.second
+        val rows = fetch()
+        if (pages.size > 12) pages.clear()
+        pages[key] = System.currentTimeMillis() to rows
+        return rows
     }
 
     fun audio(videoId: String): String {

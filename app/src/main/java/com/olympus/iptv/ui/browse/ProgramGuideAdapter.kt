@@ -335,6 +335,7 @@ class ProgramGuideAdapter(
     }
 
     private fun isChannelFiller(title: String, channelName: String): Boolean {
+        if (com.olympus.iptv.playlist.ShowGuide.isEpisode(title)) return false
         if (com.olympus.iptv.data.NameStrip.isPlaceholderEvent(title)) return true
         val program = normalize(title)
         if (program.isEmpty() || program in emptyGuide) return true
@@ -355,6 +356,8 @@ class ProgramGuideAdapter(
         val loaded = programs[channel.id]
         val key = buildString {
             append(channel.id)
+            append(':')
+            append(channel.name.hashCode())
             append(':')
             append(windowStart)
             append(':')
@@ -402,17 +405,28 @@ class ProgramGuideAdapter(
         }
         val channelName = com.olympus.iptv.data.NameStrip.shown(channel.name, channel.groupTitle)
         val now = System.currentTimeMillis()
+        val episode = com.olympus.iptv.playlist.ShowGuide.airingEpisode(channel.name)
         return blocks.map { block ->
             val rawTitle = block.program.guideTitle.ifEmpty { block.program.title }
             val masked = com.olympus.iptv.data.ProFilters.maskSportsSpoilers(rawTitle, maskSports)
             val shown = sportsTitle(masked, channel, block.program)
+            val onNow = now >= block.program.startMillis && now < block.program.endMillis
+            val body = if (
+                onNow && episode != null &&
+                !com.olympus.iptv.playlist.ShowGuide.isEpisode(shown) &&
+                !com.olympus.iptv.playlist.ShowGuide.isEpisode(rawTitle)
+            ) {
+                episode
+            } else {
+                shown
+            }
             val filler = isChannelFiller(block.program.title, channelName)
             val kind = if (filler) EpgKind.OTHER else EpgProgramStyle.kind(block.program, channel)
             val catchup = block.program.endMillis < now && channel.supportsCatchup()
             val pill = EpgProgramStyle.pill(kind)
             val headline = buildString {
                 if (catchup) append("\u21ba ")
-                append(shown)
+                append(body)
                 if (pill != null) append(" \u00b7 ").append(pill.uppercase(Locale.US))
             }
             ProgramRowView.Cell(headline, block.left, block.width, kind, channel, block.program)
