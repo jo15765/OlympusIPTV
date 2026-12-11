@@ -92,7 +92,7 @@ class TmdbClient(
         val request = Request.Builder().url(url).get().build()
         return runCatching {
             http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) null else response.body?.string()
+                if (!response.isSuccessful) null else response.body.string()
             }
         }.getOrNull()
     }

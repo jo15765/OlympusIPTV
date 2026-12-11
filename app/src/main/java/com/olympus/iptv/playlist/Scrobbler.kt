@@ -79,6 +79,6 @@ object Scrobbler {
     private fun post(url: String, body: String, headers: Map<String, String>) {
         val builder = Request.Builder().url(url).post(body.toRequestBody(json))
         headers.forEach { (k, v) -> if (v.isNotBlank()) builder.header(k, v) }
-        runCatching { http.newCall(builder.build()).execute().close() }
+        runCatching { http.newCall(builder.build()).execute().close() }.let { }
     }
 }

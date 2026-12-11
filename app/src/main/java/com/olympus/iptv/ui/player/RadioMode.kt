@@ -20,9 +20,9 @@ internal fun PlayerActivity.enterRadioMode() {
         .buildUpon()
         .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
         .build()
-    runCatching { exo.clearVideoSurface() }
+    runCatching { exo.clearVideoSurface() }.let { }
     binding.playerView.player = null
-    val root = binding.root as FrameLayout
+    val root = binding.root
     radioOverlay(root).visibility = View.VISIBLE
     paintRadioClock()
     hideHandler.removeCallbacks(radioClock)
@@ -37,7 +37,7 @@ internal fun PlayerActivity.leaveRadioMode() {
     if (!radioOn) return
     radioOn = false
     hideHandler.removeCallbacks(radioClock)
-    (binding.root as? FrameLayout)?.findViewWithTag<View>(RADIO_TAG)?.visibility = View.GONE
+    binding.root.findViewWithTag<View>(RADIO_TAG)?.visibility = View.GONE
     val exo = player
     if (exo != null) {
         exo.trackSelectionParameters = exo.trackSelectionParameters
@@ -60,13 +60,13 @@ internal fun PlayerActivity.holdRadioSurface() {
         .buildUpon()
         .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
         .build()
-    runCatching { exo.clearVideoSurface() }
+    runCatching { exo.clearVideoSurface() }.let { }
     binding.playerView.player = null
     paintRadioClock()
 }
 
 internal fun PlayerActivity.paintRadioClock() {
-    val clock = (binding.root as? FrameLayout)?.findViewWithTag<TextView>(RADIO_TAG) ?: return
+    val clock = binding.root.findViewWithTag<TextView>(RADIO_TAG) ?: return
     val title = current?.name.orEmpty()
     val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
     clock.text = if (title.isBlank()) time else "$time\n$title"

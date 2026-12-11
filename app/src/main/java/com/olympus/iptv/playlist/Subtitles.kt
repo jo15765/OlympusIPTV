@@ -95,7 +95,7 @@ object Subtitles {
             .build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return emptyList()
-            val body = response.body ?: return emptyList()
+            val body = response.body
             return JsonReader(InputStreamReader(body.byteStream(), Charsets.UTF_8)).use { reader ->
                 readOpenHits(reader)
             }
@@ -202,7 +202,7 @@ object Subtitles {
             .build()
         val link = http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
-            val text = response.body?.string().orEmpty()
+            val text = response.body.string().orEmpty()
             Regex(""""link"\s*:\s*"([^"]+)"""").find(text)?.groupValues?.get(1)
                 ?.replace("\\/", "/")
                 ?: return null
@@ -320,7 +320,7 @@ object Subtitles {
     }
 
     private fun limited(response: okhttp3.Response): ByteArray {
-        val body = response.body ?: return ByteArray(0)
+        val body = response.body
         body.byteStream().use { input ->
             val out = ByteArrayOutputStream()
             val buf = ByteArray(8192)

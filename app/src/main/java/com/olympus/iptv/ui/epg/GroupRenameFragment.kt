@@ -116,10 +116,10 @@ class GroupRenameFragment : Fragment() {
                 config = next
                 app.stagedLineup = playlistId to next
                 withContext(Dispatchers.IO) {
-                    runCatching { app.playlistStore.saveLineup(playlistId, next) }
+                    runCatching { app.playlistStore.saveLineup(playlistId, next) }.let { }
                     val email = app.playlistStore.session.first()?.email
                     if (!email.isNullOrBlank()) {
-                        runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }
+                        runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }.let { }
                     }
                 }
             }

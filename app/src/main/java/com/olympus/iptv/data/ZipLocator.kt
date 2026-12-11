@@ -45,7 +45,7 @@ object ZipLocator {
         val req = Request.Builder().url("https://api.zippopotam.us/us/$zip").build()
         fastHttp.newCall(req).execute().use { response ->
             if (!response.isSuccessful) return@use null
-            val body = response.body?.string().orEmpty()
+            val body = response.body.string().orEmpty()
             val root = AppJson.gson.fromJson(body, com.google.gson.JsonObject::class.java) ?: return@use null
             val place = root.getAsJsonArray("places")?.firstOrNull()?.asJsonObject ?: return@use null
             val lat = place.get("latitude")?.asString?.toDoubleOrNull() ?: return@use null

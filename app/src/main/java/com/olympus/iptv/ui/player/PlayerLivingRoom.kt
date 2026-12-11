@@ -78,7 +78,7 @@ internal fun PlayerActivity.buildPipParams(): PictureInPictureParams {
 
 internal fun PlayerActivity.refreshPipActions() {
     if (!inPip || Build.VERSION.SDK_INT < Build.VERSION_CODES.O || isDestroyed) return
-    runCatching { setPictureInPictureParams(buildPipParams()) }
+    runCatching { setPictureInPictureParams(buildPipParams()) }.let { }
 }
 
 internal fun PlayerActivity.enterPip(manual: Boolean) {

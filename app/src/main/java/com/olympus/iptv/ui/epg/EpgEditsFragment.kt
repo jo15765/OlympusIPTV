@@ -160,10 +160,10 @@ class EpgEditsFragment : Fragment() {
         val app = requireActivity().application as OlympusIptvApp
         app.stagedLineup = playlistId to next
         app.appScope.launch {
-            runCatching { app.playlistStore.saveLineup(playlistId, next) }
+            runCatching { app.playlistStore.saveLineup(playlistId, next) }.let { }
             val email = app.playlistStore.session.first()?.email
             if (!email.isNullOrBlank()) {
-                runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }
+                runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }.let { }
             }
         }
         Toast.makeText(
@@ -447,7 +447,7 @@ class EpgEditsFragment : Fragment() {
                         store.saveLineup(playlistId, blank)
                         val email = store.session.first()?.email
                         if (!email.isNullOrBlank()) {
-                            runCatching { LineupClient(app).push(email, store.deviceId(), blank) }
+                            runCatching { LineupClient(app).push(email, store.deviceId(), blank) }.let { }
                         }
                     }
                     showAutoClean(true)
@@ -476,7 +476,7 @@ class EpgEditsFragment : Fragment() {
                         app.playlistStore.saveLineup(playlistId, next)
                         val email = app.playlistStore.session.first()?.email
                         if (!email.isNullOrBlank()) {
-                            runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }
+                            runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }.let { }
                         }
                     }
                     Toast.makeText(
@@ -511,7 +511,7 @@ class EpgEditsFragment : Fragment() {
                         app.playlistStore.saveLineup(playlistId, next)
                         val email = app.playlistStore.session.first()?.email
                         if (!email.isNullOrBlank()) {
-                            runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }
+                            runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }.let { }
                         }
                     }
                     Toast.makeText(

@@ -69,7 +69,7 @@ class FileSink(private val file: File) : RecordSink {
     }
 
     override fun close() {
-        runCatching { stream.flush() }
+        runCatching { stream.flush() }.let { }
         stream.close()
     }
 
@@ -93,8 +93,8 @@ object SmbPlayback {
             while (open.get()) {
                 val client = runCatching { server.accept() }.getOrNull() ?: break
                 thread(isDaemon = true) {
-                    runCatching { serve(client, settings, fileName) }
-                    runCatching { client.close() }
+                    runCatching { serve(client, settings, fileName) }.let { }
+                    runCatching { client.close() }.let { }
                 }
             }
         }
@@ -103,7 +103,7 @@ object SmbPlayback {
 
     fun stop() {
         open.set(false)
-        runCatching { socket?.close() }
+        runCatching { socket?.close() }.let { }
         socket = null
     }
 

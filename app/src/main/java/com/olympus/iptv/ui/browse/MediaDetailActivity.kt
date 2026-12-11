@@ -339,7 +339,7 @@ class MediaDetailActivity : AppCompatActivity() {
         }
         val ytApp = Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$key"))
         val ytWeb = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$key"))
-        runCatching { startActivity(ytApp) }.recoverCatching { startActivity(ytWeb) }
+        runCatching { startActivity(ytApp) }.recoverCatching { startActivity(ytWeb) }.let { }
     }
 
     private fun toggleFavorite() {

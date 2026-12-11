@@ -113,8 +113,8 @@ class ParentalFragment : Fragment() {
                     Triple(lineup, live, countries)
                 }.getOrElse {
                     if (it is OutOfMemoryError) {
-                        runCatching { app.catalogDb.releaseSearchExport() }
-                        runCatching { System.gc() }
+                        runCatching { app.catalogDb.releaseSearchExport() }.let { }
+                        runCatching { System.gc() }.let { }
                     }
                     Triple(LineupConfig(), emptyList(), emptyMap())
                 }
@@ -441,10 +441,10 @@ class ParentalFragment : Fragment() {
         saving = true
         app.appScope.launch {
             try {
-                runCatching { app.playlistStore.saveLineup(playlistId, next) }
+                runCatching { app.playlistStore.saveLineup(playlistId, next) }.let { }
                 val email = runCatching { app.playlistStore.session.first()?.email }.getOrNull()
                 if (!email.isNullOrBlank()) {
-                    runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }
+                    runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }.let { }
                 }
             } finally {
                 saving = false

@@ -100,7 +100,7 @@ internal object ProtonClient {
                     "$ROOT/vpn/v1/certificate",
                     """{"ClientPublicKey":${quote(publicKey)},"Mode":"persistent","DeviceName":"Olympus IPTV"}""".toRequestBody(jsonType)
                 )
-            }
+            }.let { }
             TunnelConfig(
                 provider = "proton",
                 label = server.name,

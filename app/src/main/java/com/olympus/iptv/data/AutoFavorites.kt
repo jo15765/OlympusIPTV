@@ -386,6 +386,14 @@ object AutoFavorites {
     private val wordSplit = Regex("""[^a-z0-9]+""")
     private val usPrefixRegex = Regex("^(?:(?:USA?|UNITED STATES)\\s*[:|\\-\u2013]\\s*|\\[(?:US|USA)\\]\\s*)", RegexOption.IGNORE_CASE)
     private val digitsRegex = Regex("(\\d+)")
+    private val spaces = Regex("\\s+")
+    private val noEventTail = Regex(":?\\s*no event\\s*$", RegexOption.IGNORE_CASE)
+    private val leagueParen = Regex("\\([A-Z]{3,5}\\)")
+    private val leaguePrefix = Regex("^(?:US:\\s*)?(?:NFL|NBA|MLB|NHL)\\s+", RegexOption.IGNORE_CASE)
+    private val versus = Regex("(.+?)\\s+(?:vs\\.?|at)\\s+(.+)", RegexOption.IGNORE_CASE)
+    private val leadingHash = Regex("^#\\d+\\s+")
+    private val wordCap = Regex("\\b\\w")
+    private val wordPatterns = HashMap<String, Regex>()
     private val cityAliasesMap = mapOf(
         "new york" to listOf("new york", "nyc", "manhattan"),
         "los angeles" to listOf("los angeles", "la "),
@@ -601,7 +609,7 @@ object AutoFavorites {
 
     private fun networkToken(field: String): String {
         val known = setOf("ABC", "CBS", "NBC", "FOX", "CW", "PBS", "ION", "MY")
-        val words = field.uppercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val words = field.uppercase().split(spaces).filter { it.isNotEmpty() }
         for (word in words.take(3)) {
             if (word in known) return word
         }
@@ -634,10 +642,10 @@ object AutoFavorites {
         if (text.isEmpty() || text.contains("radio:", ignoreCase = true)) return -1
         if (!hasWord(text, team)) return -1
         var score = 50
-        if (Regex("\\([A-Z]{3,5}\\)").containsMatchIn(text)) score -= 40
+        if (leagueParen.containsMatchIn(text)) score -= 40
         if (text.contains("teams:", ignoreCase = true)) score -= 35
-        val stripped = text.replace(Regex("^(?:US:\\s*)?(?:NFL|NBA|MLB|NHL)\\s+", RegexOption.IGNORE_CASE), "").trim()
-        val words = stripped.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val stripped = text.replace(leaguePrefix, "").trim()
+        val words = stripped.split(spaces).filter { it.isNotEmpty() }
         val last = words.lastOrNull().orEmpty()
         if (last.equals(team, ignoreCase = true) && words.size <= 3) score += 40
         if (stripped.equals(team, ignoreCase = true)) score += 20
@@ -661,33 +669,35 @@ object AutoFavorites {
         val text = name.trim()
         val teams = sides(text)
         if (teams.size == 2) return teams.joinToString(" vs ")
-        val head = text.substringBefore(":").replace(Regex("\\s+"), " ").trim()
+        val head = text.substringBefore(":").replace(spaces, " ").trim()
         if (head.isNotEmpty() && !head.equals("no event", ignoreCase = true)) return head
-        return text.replace(Regex(":?\\s*no event\\s*$", RegexOption.IGNORE_CASE), "").trim().ifEmpty { text }
+        return text.replace(noEventTail, "").trim().ifEmpty { text }
     }
 
     private fun slotNumber(name: String): Int =
         digitsRegex.find(name)?.groupValues?.get(1)?.toIntOrNull() ?: 9999
 
     private fun hasWord(name: String, team: String): Boolean {
-        val pattern = "(^|[^A-Za-z0-9])${Regex.escape(team)}([^A-Za-z0-9]|$)"
-        return Regex(pattern, RegexOption.IGNORE_CASE).containsMatchIn(name)
+        val pattern = wordPatterns.getOrPut(team) {
+            Regex("(^|[^A-Za-z0-9])${Regex.escape(team)}([^A-Za-z0-9]|$)", RegexOption.IGNORE_CASE)
+        }
+        return pattern.containsMatchIn(name)
     }
 
     private fun sides(name: String): List<String> {
         val rest = name.substringAfter(":", name).substringBefore("@")
-        val match = Regex("(.+?)\\s+(?:vs\\.?|at)\\s+(.+)", RegexOption.IGNORE_CASE).find(rest) ?: return emptyList()
+        val match = versus.find(rest) ?: return emptyList()
         return listOf(cleanSide(match.groupValues[1]), cleanSide(match.groupValues[2])).filter { it.isNotEmpty() }
     }
 
     private fun cleanSide(value: String): String {
-        val text = value.replace(Regex("^#\\d+\\s+"), "").replace(Regex("\\s+"), " ").trim()
+        val text = value.replace(leadingHash, "").replace(spaces, " ").trim()
         if (text.length < 2 || text.length > 42) return ""
         if (text.equals("no event", ignoreCase = true) || text.all { it.isDigit() }) return ""
         return text
     }
 
-    private fun titleTeam(team: String): String = team.replace(Regex("\\b\\w")) { it.value.uppercase() }
+    private fun titleTeam(team: String): String = team.replace(wordCap) { it.value.uppercase() }
 
     private fun haversine(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
         val scale = PI / 180.0

@@ -171,8 +171,8 @@ internal class TunnelEngine(
         active = null
         pending = null
         previous = null
-        runCatching { udp?.close() }
-        runCatching { tun?.close() }
+        runCatching { udp?.close() }.let { }
+        runCatching { tun?.close() }.let { }
     }
 
     private fun run() {
@@ -191,12 +191,12 @@ internal class TunnelEngine(
             if (LanRoutes.parse(literal) == null) continue
 
             if (LanRoutes.isPrivateV4(literal)) continue
-            runCatching { builder.addDnsServer(literal) }
+            runCatching { builder.addDnsServer(literal) }.let { }
         }
         runCatching {
             builder.addAddress("fd00:ffff:ffff::2", 128)
             builder.addRoute("2000::", 3)
-        }
+        }.let { }
         val parcel = builder.establish() ?: throw IllegalStateException("The VPN permission was not granted.")
         tun = parcel
         openAddress = config.address
@@ -228,7 +228,7 @@ internal class TunnelEngine(
                 val version = buffer[0].toInt() ushr 4
                 if (version == 6) {
                     val reset = ipv6Reset(buffer, size, v6)
-                    if (reset > 0) runCatching { tunOut?.write(v6, 0, reset) }
+                    if (reset > 0) runCatching { tunOut?.write(v6, 0, reset) }.let { }
                     continue
                 }
                 if (version != 4 || sealed.size < size + 32) continue
@@ -236,7 +236,7 @@ internal class TunnelEngine(
                     val session = active ?: return@synchronized -1
                     session.sealInto(buffer, size, sealed)
                 }
-                if (written > 0) runCatching { send(sealed, written) }
+                if (written > 0) runCatching { send(sealed, written) }.let { }
             }
         }, "vpn-tun")
         writer?.start()
@@ -262,7 +262,7 @@ internal class TunnelEngine(
                 runCatching {
                     socket.receiveBufferSize = 512 * 1024
                     socket.sendBufferSize = 512 * 1024
-                }
+                }.let { }
                 socket.connect(InetSocketAddress(InetAddress.getByName(wireConfig.endpointHost), wireConfig.endpointPort))
                 udp = socket
                 if (live) {
@@ -360,7 +360,7 @@ internal class TunnelEngine(
                                     val prior = previous
                                     if (prior != null) opened = prior.openInto(inbound, length, plain)
                                 }
-                                if (opened > 0) runCatching { tunOut?.write(plain, 0, opened) }
+                                if (opened > 0) runCatching { tunOut?.write(plain, 0, opened) }.let { }
                             }
                         }
                     }
@@ -375,7 +375,7 @@ internal class TunnelEngine(
             } finally {
                 if (udp === socket) udp = null
                 pending = null
-                runCatching { socket.close() }
+                runCatching { socket.close() }.let { }
             }
             if (!running) break
             if (!live && !failover) throw IllegalStateException("The VPN server did not answer.")
@@ -407,12 +407,12 @@ internal class TunnelEngine(
             val literal = dns.substringBefore("%").trim()
             if (LanRoutes.parse(literal) == null) continue
             if (LanRoutes.isPrivateV4(literal)) continue
-            runCatching { builder.addDnsServer(literal) }
+            runCatching { builder.addDnsServer(literal) }.let { }
         }
         runCatching {
             builder.addAddress("fd00:ffff:ffff::2", 128)
             builder.addRoute("2000::", 3)
-        }
+        }.let { }
         val parcel = builder.establish() ?: return
         val old = tun
         tun = parcel
@@ -420,7 +420,7 @@ internal class TunnelEngine(
         tunOut = FileOutputStream(parcel.fileDescriptor)
         openAddress = next.address
         openDns = next.dns.joinToString()
-        runCatching { old?.close() }
+        runCatching { old?.close() }.let { }
     }
 
     private val wire = DatagramPacket(ByteArray(0), 0)

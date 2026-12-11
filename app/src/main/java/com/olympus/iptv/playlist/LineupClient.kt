@@ -92,7 +92,7 @@ class LineupClient(
                 sseHttp.newCall(reqBuilder.build()).execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("SSE HTTP ${resp.code}")
                     backoffMs = 2_000L
-                    val body = resp.body ?: throw IOException("Empty SSE body")
+                    val body = resp.body
                     BufferedReader(InputStreamReader(body.byteStream(), Charsets.UTF_8)).use { reader ->
                         var currentEvent = ""
                         while (isActive) {
@@ -104,7 +104,7 @@ class LineupClient(
                                 val table = runCatching {
                                     JsonParser.parseString(rawJson).asJsonObject.get("table")?.asString.orEmpty()
                                 }.getOrDefault("lineup_configs")
-                                runCatching { onSyncEvent(table) }
+                                runCatching { onSyncEvent(table) }.let { }
                                 currentEvent = ""
                             } else if (line.isEmpty()) {
                                 currentEvent = ""
@@ -172,7 +172,7 @@ class LineupClient(
             ).execute().use { resp ->
                 if (resp.code == 404) return null
                 if (!resp.isSuccessful) return null
-                JsonParser.parseString(resp.body?.string().orEmpty()).asJsonObject
+                JsonParser.parseString(resp.body.string().orEmpty()).asJsonObject
             }
         }.getOrNull()
     }
@@ -187,7 +187,7 @@ class LineupClient(
                 Request.Builder().url(url).get().header("X-Device-Id", deviceId).build()
             ).execute().use { resp ->
                 if (!resp.isSuccessful) return null
-                JsonParser.parseString(resp.body?.string().orEmpty()).asJsonObject
+                JsonParser.parseString(resp.body.string().orEmpty()).asJsonObject
             }
         }.getOrNull()
     }
@@ -314,7 +314,7 @@ class LineupClient(
             addProperty("revision", revision)
             addProperty("baseRevision", baseRevision)
         }
-        runCatching { postJson("${baseUrl()}/api/favorites", payload, token, deviceId) }
+        runCatching { postJson("${baseUrl()}/api/favorites", payload, token, deviceId) }.let { }
     }
 
     fun syncFavorites(
@@ -351,7 +351,7 @@ class LineupClient(
             addProperty("positionMs", entry.positionMs)
             addProperty("durationMs", entry.durationMs)
         }
-        runCatching { postJson("${baseUrl()}/api/watch-history", payload, token, deviceId) }
+        runCatching { postJson("${baseUrl()}/api/watch-history", payload, token, deviceId) }.let { }
     }
 
     fun fetchWatchHistory(email: String, deviceId: String): List<WatchEntry> {
@@ -360,7 +360,7 @@ class LineupClient(
         val arr = getJson(url, token, deviceId)?.getAsJsonArray("items") ?: return emptyList()
         val out = ArrayList<WatchEntry>(arr.size())
         for (el in arr) {
-            runCatching { out.add(gson.fromJson(el, WatchEntry::class.java)) }
+            runCatching { out.add(gson.fromJson(el, WatchEntry::class.java)) }.let { }
         }
         return out
     }
@@ -433,7 +433,7 @@ class LineupClient(
         return runCatching {
             catalogHttp.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
-                val body = resp.body ?: return@use null
+                val body = resp.body
 
                 JsonReader(body.charStream()).use { reader ->
                     parseCloudCatalog(reader)
@@ -623,7 +623,7 @@ class LineupClient(
         val arr = getJson(url, token, deviceId)?.getAsJsonArray("reminders") ?: return emptyList()
         val out = ArrayList<RemoteReminder>(arr.size())
         for (el in arr) {
-            runCatching { out.add(gson.fromJson(el, RemoteReminder::class.java)) }
+            runCatching { out.add(gson.fromJson(el, RemoteReminder::class.java)) }.let { }
         }
         return out
     }
@@ -635,7 +635,7 @@ class LineupClient(
             addProperty("deviceId", deviceId)
             add("countries", gson.toJsonTree(countries))
         }
-        runCatching { postJson("${baseUrl()}/api/catalog", payload, token, deviceId) }
+        runCatching { postJson("${baseUrl()}/api/catalog", payload, token, deviceId) }.let { }
     }
 
     fun publishSnapshot(
@@ -663,7 +663,7 @@ class LineupClient(
             add("groups", groupsArr)
             add("countries", gson.toJsonTree(snapshot.countries))
         }
-        runCatching { postJson("${baseUrl()}/api/catalog", payload, token, deviceId) }
+        runCatching { postJson("${baseUrl()}/api/catalog", payload, token, deviceId) }.let { }
     }
 
     data class DvrSeriesRule(
@@ -726,7 +726,7 @@ class LineupClient(
             addProperty("failed", failed)
             addProperty("status", status)
         }
-        runCatching { postJson("${baseUrl()}/api/telemetry/heartbeat", payload, token, deviceId) }
+        runCatching { postJson("${baseUrl()}/api/telemetry/heartbeat", payload, token, deviceId) }.let { }
     }
 
     fun fetchDvrRules(email: String, deviceId: String): List<DvrSeriesRule> {
@@ -781,7 +781,7 @@ class LineupClient(
         if (!token.isNullOrBlank()) builder.header("X-Device-Token", token)
         return client.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            JsonParser.parseString(resp.body?.string().orEmpty()).asJsonObject
+            JsonParser.parseString(resp.body.string().orEmpty()).asJsonObject
         }
     }
 
@@ -796,7 +796,7 @@ class LineupClient(
         if (!token.isNullOrBlank()) builder.header("X-Device-Token", token)
         return http.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            JsonParser.parseString(resp.body?.string().orEmpty()).asJsonObject
+            JsonParser.parseString(resp.body.string().orEmpty()).asJsonObject
         }
     }
 

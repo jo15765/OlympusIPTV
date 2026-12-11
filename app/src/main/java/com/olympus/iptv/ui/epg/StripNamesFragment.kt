@@ -113,7 +113,7 @@ class StripNamesFragment : Fragment() {
         app.stagedLineup = playlistId to next
         binding.stripStatus.setText(R.string.strip_working)
         val save = app.appScope.async {
-            runCatching { app.playlistStore.saveLineup(playlistId, next) }
+            runCatching { app.playlistStore.saveLineup(playlistId, next) }.let { }
             val count = if (prefixes.isEmpty() && suffixes.isEmpty()) {
                 0
             } else {
@@ -121,7 +121,7 @@ class StripNamesFragment : Fragment() {
             }
             val email = app.playlistStore.session.first()?.email
             if (!email.isNullOrBlank()) {
-                runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }
+                runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }.let { }
             }
             count
         }

@@ -419,7 +419,7 @@ class XtreamClient(
         return try {
             call.execute().use { response ->
                 if (!response.isSuccessful) return null
-                val reader = JsonReader(InputStreamReader(response.body?.byteStream() ?: return null, Charsets.UTF_8))
+                val reader = JsonReader(InputStreamReader(response.body.byteStream(), Charsets.UTF_8))
                 reader.beginArray()
                 if (!reader.hasNext()) return null
                 reader.beginObject()
@@ -487,7 +487,7 @@ class XtreamClient(
             .build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@withContext emptyList()
-            val body = response.body ?: return@withContext emptyList()
+            val body = response.body
             val host = normalizeHost(playlist.xtreamHost.orEmpty())
             val user = playlist.xtreamUsername ?: playlist.username.orEmpty()
             val pass = playlist.xtreamPassword ?: playlist.password.orEmpty()
@@ -642,7 +642,7 @@ class XtreamClient(
 
     private fun prettyDate(raw: String?): String? {
         val day = raw?.trim()?.take(10).orEmpty()
-        if (!day.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) || day.startsWith("0000")) return null
+        if (!day.matches(isoDay) || day.startsWith("0000")) return null
         val date = runCatching { java.time.LocalDate.parse(day) }.getOrNull() ?: return null
         return date.format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.US))
     }
@@ -658,7 +658,7 @@ class XtreamClient(
     private fun prettyRuntime(raw: String?): String? {
         val text = raw?.trim().orEmpty()
         if (text.isBlank() || text == "0" || text == "00:00:00") return null
-        val clock = Regex("(\\d+):(\\d+):(\\d+)").find(text)
+        val clock = clockTime.find(text)
         if (clock != null) {
             val hours = clock.groupValues[1].toInt()
             val minutes = clock.groupValues[2].toInt()
@@ -685,7 +685,7 @@ class XtreamClient(
             .build()
         val line = http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@withContext ""
-            val body = response.body ?: return@withContext ""
+            val body = response.body
             JsonReader(InputStreamReader(body.byteStream(), Charsets.UTF_8)).use { reader ->
                 if (reader.peek() != JsonToken.BEGIN_OBJECT) return@withContext ""
                 reader.beginObject()
@@ -773,7 +773,7 @@ class XtreamClient(
         runCatching {
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use emptyMap()
-                val body = response.body ?: return@use emptyMap()
+                val body = response.body
                 body.byteStream().use { XmltvParser.parse(it) }
             }
         }.getOrDefault(emptyMap())
@@ -796,7 +796,7 @@ class XtreamClient(
             .build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@withContext emptyList()
-            val body = response.body ?: return@withContext emptyList()
+            val body = response.body
             JsonReader(InputStreamReader(body.byteStream(), Charsets.UTF_8)).use { reader ->
                 val programs = ArrayList<EpgProgram>()
                 when (reader.peek()) {
@@ -881,7 +881,7 @@ class XtreamClient(
         val request = Request.Builder().url(buildApiUrl(playlist, action, extra)).get().build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IllegalStateException("$label did not load (HTTP ${response.code})")
-            val body = response.body ?: return emptyList()
+            val body = response.body
             val total = body.contentLength()
             val counted = ProgressStream(body.byteStream(), total, onPercent)
             val lowHeap = Runtime.getRuntime().maxMemory() <= 268_435_456L
@@ -1143,7 +1143,7 @@ class XtreamClient(
     ) {
         reader.beginObject()
         while (reader.hasNext()) {
-            reader.nextName()
+            reader.nextName().let { }
             when (reader.peek()) {
                 JsonToken.BEGIN_OBJECT -> readItem(reader, sink, fields, map)
                 JsonToken.BEGIN_ARRAY -> readArray(reader, sink, fields, map)
@@ -1240,7 +1240,7 @@ class XtreamClient(
             if (!response.isSuccessful) {
                 throw IllegalStateException("Xtream HTTP ${response.code}")
             }
-            val body = response.body?.string().orEmpty()
+            val body = response.body.string().orEmpty()
             if (body.isBlank()) return null
             return JsonParser.parseString(body)
         }
@@ -1375,6 +1375,8 @@ class XtreamClient(
 
         val sharedHttp: OkHttpClient get() = HttpClients.xtream
 
+        private val isoDay = Regex("\\d{4}-\\d{2}-\\d{2}")
+        private val clockTime = Regex("(\\d+):(\\d+):(\\d+)")
         private val titleLineCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
         private const val TITLE_LINE_CACHE_CAP = 200
         private val TITLE_LINE_TTL_MS = java.util.concurrent.TimeUnit.HOURS.toMillis(6)

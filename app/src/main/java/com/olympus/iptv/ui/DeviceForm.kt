@@ -87,8 +87,9 @@ object DeviceForm {
     }
 
     fun contentColumns(context: Context): Int {
-        if (isTelevision(context)) return contentColumnsFor(1000)
-        return contentColumnsFor(windowWidthDp(context))
+        val width = windowWidthDp(context)
+        if (isTelevision(context)) return ((width - 48) / 96).coerceIn(6, 14)
+        return contentColumnsFor(width)
     }
 
     fun contentColumnsFor(widthDp: Int): Int = when {

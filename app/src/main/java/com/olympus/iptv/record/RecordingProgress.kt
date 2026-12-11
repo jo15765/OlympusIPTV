@@ -26,7 +26,7 @@ object RecordingProgress {
             val root = if (file.exists()) JSONObject(file.readText()) else JSONObject()
             root.put(id, positionMs)
             file.writeText(root.toString())
-        }
+        }.let { }
     }
 
     fun forget(context: Context, id: String) {
@@ -37,7 +37,7 @@ object RecordingProgress {
             val root = JSONObject(file.readText())
             root.remove(id)
             file.writeText(root.toString())
-        }
+        }.let { }
         thumbFile(context, id).delete()
     }
 
@@ -54,7 +54,7 @@ object RecordingProgress {
                 retriever.setDataSource(media.absolutePath)
                 retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST)
             } finally {
-                runCatching { retriever.release() }
+                runCatching { retriever.release() }.let { }
             }
         }.getOrNull() ?: return null
         return runCatching {

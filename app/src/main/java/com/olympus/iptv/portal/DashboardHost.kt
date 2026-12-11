@@ -115,7 +115,7 @@ object DashboardHost {
         appContext = app
         watchNetwork(app)
         thread(name = "dashboard-wan-warm", isDaemon = true) {
-            runCatching { Thread.sleep(12_000L); wanAddress() }
+            runCatching { Thread.sleep(12_000L); wanAddress() }.let { }
         }
         thread(name = "dashboard-accept", isDaemon = true) {
             try {
@@ -135,7 +135,7 @@ object DashboardHost {
                         } catch (_: Exception) {
                             break
                         }
-                        runCatching { client.tcpNoDelay = true }
+                        runCatching { client.tcpNoDelay = true }.let { }
                         com.olympus.iptv.vpn.AppTunnel.protect(client)
                         workers.execute {
                             var handed = false
@@ -148,7 +148,7 @@ object DashboardHost {
                                     com.olympus.iptv.AppLog.error("Dashboard", "Request failed", error)
                                     runCatching {
                                         writeBytes(client, 500, "text/plain; charset=utf-8", "Dashboard error\n".toByteArray(), "no-store")
-                                    }
+                                    }.let { }
                                 }
                             } finally {
                                 if (!handed) {
@@ -161,7 +161,7 @@ object DashboardHost {
                         }
                     }
                     if (server === socket) server = null
-                    runCatching { socket.close() }
+                    runCatching { socket.close() }.let { }
                 }
             } catch (error: Throwable) {
                 com.olympus.iptv.AppLog.error("Dashboard", "The dashboard stopped", error)
@@ -180,7 +180,7 @@ object DashboardHost {
     fun ensureReachable(): String {
         val current = server
         if (current != null && (current.isClosed || !current.isBound)) {
-            runCatching { current.close() }
+            runCatching { current.close() }.let { }
         }
         val deadline = System.currentTimeMillis() + 1_500L
         while (System.currentTimeMillis() < deadline) {
@@ -254,7 +254,7 @@ object DashboardHost {
                     workers.execute { refreshAddress() }
                 }
             })
-        }
+        }.let { }
     }
 
     private fun refreshAddress() {
@@ -273,7 +273,7 @@ object DashboardHost {
     private fun publishUrl() {
         val next = url()
         for (listener in urlListeners) {
-            runCatching { listener(next) }
+            runCatching { listener(next) }.let { }
         }
     }
 
@@ -510,7 +510,7 @@ object DashboardHost {
                                 0,
                                 savedId
                             ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            runCatching { app.startActivity(intent) }
+                            runCatching { app.startActivity(intent) }.let { }
                         }
                     }
                 }
@@ -549,7 +549,7 @@ object DashboardHost {
                 db.insertMissing(playlist.id, com.olympus.iptv.playlist.CatalogDb.VOD, loaded.vodCategories, loaded.vodChannels)
                 db.insertMissing(playlist.id, com.olympus.iptv.playlist.CatalogDb.SERIES, loaded.seriesCategories.orEmpty(), loaded.seriesChannels.orEmpty())
                 app.playlistStore.saveLastRefreshAt(playlist.id, System.currentTimeMillis())
-            }
+            }.let { }
         }
         writeJson(socket, 200, mapOf("ok" to true, "running" to true, "message" to "Started full catalog sync on the TV."))
     }
@@ -564,7 +564,7 @@ object DashboardHost {
             runCatching {
                 app.catalogDb.writableDatabase.delete("stream_health", "playlist_id=?", arrayOf(playlist.id))
                 app.catalogDb.invalidateDeadCache()
-            }
+            }.let { }
         }
         writeJson(socket, 200, mapOf("ok" to true))
     }
@@ -818,7 +818,7 @@ object DashboardHost {
                 val req = reqBuilder.build()
                 quickHttp.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use
-                    val root = JsonParser.parseString(resp.body?.string().orEmpty()).asJsonObject
+                    val root = JsonParser.parseString(resp.body.string().orEmpty()).asJsonObject
                     val arr = root.getAsJsonArray("devices") ?: return@use
                     for (el in arr) {
                         val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
@@ -834,7 +834,7 @@ object DashboardHost {
                         )
                     }
                 }
-            }
+            }.let { }
         }
         return merged.values.toList()
     }
@@ -952,7 +952,7 @@ object DashboardHost {
             if (apiKey.isNotEmpty()) reqBuilder.header("X-Olympus-Api-Key", apiKey)
             quickHttp.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) null
-                else com.google.gson.JsonParser.parseString(resp.body?.string().orEmpty()).asJsonObject
+                else com.google.gson.JsonParser.parseString(resp.body.string().orEmpty()).asJsonObject
             }
         }.getOrNull()
         if (respJson == null) {
@@ -1115,7 +1115,7 @@ object DashboardHost {
                 ids = body.getAsJsonArray("ids").map { it.asString.trim() }.filter { it.isNotBlank() }.toMutableList()
             }
             val rev = maxOf(System.currentTimeMillis(), baseRev + 1L)
-            runCatching { client.pushFavorites(email, gate.deviceId, ids, rev, baseRev) }
+            runCatching { client.pushFavorites(email, gate.deviceId, ids, rev, baseRev) }.let { }
             val favState = com.olympus.iptv.data.FavoritePage(ids = ids, revision = rev, lineup = LineupConfig())
             writeJson(socket, 200, mapOf("ok" to true, "favorites" to publicFavorites(app, playlistId, favState)))
             return
@@ -1479,7 +1479,7 @@ object DashboardHost {
                 app.appScope.launch {
                     val deviceId = runCatching { app.playlistStore.deviceId() }.getOrDefault("")
                     if (deviceId.isNotBlank()) {
-                        runCatching { com.olympus.iptv.playlist.LineupClient(app).push(email, deviceId, next, baseRev) }
+                        runCatching { com.olympus.iptv.playlist.LineupClient(app).push(email, deviceId, next, baseRev) }.let { }
                     }
                 }
             }
@@ -1589,7 +1589,7 @@ object DashboardHost {
                 .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
             client.newCall(builder.build()).execute().use { r ->
-                r.code to (r.body?.string().orEmpty())
+                r.code to (r.body.string().orEmpty())
             }
         }.getOrElse { err ->
             writeJson(socket, 502, mapOf("error" to (err.message ?: "Cloud API unreachable")))
@@ -1618,7 +1618,7 @@ object DashboardHost {
                 if (next != null) {
                     runBlocking { app.playlistStore.saveLineup(gate.playlist.id, next) }
                 }
-            }
+            }.let { }
         }
         if (localGroupsChanged > 0 && (parsed.get("groupsChanged")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0) == 0) {
             parsed.addProperty("groupsChanged", localGroupsChanged)
@@ -1657,7 +1657,7 @@ object DashboardHost {
             if (!token.isNullOrBlank()) builder.header("X-Device-Token", token)
             if (apiKey.isNotEmpty()) builder.header("X-Olympus-Api-Key", apiKey)
             com.olympus.iptv.playlist.HttpClients.shared.newCall(builder.build()).execute().use { r ->
-                r.code to (r.body?.string().orEmpty())
+                r.code to (r.body.string().orEmpty())
             }
         }.getOrElse { err ->
             writeJson(socket, 502, mapOf("error" to (err.message ?: "Cloud API unreachable")))
@@ -1676,7 +1676,7 @@ object DashboardHost {
                 if (next != null) {
                     runBlocking { app.playlistStore.saveLineup(gate.playlist.id, next) }
                 }
-            }
+            }.let { }
         }
         clearGuideCache()
         app.notifyLineupChanged(gate.playlist.id)
@@ -1723,7 +1723,7 @@ object DashboardHost {
         val previous = runBlocking { app.playlistStore.recordingBook(gate.playlist.id) }
         val incoming = body.get("recordings")?.let { gson.fromJson(it, RecordingBook::class.java) } ?: RecordingBook()
         val smb = incoming.smb ?: previous.smb
-        val password = if (smb?.password.isNullOrBlank()) previous.smb?.password else smb?.password
+        val password = if (smb?.password.isNullOrBlank()) previous.smb?.password else smb.password
         val prevCloud = previous.cloudDriveOrEmpty()
         val inCloud = incoming.cloudDrive ?: prevCloud
         val providerChanged = !inCloud.provider.isNullOrBlank() &&
@@ -1746,7 +1746,7 @@ object DashboardHost {
                     it.status == com.olympus.iptv.data.Recording.RECORDING
             } || next.seriesOrEmpty().isNotEmpty() || next.requestsOrEmpty().isNotEmpty()
             if (needsService) {
-                runCatching { com.olympus.iptv.record.RecordingService.start(app) }
+                runCatching { com.olympus.iptv.record.RecordingService.start(app) }.let { }
             }
         }
         val saved = runBlocking { app.playlistStore.recordingBook(gate.playlist.id) }
@@ -1892,7 +1892,7 @@ object DashboardHost {
             return
         }
         if (cloud.deleteLocalAfterUpload == true) {
-            runCatching { localFile.delete() }
+            runCatching { localFile.delete() }.let { }
             com.olympus.iptv.record.RecordingFiles.invalidateSize()
         }
         val next = book.copy(
@@ -2042,7 +2042,7 @@ object DashboardHost {
                     .copy(revision = System.currentTimeMillis())
                 runBlocking { app.playlistStore.saveLineup(gate.playlist.id, cfg) }
                 restored += 1
-            }
+            }.let { }
         }
         backup.getAsJsonArray("favorites")?.let { arr ->
             val ids = arr.mapNotNull { it.takeIf { !it.isJsonNull }?.asString }.filter { it.isNotBlank() }
@@ -2055,14 +2055,14 @@ object DashboardHost {
                     .copy(revision = System.currentTimeMillis())
                 runBlocking { app.playlistStore.saveRecordingBook(gate.playlist.id, book) }
                 restored += 1
-            }
+            }.let { }
         }
         backup.get("pro")?.takeIf { it.isJsonObject }?.let { el ->
             runCatching {
                 val st = gson.fromJson(el, com.olympus.iptv.data.ProState::class.java)
                 com.olympus.iptv.data.ProFeatureStore.save(app, st)
                 restored += 1
-            }
+            }.let { }
         }
         clearGuideCache()
         app.notifyLineupChanged(gate.playlist.id)
@@ -2122,18 +2122,18 @@ object DashboardHost {
                     val apiKey = com.olympus.iptv.BuildConfig.PORTAL_API_KEY.trim()
                     if (apiKey.isNotEmpty()) builder.header("X-Olympus-Api-Key", apiKey)
                     com.olympus.iptv.playlist.HttpClients.shared.newCall(builder.build()).execute().close()
-                }
+                }.let { }
             }
             runBlocking {
-                runCatching { com.olympus.iptv.vpn.AppTunnel.disconnect(app) }
-                runCatching { app.stopService(android.content.Intent(app, com.olympus.iptv.record.RecordingService::class.java)) }
+                runCatching { com.olympus.iptv.vpn.AppTunnel.disconnect(app) }.let { }
+                runCatching { app.stopService(android.content.Intent(app, com.olympus.iptv.record.RecordingService::class.java)) }.let { }
                 app.playlistStore.resetDevice()
                 app.catalogDb.wipeAll()
                 com.olympus.iptv.remind.ReminderStore.clear(app)
                 com.olympus.iptv.playlist.EpisodeCache.clear(app.filesDir)
-                runCatching { java.io.File(app.getExternalFilesDir(null), "recordings").deleteRecursively() }
-                runCatching { java.io.File(app.filesDir, "watchmode-week.json").delete() }
-                runCatching { java.io.File(app.filesDir, "fresh-cards.json").delete() }
+                runCatching { java.io.File(app.getExternalFilesDir(null), "recordings").deleteRecursively() }.let { }
+                runCatching { java.io.File(app.filesDir, "watchmode-week.json").delete() }.let { }
+                runCatching { java.io.File(app.filesDir, "fresh-cards.json").delete() }.let { }
                 guideHold = null
                 logoAllow.clear()
                 app.stagedLineup = null

@@ -28,6 +28,7 @@ class DelayAudioProcessor : BaseAudioProcessor() {
 
     override fun isActive(): Boolean = delayMs != 0 && super.isActive()
 
+    @Deprecated("Kept for the audio processor contract")
     override fun onFlush() {
         applied = Int.MIN_VALUE
         skipLeft = 0
@@ -90,6 +91,7 @@ class OffsetRenderersFactory(
         setExtensionRendererMode(extension)
     }
 
+    @Suppress("DEPRECATION")
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,

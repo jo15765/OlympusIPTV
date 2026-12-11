@@ -50,7 +50,12 @@ internal fun BrowseActivity.libraryFavorites(sectionNow: GuideSection, config: L
     val allKeys = (favoriteOrder + favoriteIds).distinct()
     val keys = allKeys.filter { Favorites.inSection(it, section) }
     val ids = (keys.map { it.substringAfter(':') } + favoriteIds.map { it.substringAfter(':') }).distinct()
-    if (ids.isEmpty()) return emptyList()
+    val providerFavorites = if (sectionNow == GuideSection.TV) {
+        (application as OlympusIptvApp).catalogDb.readDispatcharrFavorites(saved.id)
+    } else {
+        emptyList()
+    }
+    if (ids.isEmpty()) return prepareGroup(providerFavorites, config, allowHideOffAir = false)
     val rows = (application as OlympusIptvApp).catalogDb.readChannelsByIds(
         saved.id,
         libraryBucket(sectionNow),
@@ -71,6 +76,9 @@ internal fun BrowseActivity.libraryFavorites(sectionNow: GuideSection, config: L
         if (seen.add(channel.id) && Favorites.matches(channel, favoriteIds)) {
             ordered.add(channel)
         }
+    }
+    for (channel in providerFavorites) {
+        if (seen.add(channel.id)) ordered.add(channel)
     }
     return prepareGroup(ordered, config, allowHideOffAir = false)
 }

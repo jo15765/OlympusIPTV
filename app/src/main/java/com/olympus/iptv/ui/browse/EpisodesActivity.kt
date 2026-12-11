@@ -157,7 +157,7 @@ class EpisodesActivity : AppCompatActivity() {
             if (fresh == episodes) return
             presentEpisodes(fresh, focus = !hadCache)
         } catch (_: OutOfMemoryError) {
-            runCatching { (application as OlympusIptvApp).catalogDb.releaseSearchExport() }
+            runCatching { (application as OlympusIptvApp).catalogDb.releaseSearchExport() }.let { }
             if (!isDestroyed && episodes.isEmpty()) {
                 binding.statusLine.visibility = View.VISIBLE
                 binding.statusLine.text = getString(R.string.episodes_none)

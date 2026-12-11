@@ -44,14 +44,14 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
         if (error is OutOfMemoryError ||
             generateSequence(error.cause) { it.cause }.any { it is OutOfMemoryError }
         ) {
-            runCatching { catalogDb.releaseSearchExport() }
-            runCatching { com.olympus.iptv.portal.DashboardHost.clearGuideCache() }
+            runCatching { catalogDb.releaseSearchExport() }.let { }
+            runCatching { com.olympus.iptv.portal.DashboardHost.clearGuideCache() }.let { }
             guideChannels = emptyList()
             guideSource = null
             warmPlayer?.release()
             warmPlayer = null
             warmChannelId = null
-            runCatching { System.gc() }
+            runCatching { System.gc() }.let { }
         }
     }
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + appErrors)
@@ -151,8 +151,8 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
         } catch (error: WatchmodeException) {
             freshFailure = error.kind
         } catch (error: OutOfMemoryError) {
-            runCatching { catalogDb.releaseSearchExport() }
-            runCatching { System.gc() }
+            runCatching { catalogDb.releaseSearchExport() }.let { }
+            runCatching { System.gc() }.let { }
             freshFailure = WatchmodeException.Kind.FAILED
         } catch (_: Exception) {
             freshFailure = WatchmodeException.Kind.FAILED
@@ -171,7 +171,7 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
     }
 
     private fun writeFreshFile(hold: FreshHold) {
-        runCatching { File(filesDir, "fresh-cards.json").writeText(freshGson.toJson(hold)) }
+        runCatching { File(filesDir, "fresh-cards.json").writeText(freshGson.toJson(hold)) }.let { }
     }
     @Volatile var warmPlayer: androidx.media3.exoplayer.ExoPlayer? = null
     @Volatile var warmChannelId: String? = null
@@ -198,9 +198,9 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
         appScope.launch {
 
             delay(12_000L)
-            runCatching { com.olympus.iptv.playlist.TitleRatings.init(this@OlympusIptvApp, catalogDb) }
-            runCatching { playlistStore.videoDecoder() }
-            runCatching { catalogDb.catchUpEventWindows() }
+            runCatching { com.olympus.iptv.playlist.TitleRatings.init(this@OlympusIptvApp, catalogDb) }.let { }
+            runCatching { playlistStore.videoDecoder() }.let { }
+            runCatching { catalogDb.catchUpEventWindows() }.let { }
         }
     }
 
@@ -224,7 +224,7 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastNudgeAt < 500L) return
         lastNudgeAt = now
-        appScope.launch { runCatching { pullCloudChanges() } }
+        appScope.launch { runCatching { pullCloudChanges() }.let { } }
     }
 
     fun startCloudRealtimeSync() {
@@ -265,7 +265,7 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
             while (isActive) {
                 val inForeground = activeActivities.get() > 0
                 if (inForeground) {
-                    runCatching { pullCloudChanges() }
+                    runCatching { pullCloudChanges() }.let { }
                 }
                 val loggedIn = runCatching { !playlistStore.session.first()?.email.isNullOrBlank() }.getOrDefault(false)
                 val waitMs = when {
@@ -325,7 +325,7 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
                         val prefixes = applied.namePrefixes.orEmpty()
                         val suffixes = applied.nameSuffixes.orEmpty()
                         if (prefixes != local.namePrefixes.orEmpty() || suffixes != local.nameSuffixes.orEmpty()) {
-                            runCatching { catalogDb.rewriteNames(saved.id, prefixes, suffixes) }
+                            runCatching { catalogDb.rewriteNames(saved.id, prefixes, suffixes) }.let { }
                         }
                     }
                     cloudStamps["lineup"] = lineupRev
@@ -467,7 +467,7 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
             DashboardHost.start(this@OlympusIptvApp)
             delay(45_000L)
             while (isActive) {
-                runCatching { catalogDb.maintainDaily() }
+                runCatching { catalogDb.maintainDaily() }.let { }
                 delay(6L * 60L * 60L * 1000L)
             }
         }
@@ -519,10 +519,10 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_UI_HIDDEN) {
-            runCatching { catalogDb.releaseMemory() }
-            runCatching { com.olympus.iptv.portal.DashboardHost.clearGuideCache() }
+            runCatching { catalogDb.releaseMemory() }.let { }
+            runCatching { com.olympus.iptv.portal.DashboardHost.clearGuideCache() }.let { }
             freshHold = null
-            runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }
+            runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }.let { }
         }
     }
 }

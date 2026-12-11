@@ -32,7 +32,7 @@ object AppLog {
         if (previous == null) {
             previous = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-                runCatching { recordCrashSync("Uncaught on ${thread.name}", error) }
+                runCatching { recordCrashSync("Uncaught on ${thread.name}", error) }.let { }
                 val oom = error is OutOfMemoryError ||
                     generateSequence(error.cause) { it.cause }.any { it is OutOfMemoryError }
                 if (oom) {
@@ -45,8 +45,8 @@ object AppLog {
                         app?.warmPlayer = null
                         app?.warmChannelId = null
                         com.olympus.iptv.portal.DashboardHost.clearGuideCache()
-                    }
-                    runCatching { System.gc() }
+                    }.let { }
+                    runCatching { System.gc() }.let { }
                     return@setDefaultUncaughtExceptionHandler
                 }
                 if (thread == Looper.getMainLooper().thread) previous?.uncaughtException(thread, error)
@@ -134,7 +134,7 @@ object AppLog {
                         output.fd.sync()
                     }
                 }
-            }
+            }.let { }
         }
 
         val pending = File(ctx.filesDir, PENDING_CRASH)
@@ -148,7 +148,7 @@ object AppLog {
                 out.write(payload.toString().toByteArray(Charsets.UTF_8))
                 out.fd.sync()
             }
-        }
+        }.let { }
 
         val app = ctx.applicationContext as? OlympusIptvApp ?: return
         val worker = Thread({
@@ -163,13 +163,13 @@ object AppLog {
                 if (prefs != null || deviceId.isNotBlank()) {
                     val sent = com.olympus.iptv.playlist.LineupClient(app)
                         .uploadErrorLog(email, deviceId, "Crash", safeMsg, safeStack)
-                    if (sent) runCatching { pending.delete() }
+                    if (sent) runCatching { pending.delete() }.let { }
                 }
-            }
+            }.let { }
         }, "crash-upload")
         worker.isDaemon = true
         worker.start()
-        runCatching { worker.join(1_500L) }
+        runCatching { worker.join(1_500L) }.let { }
     }
 
     private fun flushPendingCrash(context: Context) {
@@ -180,7 +180,7 @@ object AppLog {
             val raw = runCatching { pending.readText(Charsets.UTF_8) }.getOrNull() ?: return@launch
             val obj = runCatching { com.google.gson.JsonParser.parseString(raw).asJsonObject }.getOrNull()
                 ?: run {
-                    runCatching { pending.delete() }
+                    runCatching { pending.delete() }.let { }
                     return@launch
                 }
             val tag = obj.get("tag")?.asString ?: "Crash"
@@ -189,7 +189,7 @@ object AppLog {
             val email = runCatching { app.playlistStore.session.first()?.email }.getOrNull()
             val deviceId = runCatching { app.playlistStore.deviceId() }.getOrDefault("__shared__")
             val sent = com.olympus.iptv.playlist.LineupClient(app).uploadErrorLog(email, deviceId, tag, msg, stack)
-            if (sent) runCatching { pending.delete() }
+            if (sent) runCatching { pending.delete() }.let { }
         }
     }
 

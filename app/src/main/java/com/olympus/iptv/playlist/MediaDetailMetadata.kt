@@ -201,7 +201,7 @@ object MediaDetailMetadata {
     private fun getJson(url: String): String? = runCatching {
         val req = Request.Builder().url(url).get().build()
         HttpClients.shared.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) null else resp.body?.string()
+            if (!resp.isSuccessful) null else resp.body.string()
         }
     }.getOrNull()
 

@@ -90,7 +90,7 @@ object TitleRatings {
                     if (now - row.savedAt <= TTL_MS) fullCache[k] = CacheEntry(row.savedAt, row.bundle)
                 }
             }
-        }
+        }.let { }
     }
 
     private fun emptyBundle(name: String) =
@@ -270,7 +270,7 @@ object TitleRatings {
                 full = fullCache.mapValues { DiskRow(it.value.savedAt, it.value.bundle) }
             )
         }
-        runCatching { file.writeText(gson.toJson(blob)) }
+        runCatching { file.writeText(gson.toJson(blob)) }.let { }
     }
 
     private fun assemble(
@@ -394,7 +394,7 @@ object TitleRatings {
         if (!watchmodeKey.isNullOrBlank()) builder.header("X-API-Key", watchmodeKey)
         return runCatching {
             http.newCall(builder.build()).execute().use { response ->
-                if (!response.isSuccessful) null else response.body?.string()
+                if (!response.isSuccessful) null else response.body.string()
             }
         }.getOrNull()
     }

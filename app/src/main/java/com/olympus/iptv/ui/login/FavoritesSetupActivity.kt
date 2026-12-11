@@ -119,10 +119,10 @@ class FavoritesSetupActivity : AppCompatActivity() {
                 if (missing && !isFinishing) {
                     showedSplash = true
                     showLoading(true)
-                    runCatching { pullCatalog() }
+                    runCatching { pullCatalog() }.let { }
                 }
             } else {
-                runCatching { pullCatalog() }
+                runCatching { pullCatalog() }.let { }
             }
             if (isFinishing) return@launch
             val international = (application as OlympusIptvApp).playlistStore.lineup(playlistId).includeInternational == true
@@ -415,7 +415,7 @@ class FavoritesSetupActivity : AppCompatActivity() {
         if (!email.isNullOrBlank()) {
             runCatching {
                 LineupClient(app).push(email, deviceId, next, maxOf(config.revision ?: 0L, remoteRevision))
-            }
+            }.let { }
         }
     }
 
@@ -628,7 +628,7 @@ class FavoritesSetupActivity : AppCompatActivity() {
             if (!email.isNullOrBlank()) {
                 runCatching {
                     LineupClient(app).pushFavorites(email, app.playlistStore.deviceId(), current, revision, base)
-                }
+                }.let { }
             }
         }
         val labeled = fresh.filter { it.label.isNotBlank() }
@@ -648,7 +648,7 @@ class FavoritesSetupActivity : AppCompatActivity() {
                 if (!email.isNullOrBlank()) {
                     runCatching {
                         LineupClient(app).push(email, app.playlistStore.deviceId(), next, config.revision ?: 0L)
-                    }
+                    }.let { }
                 }
             }
         }
@@ -662,7 +662,7 @@ class FavoritesSetupActivity : AppCompatActivity() {
         return runCatching {
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return null
-                val json = JSONObject(response.body?.string().orEmpty())
+                val json = JSONObject(response.body.string().orEmpty())
                 if (!json.optBoolean("success")) return null
                 val lat = json.optDouble("latitude", Double.NaN)
                 val lon = json.optDouble("longitude", Double.NaN)

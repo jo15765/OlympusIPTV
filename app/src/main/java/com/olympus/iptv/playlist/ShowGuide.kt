@@ -1,0 +1,94 @@
+package com.olympus.iptv.playlist
+
+import com.olympus.iptv.data.Channel
+import com.olympus.iptv.data.EpgProgram
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+object ShowGuide {
+    private val episode = Regex("""(?i)(?:S\s*\d+\s*[. ]\s*E\s*\d+|\b\d{1,2}x\d{1,3}\b)""")
+    private val prefix = Regex("""(?i)^(?:24\s*/\s*7|cm)\s*:?\s*""")
+    private val leadingBar = Regex("""^\|\s*""")
+    private val suffix = Regex("""(?i)\s+(?:fhd|hd)$""")
+    private val keyBreaks = Regex("[^a-z0-9]+")
+    private val cache = ConcurrentHashMap<String, List<EpgProgram>>()
+
+    fun isEpisode(title: String): Boolean = episode.containsMatchIn(title)
+
+    fun bingeShowName(name: String): String? {
+        val trimmed = name.trim()
+        if (!looksBinge(trimmed) || !prefix.containsMatchIn(trimmed)) return null
+        val show = trimmed.replace(prefix, "").replace(leadingBar, "").replace(suffix, "").trim()
+        return show.ifBlank { null }
+    }
+
+    fun decorate(
+        db: CatalogDb,
+        playlistId: String,
+        rows: List<Pair<Channel, List<EpgProgram>>>
+    ): List<Pair<Channel, List<EpgProgram>>> {
+        if (rows.isEmpty()) return rows
+        val result = ArrayList<Pair<Channel, List<EpgProgram>>>(rows.size)
+        val pending = ArrayList<Int>()
+        val shows = LinkedHashMap<String, String>()
+        for ((channel, own) in rows) {
+            val at = result.size
+            result.add(channel to own)
+            if (own.any { isEpisode(it.title) || isEpisode(it.guideTitle) }) continue
+            val show = bingeShowName(channel.name) ?: continue
+            val key = showKey(show)
+            if (key.isEmpty()) continue
+            val saved = cache["$playlistId|$key"]
+            if (saved != null) {
+                if (saved.isNotEmpty()) result[at] = channel to saved
+                continue
+            }
+            shows.putIfAbsent(key, show)
+            pending.add(at)
+        }
+        if (pending.isEmpty()) return result
+        val hitsByKey = HashMap<String, List<Channel>>(shows.size)
+        val ids = ArrayList<String>()
+        for ((key, show) in shows) {
+            val hits = db.searchChannels(playlistId, CatalogDb.LIVE, show, 8).filter { hit ->
+                showKey(hit.name) == key || showKey(bingeShowName(hit.name) ?: hit.name) == key
+            }
+            hitsByKey[key] = hits
+            for (hit in hits) ids.add(hit.epgChannelId ?: hit.id)
+        }
+        val epg = if (ids.isEmpty()) emptyMap() else db.readEpgForChannels(playlistId, ids)
+        val bestByKey = HashMap<String, List<EpgProgram>>(shows.size)
+        for ((key, hits) in hitsByKey) {
+            var best: List<EpgProgram> = emptyList()
+            var bestCount = 0
+            for (hit in hits) {
+                val programs = epg[hit.epgChannelId ?: hit.id] ?: epg[hit.id] ?: continue
+                val count = programs.count { isEpisode(it.title) || isEpisode(it.guideTitle) }
+                if (count > bestCount) {
+                    best = programs
+                    bestCount = count
+                }
+            }
+            bestByKey[key] = best
+            cache["$playlistId|$key"] = best
+        }
+        for (at in pending) {
+            val channel = result[at].first
+            val show = bingeShowName(channel.name) ?: continue
+            val best = bestByKey[showKey(show)] ?: continue
+            if (best.isNotEmpty()) result[at] = channel to best
+        }
+        return result
+    }
+
+    private fun looksBinge(name: String): Boolean {
+        if (name.length < 3) return false
+        if (name.regionMatches(0, "24", 0, 2, true)) return true
+        if (!name.regionMatches(0, "cm", 0, 2, true)) return false
+        val mark = name[2]
+        return mark == ':' || mark == ' ' || mark == '|'
+    }
+
+    private fun showKey(name: String): String =
+        name.lowercase(Locale.US).replace(keyBreaks, "")
+}

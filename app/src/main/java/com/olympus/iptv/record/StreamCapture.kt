@@ -11,6 +11,7 @@ interface RecordSink : Closeable {
 }
 
 class StreamCapture(private val http: OkHttpClient) {
+    private val bandwidth = Regex("BANDWIDTH=(\\d+)")
     fun capture(url: String, sink: RecordSink, untilMillis: Long, shouldStop: () -> Boolean) {
         if (url.contains(".m3u8", ignoreCase = true)) {
             captureHls(url, sink, untilMillis, shouldStop)
@@ -28,7 +29,7 @@ class StreamCapture(private val http: OkHttpClient) {
                 val request = Request.Builder().url(url).build()
                 http.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) error("Stream refused (${response.code})")
-                    val input = response.body?.byteStream() ?: error("Empty stream")
+                    val input = response.body.byteStream()
                     while (System.currentTimeMillis() < untilMillis && !shouldStop()) {
                         val read = input.read(buffer)
                         if (read < 0) break
@@ -46,7 +47,7 @@ class StreamCapture(private val http: OkHttpClient) {
                     return
                 }
             }
-            runCatching { Thread.sleep((consecutiveFailures.coerceAtLeast(1) * 2_000L).coerceAtMost(8_000L)) }
+            runCatching { Thread.sleep((consecutiveFailures.coerceAtLeast(1) * 2_000L).coerceAtMost(8_000L)) }.let { }
         }
     }
 
@@ -62,7 +63,7 @@ class StreamCapture(private val http: OkHttpClient) {
             }
             for (segment in segments(playlist, text)) {
                 if (!seen.add(segment)) continue
-                if (seen.size > 500) seen.iterator().let { if (it.hasNext()) { it.next(); it.remove() } }
+                if (seen.size > 500) seen.iterator().let { if (it.hasNext()) { it.next().let { }; it.remove() } }
                 append(segment, sink, buffer)
                 if (System.currentTimeMillis() >= untilMillis || shouldStop()) return
             }
@@ -75,7 +76,7 @@ class StreamCapture(private val http: OkHttpClient) {
         val request = Request.Builder().url(url).build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return
-            val input = response.body?.byteStream() ?: return
+            val input = response.body.byteStream()
             while (true) {
                 val read = input.read(buffer)
                 if (read < 0) break
@@ -88,7 +89,7 @@ class StreamCapture(private val http: OkHttpClient) {
         val request = Request.Builder().url(url).build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("Playlist refused")
-            return response.body?.string().orEmpty()
+            return response.body.string().orEmpty()
         }
     }
 
@@ -99,7 +100,7 @@ class StreamCapture(private val http: OkHttpClient) {
         for (raw in text.lineSequence()) {
             val line = raw.trim()
             if (line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) {
-                pending = Regex("BANDWIDTH=(\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                pending = bandwidth.find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 0
             } else if (pending >= 0 && line.isNotEmpty() && !line.startsWith("#")) {
                 if (pending >= bestBandwidth) {
                     bestBandwidth = pending

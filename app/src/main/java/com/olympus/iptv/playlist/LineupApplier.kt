@@ -173,19 +173,35 @@ object LineupApplier {
         return !countryBlocked(channel, hiddenCountries, includeInternational)
     }
 
-    private fun countryBlocked(channel: Channel, hiddenCountries: Set<String>, includeInternational: Boolean?): Boolean {
-
-        val stored = channel.countryId?.takeIf { it.isNotBlank() && it != CountryIndex.OTHER_ID }
-        val inferred = stored ?: CountryIndex.idFor(channel.groupTitle)?.takeIf { it != CountryIndex.OTHER_ID }
-        if (includeInternational != true && inferred != null && inferred != "us") return true
-        if (hiddenCountries.isEmpty()) return false
+    fun countryOpen(
+        name: String,
+        groupTitle: String?,
+        countryId: String?,
+        kind: ContentKind,
+        hiddenCountries: Set<String>,
+        includeInternational: Boolean?
+    ): Boolean {
+        val stored = countryId?.takeIf { it.isNotBlank() && it != CountryIndex.OTHER_ID }
+        val inferred = stored ?: CountryIndex.idFor(groupTitle)?.takeIf { it != CountryIndex.OTHER_ID }
+        if (includeInternational != true && inferred != null && inferred != "us") return false
+        if (hiddenCountries.isEmpty()) return true
         if (inferred == null) {
-            if (TwentyFourSeven.is247(channel.name, channel.groupTitle)) return false
-            if (AdultGroup.isAdultGroup(channel.groupTitle)) return false
-            return channel.kind == ContentKind.LIVE && CountryIndex.OTHER_ID in hiddenCountries
+            if (TwentyFourSeven.is247(name, groupTitle)) return true
+            if (AdultGroup.isAdultGroup(groupTitle)) return true
+            return !(kind == ContentKind.LIVE && CountryIndex.OTHER_ID in hiddenCountries)
         }
-        return inferred in hiddenCountries
+        return inferred !in hiddenCountries
     }
+
+    private fun countryBlocked(channel: Channel, hiddenCountries: Set<String>, includeInternational: Boolean?): Boolean =
+        !countryOpen(
+            channel.name,
+            channel.groupTitle,
+            channel.countryId,
+            channel.kind,
+            hiddenCountries,
+            includeInternational
+        )
 
     private fun sortSlice(channels: List<Channel>, config: LineupConfig): List<Channel> {
         val groupOrder = config.groupOrder.orEmpty()

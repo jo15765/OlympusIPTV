@@ -135,7 +135,7 @@ object CloudDriveUploader {
         }
         val req = Request.Builder().url(url).post(formBuilder.build()).build()
         return uploadHttp.newCall(req).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
+            val raw = resp.body.string().orEmpty()
             val json = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()
                 ?: return@use DeviceAuthPoll.Failed("Unexpected response (${resp.code})")
             val err = json.str("error")
@@ -308,7 +308,7 @@ object CloudDriveUploader {
                 if (!authHeader.isNullOrBlank()) reqBuilder.header("Authorization", authHeader)
                 uploadHttp.newCall(reqBuilder.build()).execute().use { resp ->
                     val code = resp.code
-                    val raw = resp.body?.string().orEmpty()
+                    val raw = resp.body.string().orEmpty()
                     if (code !in setOf(200, 201, 202, 308)) {
                         error("Cloud upload failed at byte $offset (HTTP $code)")
                     }
@@ -352,7 +352,7 @@ object CloudDriveUploader {
 
     private fun executeJson(req: Request): JsonObject {
         uploadHttp.newCall(req).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
+            val raw = resp.body.string().orEmpty()
             if (!resp.isSuccessful) {
                 val msg = runCatching {
                     val err = JsonParser.parseString(raw).asJsonObject

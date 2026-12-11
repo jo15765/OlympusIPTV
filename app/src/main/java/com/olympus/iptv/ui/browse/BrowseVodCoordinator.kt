@@ -79,6 +79,7 @@ import com.olympus.iptv.playlist.EpisodeSequence
 import com.olympus.iptv.playlist.EpgRepository
 import com.olympus.iptv.playlist.EpgUtils
 import com.olympus.iptv.playlist.LineupApplier
+import com.olympus.iptv.playlist.LiveGroupOrder
 import com.olympus.iptv.remind.RemindPrompt
 import com.olympus.iptv.remind.ReminderStore
 import com.olympus.iptv.playlist.GroupLock
@@ -808,7 +809,7 @@ internal fun BrowseActivity.showCatalog(fetched: LoadedPlaylist, config: LineupC
                     appJobs.appScope.launch {
                         delay(6_000L)
                         if (isDestroyed) return@launch
-                        runCatching { appJobs.catalogDb.cleanGroupImages(savedId) }
+                        runCatching { appJobs.catalogDb.cleanGroupImages(savedId) }.let { }
                     }
                 } else {
                     val warmDelay = 12_000L
@@ -820,12 +821,12 @@ internal fun BrowseActivity.showCatalog(fetched: LoadedPlaylist, config: LineupC
                         val last = runCatching { appJobs.playlistStore.catalogStamp(savedId) }.getOrNull().orEmpty()
                         val catalogFresh = stamp > 0L && stampKey == last
                         if (!catalogFresh) {
-                            runCatching { appJobs.catalogDb.cleanGroupImages(savedId) }
+                            runCatching { appJobs.catalogDb.cleanGroupImages(savedId) }.let { }
                             delay(750L)
                             if (isDestroyed) return@launch
-                            runCatching { appJobs.catalogDb.warmDashboard(savedId) }
+                            runCatching { appJobs.catalogDb.warmDashboard(savedId) }.let { }
                             if (stamp > 0L) {
-                                runCatching { appJobs.playlistStore.saveCatalogStamp(savedId, stampKey) }
+                                runCatching { appJobs.playlistStore.saveCatalogStamp(savedId, stampKey) }.let { }
                             }
                         }
                         delay(1_000L)
@@ -951,16 +952,16 @@ internal fun BrowseActivity.removePlaylistAndRestart() {
                                 val apiKey = com.olympus.iptv.BuildConfig.PORTAL_API_KEY.trim()
                                 if (apiKey.isNotEmpty()) builder.header("X-Olympus-Api-Key", apiKey)
                                 com.olympus.iptv.playlist.HttpClients.shared.newCall(builder.build()).execute().close()
-                            }
+                            }.let { }
                         }
-                        runCatching { AppTunnel.disconnect(screen()) }
-                        runCatching { stopService(Intent(screen(), RecordingService::class.java)) }
+                        runCatching { AppTunnel.disconnect(screen()) }.let { }
+                        runCatching { stopService(Intent(screen(), RecordingService::class.java)) }.let { }
                         app.playlistStore.resetDevice()
                         app.catalogDb.wipeAll()
                         ReminderStore.clear(screen())
                         EpisodeCache.clear(filesDir)
-                        runCatching { File(getExternalFilesDir(null), "recordings").deleteRecursively() }
-                        runCatching { File(filesDir, "watchmode-week.json").delete() }
+                        runCatching { File(getExternalFilesDir(null), "recordings").deleteRecursively() }.let { }
+                        runCatching { File(filesDir, "watchmode-week.json").delete() }.let { }
                         runCatching { File(filesDir, "fresh-cards.json").delete() }
                     }
                 }.onFailure { error ->
@@ -1216,7 +1217,7 @@ internal fun BrowseActivity.channelStep(): Int {
 internal fun BrowseActivity.applyChannelLayout() {
         val phoneChrome = touchPrimary && com.olympus.iptv.ui.DeviceForm.isCompact(this)
         val titanRails = !phoneChrome && guideMenu == GuideMenu.CHANNELS
-        val posters = section != GuideSection.TV && !titanRails
+        val posters = section != GuideSection.TV
         if (channelAdapter.posterMode != posters) binding.channelList.recycledViewPool.clear()
         channelAdapter.plainRows = false
         channelAdapter.posterMode = posters
@@ -1678,7 +1679,8 @@ internal fun BrowseActivity.render(restoreFocus: Boolean = false, reloadChannels
         val config = activeConfig
         val categories = when (section) {
             GuideSection.TV -> {
-                val base = withoutEmptyGroups(visibleGroups(data.liveCategories, config))
+                val visible = withoutEmptyGroups(visibleGroups(data.liveCategories, config))
+                val base = if (config.groupOrder.isNullOrEmpty()) LiveGroupOrder.arrange(visible) else visible
                 val withAll = if (base.none { it.id == PlaylistLoader.ALL_ID }) {
                     listOf(Category(PlaylistLoader.ALL_ID, getString(R.string.all_channels))) + base
                 } else {
@@ -1774,10 +1776,6 @@ internal fun BrowseActivity.showChannels() {
             return
         }
         if (categoryId == PlaylistLoader.FAVORITES_ID) {
-            if (favoriteIds.isEmpty()) {
-                publishChannels(emptyList(), scrollTop = true)
-                return
-            }
             binding.libraryStatus.visibility = View.GONE
             channelJob = lifecycleScope.launch {
                 val channels = withContext(Dispatchers.IO) { libraryFavorites(sectionNow, config) }
@@ -2191,7 +2189,7 @@ internal fun BrowseActivity.moveFavorite(channel: Channel, direction: Int) {
         val app = application as OlympusIptvApp
         app.appScope.launch {
             val base = app.playlistStore.favoritesRevision(savedId)
-            runCatching { app.playlistStore.replaceFavorites(savedId, snapshot) }
+            runCatching { app.playlistStore.replaceFavorites(savedId, snapshot) }.let { }
             pushFavorites(app, savedId, base)
         }
         val channels = Favorites.ordered(snapshot, idIndex(section), favoriteIds)
@@ -2366,7 +2364,10 @@ internal fun BrowseActivity.warmFavoriteAndRecentEpg() {
 
 internal fun BrowseActivity.schedulePrefetch(channels: List<Channel>) {
         epgPrefetchWait?.let { focusHandler.removeCallbacks(it) }
-        val limit = if (touchPrimary) 3 else 8
+        val phoneLive = touchPrimary &&
+            com.olympus.iptv.ui.DeviceForm.isCompact(this) &&
+            section == GuideSection.TV
+        val limit = if (phoneLive) 24 else if (touchPrimary) 3 else 8
         val snapshot = channels.filter { it.kind == ContentKind.LIVE }.take(limit)
         if (snapshot.isEmpty()) return
         val query = channelQuery
@@ -2376,7 +2377,7 @@ internal fun BrowseActivity.schedulePrefetch(channels: List<Channel>) {
             prefetchEpg(snapshot)
         }
         epgPrefetchWait = run
-        focusHandler.postDelayed(run, if (touchPrimary) 220L else FOCUS_SETTLE_MS)
+        focusHandler.postDelayed(run, if (phoneLive) 0L else if (touchPrimary) 220L else FOCUS_SETTLE_MS)
     }
 
 internal fun BrowseActivity.pushFavorites(app: OlympusIptvApp, playlistId: String, baseRevision: Long) {
@@ -2573,7 +2574,7 @@ internal fun BrowseActivity.showVodDetailSheet(channel: Channel) {
                         Toast.makeText(this@showVodDetailSheet, R.string.trailer_missing, Toast.LENGTH_SHORT).show()
                     } else {
                         val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=${trailer.key}"))
-                        runCatching { startActivity(web) }
+                        runCatching { startActivity(web) }.let { }
                     }
                 }
             }
@@ -2613,7 +2614,7 @@ internal fun BrowseActivity.play(
         if (queueOverride == null && !enterPip && (channel.kind == ContentKind.VOD || !channel.seriesId.isNullOrBlank())) {
             val savedId = playlist?.id.orEmpty()
             val isSeries = !channel.seriesId.isNullOrBlank()
-            val targetId = if (isSeries) channel.seriesId!! else channel.id
+            val targetId = if (isSeries) channel.seriesId else channel.id
             val bucket = if (isSeries) CatalogDb.SERIES else CatalogDb.VOD
             startActivity(
                 MediaDetailActivity.intent(

@@ -99,7 +99,7 @@ object ProFeatureStore {
             .apply()
         if (listeners.isNotEmpty()) {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                listeners.forEach { runCatching { it(clean) } }
+                listeners.forEach { runCatching { it(clean) }.let { } }
             }
         }
         return clean

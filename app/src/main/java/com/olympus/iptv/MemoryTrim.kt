@@ -7,10 +7,10 @@ import coil3.SingletonImageLoader
 object MemoryTrim {
 
     fun trimForPlayback(app: OlympusIptvApp) {
-        runCatching { SingletonImageLoader.get(app).memoryCache?.clear() }
-        runCatching { com.olympus.iptv.data.NameStrip.clearCaches() }
-        runCatching { app.catalogDb.releaseMemory() }
-        runCatching { com.olympus.iptv.portal.DashboardHost.clearGuideCache() }
+        runCatching { SingletonImageLoader.get(app).memoryCache?.clear() }.let { }
+        runCatching { com.olympus.iptv.data.NameStrip.clearCaches() }.let { }
+        runCatching { app.catalogDb.releaseMemory() }.let { }
+        runCatching { com.olympus.iptv.portal.DashboardHost.clearGuideCache() }.let { }
     }
 
     fun install(app: OlympusIptvApp) {
@@ -21,16 +21,17 @@ object MemoryTrim {
                 if (level < lowLevel && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
                     return
                 }
-                runCatching { SingletonImageLoader.get(app).memoryCache?.clear() }
-                runCatching { app.epgRepository.trimForPressure() }
-                runCatching { com.olympus.iptv.ui.BackdropGlow.release() }
-                runCatching { com.olympus.iptv.data.NameStrip.clearCaches() }
-                runCatching { app.catalogDb.releaseMemory() }
-                runCatching { com.olympus.iptv.portal.DashboardHost.clearGuideCache() }
+                runCatching { SingletonImageLoader.get(app).memoryCache?.clear() }.let { }
+                runCatching { app.epgRepository.trimForPressure() }.let { }
+                runCatching { com.olympus.iptv.ui.BackdropGlow.release() }.let { }
+                runCatching { com.olympus.iptv.data.NameStrip.clearCaches() }.let { }
+                runCatching { app.catalogDb.releaseMemory() }.let { }
+                runCatching { com.olympus.iptv.portal.DashboardHost.clearGuideCache() }.let { }
             }
 
             override fun onConfigurationChanged(newConfig: Configuration) = Unit
 
+            @Deprecated("Kept for older callback clients")
             override fun onLowMemory() {
                 onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
             }

@@ -352,7 +352,7 @@ class FreshFragment : Fragment() {
                 }
             }
         } catch (_: OutOfMemoryError) {
-            runCatching { app.catalogDb.releaseSearchExport() }
+            runCatching { app.catalogDb.releaseSearchExport() }.let { }
             if (viewActive() && rows.isEmpty()) showStatus(R.string.fresh_failed)
         }
     }

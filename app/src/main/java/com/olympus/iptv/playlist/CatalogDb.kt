@@ -25,6 +25,11 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     @Volatile private var fastCountryHold: FastCountryHold? = null
     @Volatile private var searchExportHold: SearchExportHold? = null
     @Volatile private var sorted247Hold: Sorted247Hold? = null
+    @Volatile private var favoritesHold: Pair<String, List<com.olympus.iptv.data.Channel>>? = null
+    @Volatile private var epgNowHold: EpgNowHold? = null
+    @Volatile private var liveCategoryHold: CategoryHold? = null
+    @Volatile private var vodCategoryHold: CategoryHold? = null
+    @Volatile private var seriesCategoryHold: CategoryHold? = null
 
     private inline fun <T> read(block: () -> T): T {
         try {
@@ -122,6 +127,9 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         now: Long,
         maxAgeMs: Long = 0L
     ): Map<String, Triple<String, Long, Long>> {
+        epgNowHold?.let { held ->
+            if (held.playlistId == playlistId && held.maxAgeMs == maxAgeMs && now < held.until) return held.rows
+        }
         val out = HashMap<String, Triple<String, Long, Long>>()
         runCatching {
             val sql = if (maxAgeMs > 0L) {
@@ -138,16 +146,44 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 while (cur.moveToNext()) {
                     val cid = cur.getString(0) ?: continue
                     val payload = cur.getString(1) ?: continue
-                    val programs = decodeEpg(payload)
-                    val current = programs.firstOrNull { now >= it.startMillis && now < it.endMillis + NameStrip.POST_EVENT_GRACE_MS }
-                        ?: programs.firstOrNull { it.startMillis > now }
-                    if (current != null) {
-                        out[cid] = Triple(current.title, current.startMillis, current.endMillis)
+                    val current = peekEpgNow(payload, now) ?: continue
+                    out[cid] = current
+                }
+            }
+        }.let { }
+        epgNowHold = EpgNowHold(playlistId, maxAgeMs, now + 20_000L, out)
+        return out
+    }
+
+    private fun peekEpgNow(payload: String, now: Long): Triple<String, Long, Long>? {
+        if (payload.isEmpty()) return null
+        val grace = NameStrip.POST_EVENT_GRACE_MS
+        var upcoming: Triple<String, Long, Long>? = null
+        var startAt = 0
+        val length = payload.length
+        while (startAt < length) {
+            var endAt = payload.indexOf('\n', startAt)
+            if (endAt < 0) endAt = length
+            val first = payload.indexOf('\t', startAt)
+            if (first in (startAt + 1) until endAt) {
+                val second = payload.indexOf('\t', first + 1)
+                if (second in (first + 1) until endAt) {
+                    val third = payload.indexOf('\t', second + 1).let { if (it < 0 || it > endAt) endAt else it }
+                    val start = payload.substring(startAt, first).toLongOrNull()
+                    val end = payload.substring(first + 1, second).toLongOrNull()
+                    if (start != null && end != null) {
+                        if (now >= start && now < end + grace) {
+                            return Triple(payload.substring(second + 1, third), start, end)
+                        }
+                        if (upcoming == null && start > now) {
+                            upcoming = Triple(payload.substring(second + 1, third), start, end)
+                        }
                     }
                 }
             }
+            startAt = endAt + 1
         }
-        return out
+        return upcoming
     }
 
     private fun liveEventWindowSql(): String =
@@ -306,17 +342,17 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         db.delete("epg_cache", null, null)
         db.delete("watched", null, null)
         db.delete("library_meta", null, null)
-        runCatching { db.execSQL("INSERT INTO channels_fts(channels_fts) VALUES('rebuild')") }
+        runCatching { db.execSQL("INSERT INTO channels_fts(channels_fts) VALUES('rebuild')") }.let { }
         dashHold = null
         liveCountryHold = null
         searchExportHold = null
         sorted247Hold = null
-        runCatching { dashFile().delete() }
+        runCatching { dashFile().delete() }.let { }
         runCatching {
             filesDir.listFiles()?.forEach { file ->
                 if (file.name.startsWith("search-export-")) file.delete()
             }
-        }
+        }.let { }
         runCatching { File(filesDir, "group-images.stamp").delete() }
     }
 
@@ -518,8 +554,25 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         return out
     }
 
-    fun readCategoriesOnly(playlistId: String, bucket: String): List<Category> =
-        read { readCategories(readableDatabase, playlistId, bucket) }
+    fun readCategoriesOnly(playlistId: String, bucket: String): List<Category> {
+        val stamp = libraryStamp(playlistId)
+        val held = when (bucket) {
+            VOD -> vodCategoryHold
+            SERIES -> seriesCategoryHold
+            else -> liveCategoryHold
+        }
+        if (held != null && held.playlistId == playlistId && held.bucket == bucket && held.stamp == stamp) {
+            return held.categories
+        }
+        val categories = read { readCategories(readableDatabase, playlistId, bucket) }
+        val next = CategoryHold(playlistId, bucket, stamp, categories)
+        when (bucket) {
+            VOD -> vodCategoryHold = next
+            SERIES -> seriesCategoryHold = next
+            else -> liveCategoryHold = next
+        }
+        return categories
+    }
 
     fun readCategoryChannels(playlistId: String, bucket: String, categoryId: String): List<com.olympus.iptv.data.Channel> =
         read {
@@ -841,6 +894,38 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         }
     }
 
+    fun readDispatcharrFavorites(playlistId: String): List<com.olympus.iptv.data.Channel> {
+        favoritesHold?.let { held ->
+            if (held.first == playlistId) return held.second
+        }
+        val rows = read {
+            val db = readableDatabase
+            val out = ArrayList<com.olympus.iptv.data.Channel>()
+            val seen = HashSet<String>()
+            fun take(column: String) {
+                val marks = favoriteNames.joinToString(",") { "?" }
+                db.query(
+                    "channels",
+                    LIST_COLUMNS,
+                    "playlist_id=? AND bucket=? AND $column COLLATE NOCASE IN ($marks)",
+                    arrayOf(playlistId, LIVE, *favoriteNames),
+                    null,
+                    null,
+                    "number, name COLLATE NOCASE"
+                ).use { cursor ->
+                    for (channel in collectList(cursor)) {
+                        if (seen.add(channel.id)) out.add(channel)
+                    }
+                }
+            }
+            take("group_title")
+            take("category_id")
+            out
+        }
+        favoritesHold = playlistId to rows
+        return rows
+    }
+
     fun searchChannels(
         playlistId: String,
         bucket: String,
@@ -1157,7 +1242,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         dashHold = null
         liveCountryHold = null
         fastCountryHold = null
-        runCatching { readableDatabase.rawQuery("PRAGMA shrink_memory", null).use { } }
+        runCatching { readableDatabase.rawQuery("PRAGMA shrink_memory", null).use { } }.let { }
     }
 
     fun exportSearchCatalog(playlistId: String): Pair<List<Map<String, String>>, List<Map<String, String>>> {
@@ -1250,7 +1335,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             runCatching {
                 db.execSQL("DROP TRIGGER IF EXISTS channels_fts_insert")
                 db.execSQL("DROP TRIGGER IF EXISTS channels_fts_update")
-            }
+            }.let { }
         }
         db.beginTransaction()
         try {
@@ -1413,12 +1498,12 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 runCatching {
                     ensureSearchTriggers(db)
                     indexInsertedChannels(db, playlistId, bucket, newChannels.map { it.id })
-                }
+                }.let { }
             }
         }
         if (newChannels.size >= 100) {
-            runCatching { writableDatabase.execSQL("PRAGMA wal_checkpoint(PASSIVE)") }
-            runCatching { writableDatabase.execSQL("ANALYZE channels") }
+            runCatching { writableDatabase.execSQL("PRAGMA wal_checkpoint(PASSIVE)") }.let { }
+            runCatching { writableDatabase.execSQL("ANALYZE channels") }.let { }
         }
         Added(newCategories, newChannels)
     }
@@ -1433,6 +1518,11 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     private fun touchLibrary(db: SQLiteDatabase, playlistId: String) {
         dashHold = null
         sorted247Hold = null
+        favoritesHold = null
+        epgNowHold = null
+        liveCategoryHold = null
+        vodCategoryHold = null
+        seriesCategoryHold = null
         db.execSQL(
             "INSERT INTO library_meta(playlist_id, stamp) VALUES(?, 1) ON CONFLICT(playlist_id) DO UPDATE SET stamp = stamp + 1",
             arrayOf(playlistId)
@@ -1458,7 +1548,8 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 val shown = NameImages.strip(cursor.getString(1) ?: "")
                 val label = shown.ifBlank { id }
                 seenIds.add(id)
-                if (bucket == LIVE && TwentyFourSeven.is247(label)) {
+                if (bucket == LIVE && DispatcharrGroups.isFavorites(label)) continue
+                if (bucket == LIVE && TwentyFourSeven.mergesCategory(label)) {
                     has247 = true
                     continue
                 }
@@ -1469,33 +1560,46 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             }
         }
 
+        var addedAny = false
+        fun takeGroup(id: String?, rawTitle: String?) {
+            val groupId = id ?: return
+            if (groupId == PlaylistLoader.ALL_ID || !seenIds.add(groupId)) return
+            val title = NameImages.strip(rawTitle ?: "").ifBlank { groupId }
+            if (bucket == LIVE && DispatcharrGroups.isFavorites(title)) return
+            if (bucket == LIVE && TwentyFourSeven.mergesCategory(title)) {
+                has247 = true
+                return
+            }
+            if (bucket == LIVE && AdultGroup.isAdultGroup(title)) return
+            categories.add(Category(id = groupId, name = title, kind = kind))
+            addedAny = true
+        }
         db.rawQuery(
             """
-            SELECT COALESCE(NULLIF(category_id, ''), group_title), MAX(NULLIF(group_title, ''))
+            SELECT category_id, MAX(NULLIF(group_title, ''))
             FROM channels
             WHERE playlist_id=? AND bucket=?
-              AND COALESCE(NULLIF(category_id, ''), group_title) IS NOT NULL
-              AND COALESCE(NULLIF(category_id, ''), group_title) != ''
-            GROUP BY COALESCE(NULLIF(category_id, ''), group_title)
+              AND category_id IS NOT NULL AND category_id != ''
+            GROUP BY category_id
             """.trimIndent(),
             arrayOf(playlistId, bucket)
         ).use { cursor ->
-            var addedAny = false
-            while (cursor.moveToNext()) {
-                val id = cursor.getString(0) ?: continue
-                if (id == PlaylistLoader.ALL_ID || !seenIds.add(id)) continue
-                val title = NameImages.strip(cursor.getString(1) ?: "").ifBlank { id }
-                if (bucket == LIVE && TwentyFourSeven.is247(title)) {
-                    has247 = true
-                    continue
-                }
-                if (bucket == LIVE && AdultGroup.isAdultGroup(title)) {
-                    continue
-                }
-                categories.add(Category(id = id, name = title, kind = kind))
-                addedAny = true
-            }
-            if (bucket == LIVE) {
+            while (cursor.moveToNext()) takeGroup(cursor.getString(0), cursor.getString(1))
+        }
+        db.rawQuery(
+            """
+            SELECT group_title, group_title
+            FROM channels
+            WHERE playlist_id=? AND bucket=?
+              AND (category_id IS NULL OR category_id = '')
+              AND group_title IS NOT NULL AND group_title != ''
+            GROUP BY group_title
+            """.trimIndent(),
+            arrayOf(playlistId, bucket)
+        ).use { cursor ->
+            while (cursor.moveToNext()) takeGroup(cursor.getString(0), cursor.getString(1))
+        }
+        if (bucket == LIVE) {
                 if (!has247) {
                     db.rawQuery(
                         "SELECT 1 FROM channels WHERE playlist_id=? AND bucket=? AND ${TwentyFourSeven.SQL_MATCH} LIMIT 1",
@@ -1515,8 +1619,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     addedAny = true
                 }
             }
-            if (addedAny) categories.sortWith(compareBy({ it.id == AdultGroup.GROUP_ID }, { it.name.lowercase() }))
-        }
+        if (addedAny) categories.sortWith(compareBy({ it.id == AdultGroup.GROUP_ID }, { it.name.lowercase() }))
         return categories
     }
 
@@ -1798,20 +1901,20 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             ensureEventWindowColumns(db)
             ensureIndexes(db)
 
-            runCatching { File(filesDir, "event-windows.pending").writeText("1") }
+            runCatching { File(filesDir, "event-windows.pending").writeText("1") }.let { }
         }
         if (oldVersion < 17) {
             ensureIndexes(db)
         }
         if (oldVersion < 18) {
             ensureEventWindowColumns(db)
-            runCatching { File(filesDir, "event-windows.pending").writeText("1") }
+            runCatching { File(filesDir, "event-windows.pending").writeText("1") }.let { }
         }
     }
 
     private fun ensureCatchupColumns(db: SQLiteDatabase) {
         fun add(column: String, type: String) {
-            runCatching { db.execSQL("ALTER TABLE channels ADD COLUMN $column $type") }
+            runCatching { db.execSQL("ALTER TABLE channels ADD COLUMN $column $type") }.let { }
         }
         add("catchup_type", "TEXT")
         add("catchup_source", "TEXT")
@@ -1822,7 +1925,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
 
     private fun ensureEventWindowColumns(db: SQLiteDatabase) {
         fun add(column: String, type: String) {
-            runCatching { db.execSQL("ALTER TABLE channels ADD COLUMN $column $type") }
+            runCatching { db.execSQL("ALTER TABLE channels ADD COLUMN $column $type") }.let { }
         }
         add("is_event_slot", "INTEGER DEFAULT 0")
         add("event_start_ms", "INTEGER DEFAULT 0")
@@ -1905,9 +2008,9 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     fun maintainAfterRefresh() {
         val db = writableDatabase
         val cutoff = System.currentTimeMillis() - 6L * 3_600_000L
-        runCatching { db.delete("epg_cache", "fetched_at < ?", arrayOf(cutoff.toString())) }
-        runCatching { db.rawQuery("PRAGMA optimize", null).use { } }
-        runCatching { db.execSQL("PRAGMA incremental_vacuum(200)") }
+        runCatching { db.delete("epg_cache", "fetched_at < ?", arrayOf(cutoff.toString())) }.let { }
+        runCatching { db.rawQuery("PRAGMA optimize", null).use { } }.let { }
+        runCatching { db.execSQL("PRAGMA incremental_vacuum(200)") }.let { }
     }
 
     private val bulkSearch = java.util.concurrent.atomic.AtomicInteger(0)
@@ -2082,7 +2185,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             END
             """.trimIndent()
         )
-        runCatching { db.execSQL("INSERT INTO channels_fts(channels_fts) VALUES('rebuild')") }
+        runCatching { db.execSQL("INSERT INTO channels_fts(channels_fts) VALUES('rebuild')") }.let { }
     }
 
     data class DashboardGroup(
@@ -2098,6 +2201,18 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         val channelCount: Int
     )
     private data class DashHold(val playlistId: String, val stamp: Long, val body: DashboardSnapshot)
+    private data class CategoryHold(
+        val playlistId: String,
+        val bucket: String,
+        val stamp: Long,
+        val categories: List<Category>
+    )
+    private data class EpgNowHold(
+        val playlistId: String,
+        val maxAgeMs: Long,
+        val until: Long,
+        val rows: Map<String, Triple<String, Long, Long>>
+    )
     private data class Sorted247Hold(
         val playlistId: String,
         val stamp: Long,
@@ -2229,7 +2344,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     }
                 }
             }
-        }
+        }.let { }
         val slots = ArrayList<Array<Any>>()
         val twentyFourSeven = ArrayList<Array<Any>>()
         readableDatabase.rawQuery(
@@ -2242,7 +2357,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 val name = cur.getString(2) ?: continue
                 val groupTitle = cur.getString(3)
                 val epgId = cur.getString(4)
-                if (TwentyFourSeven.is247(name, groupTitle)) {
+                if (TwentyFourSeven.mergesChannel(name, groupTitle)) {
                     twentyFourSeven.add(arrayOf(pid, id, TwentyFourSeven.sortKey(name)))
                 }
                 val cached = epgNow["$pid\u0000${epgId ?: id}"] ?: epgNow["$pid\u0000$id"]
@@ -2299,11 +2414,11 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
-                runCatching { restoreFtsUpdateTrigger(db) }
+                runCatching { restoreFtsUpdateTrigger(db) }.let { }
             }
         }
-        runCatching { marker.delete() }
-        runCatching { versionFile.writeText(targetVersion) }
+        runCatching { marker.delete() }.let { }
+        runCatching { versionFile.writeText(targetVersion) }.let { }
     }
 
     private fun restoreFtsUpdateTrigger(db: SQLiteDatabase) {
@@ -2396,19 +2511,10 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     map[key] = (map[key] ?: 0) + 1
                     totalActive += 1
                 }
-                if (TwentyFourSeven.is247(name, groupTitle)) {
-                    val probe = com.olympus.iptv.data.Channel(
-                        id = id,
-                        name = name,
-                        streamUrl = "",
-                        groupTitle = groupTitle,
-                        categoryId = categoryId,
-                        countryId = countryId,
-                        kind = ContentKind.LIVE
-                    )
-                    if (LineupApplier.keep(probe, hiddenSet, emptySet(), hiddenCountries, includeInternational)) {
-                        count247 += 1
-                    }
+                if (TwentyFourSeven.mergesChannel(name, groupTitle) &&
+                    LineupApplier.countryOpen(name, groupTitle, countryId, ContentKind.LIVE, hiddenCountries, includeInternational)
+                ) {
+                    count247 += 1
                 }
                 if (AdultGroup.isAdultGroup(groupTitle)) {
                     countAdult += 1
@@ -2705,7 +2811,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
 
     fun warmDashboard(playlistId: String) {
         if (playlistId.isBlank()) return
-        runCatching { dashboardSnapshot(playlistId) }
+        runCatching { dashboardSnapshot(playlistId) }.let { }
     }
 
     fun bucketCounts(playlistId: String): IntArray = read {
@@ -2873,7 +2979,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             }
             if (changed > 0 || groupTitles.isNotEmpty()) {
                 touchLibrary(db, playlistId)
-                runCatching { dashFile().delete() }
+                runCatching { dashFile().delete() }.let { }
             }
             db.setTransactionSuccessful()
         } finally {
@@ -3157,7 +3263,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         write {
             val db = writableDatabase
 
-            runCatching { db.execSQL("DROP TRIGGER IF EXISTS channels_fts_update") }
+            runCatching { db.execSQL("DROP TRIGGER IF EXISTS channels_fts_update") }.let { }
             db.beginTransaction()
             try {
                 val catStmt = db.compileStatement(
@@ -3185,7 +3291,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
-                runCatching { ensureSearchTriggers(db) }
+                runCatching { ensureSearchTriggers(db) }.let { }
             }
         }
         val changed = if (categoryEdits.isNotEmpty()) categoryEdits.size else titleEdits.size
@@ -3243,7 +3349,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
 
     private fun rememberClean(playlistId: String, stamp: Long) {
         cleanedImages = playlistId to stamp
-        runCatching { File(filesDir, "group-images.stamp").writeText("$playlistId\n$stamp") }
+        runCatching { File(filesDir, "group-images.stamp").writeText("$playlistId\n$stamp") }.let { }
     }
 
     fun readEpgForChannels(
@@ -3357,9 +3463,9 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         val db = writableDatabase
         db.delete("epg_cache", "fetched_at < ?", arrayOf(cutoff.toString()))
 
-        runCatching { db.execSQL("PRAGMA incremental_vacuum(200)") }
-        runCatching { db.execSQL("PRAGMA wal_checkpoint(PASSIVE)") }
-        runCatching { db.execSQL("PRAGMA optimize") }
+        runCatching { db.execSQL("PRAGMA incremental_vacuum(200)") }.let { }
+        runCatching { db.execSQL("PRAGMA wal_checkpoint(PASSIVE)") }.let { }
+        runCatching { db.execSQL("PRAGMA optimize") }.let { }
         runCatching { stamp.writeText(day.toString()) }
     }
 
@@ -3607,7 +3713,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         }
         root.add("groups", groupRows)
         root.add("channels", channelRows)
-        runCatching { searchExportFile(playlistId).writeText(root.toString()) }
+        runCatching { searchExportFile(playlistId).writeText(root.toString()) }.let { }
     }
 
     private fun readDash(playlistId: String, stamp: Long): DashboardSnapshot? {
@@ -3678,7 +3784,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         }
         root.add("groups", groups)
         root.add("countries", countries)
-        runCatching { dashFile().writeText(root.toString()) }
+        runCatching { dashFile().writeText(root.toString()) }.let { }
     }
 
     companion object {
@@ -3686,6 +3792,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         const val META_MISS_TTL_MS = 7L * 24L * 60L * 60L * 1000L
         const val LIVE = "live"
         const val VOD = "vod"
+        private val favoriteNames = arrayOf("favorites", "favourites", "_favorites", "_favourites")
         const val SERIES = "series"
         private const val PARSE_EXAMPLES = 4
         private val TOKEN_SPLIT = Regex("[^\\p{L}\\p{N}]+")

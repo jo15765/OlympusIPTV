@@ -102,7 +102,7 @@ object Watchmode {
         val details = runCatching { details(key, id) }.getOrNull() ?: return null
         val plot = details.first?.trim()?.takeIf { it.isNotBlank() } ?: return null
         val body = if (plot.endsWith(".")) plot else "$plot."
-        runCatching { updateCachedPlot(cacheFile, id, body, details.second) }
+        runCatching { updateCachedPlot(cacheFile, id, body, details.second) }.let { }
         return body
     }
 
@@ -298,7 +298,7 @@ object Watchmode {
             .header("Accept", "application/json")
             .build()
         http.newCall(request).execute().use { response ->
-            val text = response.body?.string().orEmpty()
+            val text = response.body.string().orEmpty()
             if (response.code == 401 || response.code == 403) {
                 throw WatchmodeException(WatchmodeException.Kind.REJECTED)
             }

@@ -198,7 +198,7 @@ class PlaylistLoader(
                 runCatching {
                     http.newCall(Request.Builder().url(epgUrl).get().build()).execute().use { response ->
                         if (!response.isSuccessful) return@use emptyMap()
-                        val body = response.body ?: return@use emptyMap()
+                        val body = response.body
                         body.byteStream().use { XmltvParser.parse(it) }
                     }
                 }.getOrDefault(emptyMap())
@@ -255,7 +255,7 @@ class PlaylistLoader(
             if (!response.isSuccessful) {
                 throw IllegalStateException("HTTP ${response.code}")
             }
-            return response.body?.string().orEmpty()
+            return response.body.string().orEmpty()
         }
     }
 

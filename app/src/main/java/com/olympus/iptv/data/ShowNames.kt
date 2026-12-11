@@ -26,7 +26,7 @@ object ShowNames {
         title = codeToken.replace(title, " ")
         val show = showName.trim()
         if (show.length >= 3) {
-            title = Regex("(?i)(^|[\\s|:–—-])${Regex.escape(show)}(?=\\s|$|[|:–—-])").replace(title) { it.groupValues[1] }
+            title = showPattern(show).replace(title) { it.groupValues[1] }
         }
         title = leadingEpisode.replace(title, " ")
         title = spaces.replace(title, " ").trim(' ', '-', ':', '|', '–', '—', '.')
@@ -36,4 +36,13 @@ object ShowNames {
 
     private val codeToken = Regex("(?i)\\bS\\d{1,2}\\s*[- ]?E\\d{1,3}\\b|\\b\\d{1,2}x\\d{1,3}\\b")
     private val leadingEpisode = Regex("(?i)(?:^|\\s)(?:episode|ep\\.?)\\s*\\d+\\b")
+    private val showPatterns = object : LinkedHashMap<String, Regex>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Regex>?) = size > 8
+    }
+
+    private fun showPattern(show: String): Regex = synchronized(showPatterns) {
+        showPatterns.getOrPut(show) {
+            Regex("(?i)(^|[\\s|:–—-])${Regex.escape(show)}(?=\\s|$|[|:–—-])")
+        }
+    }
 }

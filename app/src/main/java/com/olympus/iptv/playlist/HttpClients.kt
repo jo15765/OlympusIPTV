@@ -56,12 +56,12 @@ object HttpClients {
         Thread {
             val client = shared
             for (host in unique) {
-                runCatching { fastDns.lookup(host) }
+                runCatching { fastDns.lookup(host) }.let { }
                 runCatching {
                     client.newCall(
                         Request.Builder().url("https://$host/").head().build()
                     ).execute().close()
-                }
+                }.let { }
             }
         }.apply {
             isDaemon = true
@@ -78,10 +78,10 @@ object HttpClients {
 
     fun evictConnections() {
         dnsCache.clear()
-        runCatching { shared.dispatcher.cancelAll() }
-        runCatching { xtream.dispatcher.cancelAll() }
-        runCatching { shared.connectionPool.evictAll() }
-        runCatching { xtream.connectionPool.evictAll() }
+        runCatching { shared.dispatcher.cancelAll() }.let { }
+        runCatching { xtream.dispatcher.cancelAll() }.let { }
+        runCatching { shared.connectionPool.evictAll() }.let { }
+        runCatching { xtream.connectionPool.evictAll() }.let { }
     }
 
     val shared: OkHttpClient by lazy { buildShared() }

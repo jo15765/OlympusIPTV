@@ -200,10 +200,10 @@ class CountriesFragment : Fragment() {
         val app = requireActivity().application as OlympusIptvApp
         app.stagedLineup = playlistId to next
         app.appScope.launch {
-            runCatching { app.playlistStore.saveLineup(playlistId, next) }
+            runCatching { app.playlistStore.saveLineup(playlistId, next) }.let { }
             val email = app.playlistStore.session.first()?.email
             if (!email.isNullOrBlank()) {
-                runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }
+                runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }.let { }
             }
         }
         parentFragmentManager.setFragmentResult(REQUEST_SAVED, Bundle.EMPTY)

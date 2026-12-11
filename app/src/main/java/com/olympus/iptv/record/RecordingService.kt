@@ -73,7 +73,7 @@ class RecordingService : Service() {
 
     private suspend fun watch() {
         while (true) {
-            runCatching { tick() }
+            runCatching { tick() }.let { }
             delay(10_000)
         }
     }
@@ -210,7 +210,7 @@ class RecordingService : Service() {
                 try {
                     StreamCapture(http).capture(url, sink, item.windowEnd()) { stopCapture.get() }
                 } finally {
-                    runCatching { sink.close() }
+                    runCatching { sink.close() }.let { }
                     if (destination != Recording.SMB) RecordingFiles.invalidateSize()
                 }
                 val latest = app.playlistStore.recordingBook(playlistId).itemsOrEmpty().firstOrNull { it.id == id }
@@ -235,7 +235,7 @@ class RecordingService : Service() {
                             cloudProvider = uploaded.provider
                             cloudUrl = uploaded.webUrl
                             if (cloudDrive.deleteLocalAfterUpload == true) {
-                                runCatching { localFile.delete() }
+                                runCatching { localFile.delete() }.let { }
                                 RecordingFiles.invalidateSize()
                             }
                         }
@@ -295,7 +295,7 @@ class RecordingService : Service() {
             if (item.id in kept) continue
             val name = item.fileName ?: continue
             if (item.destination == Recording.SMB) {
-                runCatching { SmbFiles.delete(previous.smbOrEmpty(), name) }
+                runCatching { SmbFiles.delete(previous.smbOrEmpty(), name) }.let { }
             } else {
                 RecordingFiles.file(this, name).delete()
                 RecordingFiles.invalidateSize()

@@ -475,11 +475,21 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
         binding.tabLive.setOnClickListener { openSection(GuideSection.TV, moveFocus = true) }
         binding.tabVod.setOnClickListener { openSection(GuideSection.MOVIES, moveFocus = true) }
         binding.tabShows.setOnClickListener { openSection(GuideSection.SHOWS, moveFocus = true) }
+        binding.tabSports.setOnClickListener {
+            startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_SPORTS, playlist?.id))
+        }
+        binding.tabMusic.setOnClickListener {
+            startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_MUSIC, playlist?.id))
+        }
+        binding.btnSources.setOnClickListener {
+            startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_SOURCES, playlist?.id))
+        }
         binding.navQueue.setOnClickListener { binding.btnQueue.performClick() }
         binding.navRemind.setOnClickListener { binding.btnRemind.performClick() }
         if (touchPrimary) {
             listOf(
                 binding.btnSearch, binding.tabLive, binding.tabVod, binding.tabShows,
+                binding.tabSports, binding.tabMusic, binding.btnSources,
                 binding.btnLibrary, binding.btnRecord, binding.btnAdmin, binding.btnAbout
             ).forEach { item ->
                 item.isFocusableInTouchMode = false
@@ -607,7 +617,7 @@ internal fun BrowseActivity.rememberGuideGroups(
                     append('\n')
                 }
             }
-            runCatching { java.io.File(app.filesDir, "guide-groups.txt").writeText(text) }
+            runCatching { java.io.File(app.filesDir, "guide-groups.txt").writeText(text) }.let { }
         }
     }
 
@@ -627,7 +637,7 @@ internal fun BrowseActivity.rememberGuideCounts(playlistId: String, counts: Map<
                     append('\n')
                 }
             }
-            runCatching { java.io.File(app.filesDir, "guide-counts.txt").writeText(text) }
+            runCatching { java.io.File(app.filesDir, "guide-counts.txt").writeText(text) }.let { }
         }
     }
 
@@ -846,7 +856,7 @@ internal fun BrowseActivity.syncSharedLineup() {
                     if ((prefixes.isNotEmpty() || suffixes.isNotEmpty()) &&
                         (prefixes != local.namePrefixes.orEmpty() || suffixes != local.nameSuffixes.orEmpty())
                     ) {
-                        runCatching { app.catalogDb.rewriteNames(saved.id, prefixes, suffixes) }
+                        runCatching { app.catalogDb.rewriteNames(saved.id, prefixes, suffixes) }.let { }
                     }
                 }
                 val favoritesJob = async {
@@ -912,7 +922,7 @@ internal suspend fun BrowseActivity.publishSharedCatalog(
         val countries = snapshot.countries
         val countryStamp = countries.joinToString("|") { "${it.id}:${it.count}" }
         if (countryStamp != savedCountries || stamp != savedStamp) {
-            runCatching { client.publishSnapshot(email, deviceId, snapshot, stamp.toLongOrNull() ?: 0L) }
+            runCatching { client.publishSnapshot(email, deviceId, snapshot, stamp.toLongOrNull() ?: 0L) }.let { }
             app.playlistStore.saveCountryStamp(playlistId, countryStamp)
         }
         val remoteWatch = runCatching { client.fetchWatchHistory(email, deviceId) }.getOrDefault(emptyList())
@@ -920,7 +930,7 @@ internal suspend fun BrowseActivity.publishSharedCatalog(
             val cid = entry.channelId?.takeIf { it.isNotBlank() } ?: continue
             val localMatch = recentEntries.firstOrNull { it.channelId == cid }
             if (localMatch == null || (entry.updatedAt ?: 0L) > (localMatch.updatedAt ?: 0L)) {
-                runCatching { app.playlistStore.rememberWatch(playlistId, entry) }
+                runCatching { app.playlistStore.rememberWatch(playlistId, entry) }.let { }
             }
         }
         runCatching {
@@ -930,7 +940,7 @@ internal suspend fun BrowseActivity.publishSharedCatalog(
                 app.playlistStore.saveRecordingBook(playlistId, remoteBook)
                 RecordingService.start(app)
             }
-        }
+        }.let { }
     }
 
 internal fun BrowseActivity.sameLineupEdits(left: LineupConfig, right: LineupConfig): Boolean {
@@ -1246,7 +1256,7 @@ internal fun BrowseActivity.hostOnStop() {
         if (vpnReady()) vpnUi.stop()
         focusHandler.removeCallbacks(clockTick)
         focusHandler.removeCallbacks(welcomeClock)
-        runCatching { unregisterReceiver(systemClock) }
+        runCatching { unregisterReceiver(systemClock) }.let { }
         if (previewReady()) previewCtl.release()
     }
 
@@ -1255,11 +1265,11 @@ internal fun BrowseActivity.hostOnDestroy() {
             runCatching {
                 getSystemService(android.hardware.display.DisplayManager::class.java)
                     ?.unregisterDisplayListener(listener)
-            }
+            }.let { }
         }
         foldDisplayListener = null
         com.olympus.iptv.portal.DashboardHost.removeUrlListener(dashboardUrls)
-        runCatching { browseToolHost.release() }
+        runCatching { browseToolHost.release() }.let { }
         if (previewReady()) previewCtl.release()
         refreshLoop?.cancel()
         refreshLoop = null
@@ -1886,7 +1896,7 @@ internal fun BrowseActivity.applyGuideColumns() {
         }
         val showRail = !immersiveGuide && (railBrowse() || (showSettings && !phoneChrome))
         binding.mobileTopBar.visibility = if (phoneChrome) View.VISIBLE else View.GONE
-        binding.mobileBottomTabs.visibility = if (phoneChrome) View.VISIBLE else View.GONE
+        binding.mobileBottomTabs.visibility = View.GONE
         binding.navRail.visibility = if (showRail) View.VISIBLE else View.GONE
         binding.navDivider.visibility = if (showRail) View.VISIBLE else View.GONE
         if (!showGroups && focusIsIn(binding.groupColumn)) binding.groupColumn.clearFocus()
@@ -2270,6 +2280,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                 if (generation != guideEpgStamp || isDestroyed) return@launch
                 val now = com.olympus.iptv.playlist.EpgUtils.now()
                 val still = ArrayList<Channel>()
+                val ready = ArrayList<Pair<Channel, List<com.olympus.iptv.data.EpgProgram>>>()
                 for (channel in missing) {
                     val list = cached[channel.epgChannelId ?: channel.id] ?: cached[channel.id]
                     if (list == null) {
@@ -2277,8 +2288,19 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                         continue
                     }
                     val upcoming = list.filter { it.endMillis > now }.sortedBy { it.startMillis }.take(96)
-                    epgCache[channel.id] = com.olympus.iptv.playlist.EpgUtils.nowNext(upcoming)
-                    programAdapter.put(channel.id, upcoming)
+                    ready.add(channel to upcoming)
+                }
+                val displays = withContext(Dispatchers.IO) {
+                    com.olympus.iptv.playlist.ShowGuide.decorate(
+                        (application as OlympusIptvApp).catalogDb,
+                        saved.id,
+                        ready
+                    )
+                }
+                if (generation != guideEpgStamp || isDestroyed) return@launch
+                for ((channel, display) in displays) {
+                    epgCache[channel.id] = com.olympus.iptv.playlist.EpgUtils.nowNext(display)
+                    programAdapter.put(channel.id, display)
                     guideEpgBusy.remove(channel.id)
                 }
                 fetchGuidePrograms(saved, still.take(24))
@@ -2300,9 +2322,16 @@ internal suspend fun BrowseActivity.fetchGuidePrograms(saved: SavedPlaylist, cha
         if (channels.isEmpty()) return
         channels.chunked(24).forEach { batch ->
             val pulled = epgRepo.pullUpcoming(saved, batch)
+            val displays = withContext(Dispatchers.IO) {
+                com.olympus.iptv.playlist.ShowGuide.decorate(
+                    (application as OlympusIptvApp).catalogDb,
+                    saved.id,
+                    batch.map { channel -> channel to pulled[channel.id].orEmpty() }
+                )
+            }.associate { it.first.id to it.second }
             batch.forEach { channel ->
                 val id = channel.id
-                val list = pulled[id].orEmpty()
+                val list = displays[id] ?: pulled[id].orEmpty()
                 val nowNext = com.olympus.iptv.playlist.EpgUtils.nowNext(list)
                 epgCache[id] = nowNext
                 val firstTitle = nowNext.now?.title ?: list.firstOrNull()?.title
@@ -2555,6 +2584,13 @@ internal fun BrowseActivity.onScreenChannels(): List<Channel> {
 
 internal fun BrowseActivity.prefetchEpg(channels: List<Channel>) {
         val saved = playlist ?: return
+        val phoneLive = touchPrimary &&
+            com.olympus.iptv.ui.DeviceForm.isCompact(this) &&
+            section == GuideSection.TV
+        if (phoneLive) {
+            prefetchPhoneEpg(saved, channels)
+            return
+        }
         epgPrefetchJob?.cancel()
         val window = onScreenChannels().ifEmpty { channels.take(8) }
         val pending = window.filter { it.kind == ContentKind.LIVE && !epgCache.containsKey(it.id) }.take(8)
@@ -2571,6 +2607,62 @@ internal fun BrowseActivity.prefetchEpg(channels: List<Channel>) {
             loaded.forEach { (id, nowNext) ->
                 rememberEpg(id, nowNext)
                 channelAdapter.notifyEpgChanged(id)
+            }
+        }
+    }
+
+private fun BrowseActivity.phoneEpgWindow(channels: List<Channel>): List<Channel> {
+        val layout = binding.channelList.layoutManager as? LinearLayoutManager
+        val first = layout?.findFirstVisibleItemPosition() ?: -1
+        val last = layout?.findLastVisibleItemPosition() ?: -1
+        if (first < 0 || last < first || visibleChannels.isEmpty()) return channels.take(20)
+        val end = (last + 8).coerceAtMost(visibleChannels.lastIndex)
+        return visibleChannels.subList(first.coerceAtMost(end), end + 1).toList()
+    }
+
+private fun BrowseActivity.prefetchPhoneEpg(saved: SavedPlaylist, channels: List<Channel>) {
+        epgPrefetchJob?.cancel()
+        val pending = phoneEpgWindow(channels).filter {
+            it.kind == ContentKind.LIVE && it.seriesId.isNullOrBlank() && !epgCache.containsKey(it.id)
+        }
+        if (pending.isEmpty()) return
+        val generation = channelQuery
+        epgPrefetchJob = lifecycleScope.launch {
+            val ids = ArrayList<String>(pending.size * 2)
+            for (channel in pending) {
+                ids.add(channel.id)
+                val epgId = channel.epgChannelId
+                if (!epgId.isNullOrBlank() && epgId != channel.id) ids.add(epgId)
+            }
+            val nowMs = System.currentTimeMillis()
+            val cached = withContext(Dispatchers.IO) {
+                (application as OlympusIptvApp).catalogDb.readEpgForChannels(
+                    saved.id,
+                    ids,
+                    nowMs - 3_600_000L,
+                    nowMs + 6L * 3_600_000L
+                )
+            }
+            if (!isActive || generation != channelQuery) return@launch
+            val still = ArrayList<Channel>()
+            val now = com.olympus.iptv.playlist.EpgUtils.now()
+            for (channel in pending) {
+                val list = cached[channel.epgChannelId ?: channel.id] ?: cached[channel.id]
+                if (list == null) {
+                    still.add(channel)
+                    continue
+                }
+                val upcoming = list.filter { it.endMillis > now }.sortedBy { it.startMillis }
+                rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(upcoming))
+                channelAdapter.notifyEpgChanged(channel.id)
+            }
+            if (still.isEmpty() || !isActive || generation != channelQuery) return@launch
+            val batch = still.take(16)
+            val pulled = epgRepo.pullUpcoming(saved, batch)
+            if (!isActive || generation != channelQuery) return@launch
+            for (channel in batch) {
+                rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(pulled[channel.id].orEmpty()))
+                channelAdapter.notifyEpgChanged(channel.id)
             }
         }
     }

@@ -190,6 +190,9 @@ internal fun BrowseActivity.tightenNavRail() {
             binding.tabLive,
             binding.tabVod,
             binding.tabShows,
+            binding.tabSports,
+            binding.tabMusic,
+            binding.btnSources,
             binding.btnLibrary,
             binding.btnRecord,
             binding.navQueue,
@@ -319,7 +322,7 @@ internal fun BrowseActivity.rememberGuideSection(next: GuideSection) {
             GuideSection.SHOWS -> "series"
         }
         (application as OlympusIptvApp).appScope.launch {
-            runCatching { (application as OlympusIptvApp).playlistStore.saveLastGuideSection(key) }
+            runCatching { (application as OlympusIptvApp).playlistStore.saveLastGuideSection(key) }.let { }
         }
     }
 
@@ -702,6 +705,42 @@ internal fun BrowseActivity.focusIsIn(root: View): Boolean {
         return false
     }
 
+internal fun BrowseActivity.showPhoneMenu() {
+        val popup = android.widget.PopupMenu(this, binding.mobileMenu)
+        popup.menu.add(0, 1, 0, R.string.search)
+        popup.menu.add(0, 2, 1, R.string.nav_tv)
+        popup.menu.add(0, 3, 2, R.string.vod)
+        popup.menu.add(0, 4, 3, R.string.nav_shows)
+        popup.menu.add(0, 11, 4, R.string.nav_sports)
+        popup.menu.add(0, 12, 5, R.string.nav_music)
+        popup.menu.add(0, 13, 6, R.string.nav_sources)
+        popup.menu.add(0, 5, 7, R.string.nav_library)
+        popup.menu.add(0, 6, 8, R.string.nav_recordings)
+        popup.menu.add(0, 7, 9, R.string.nav_queue)
+        popup.menu.add(0, 8, 10, R.string.nav_reminders)
+        popup.menu.add(0, 9, 11, R.string.nav_admin)
+        popup.menu.add(0, 10, 12, R.string.nav_about)
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> openSearch()
+                2 -> openSection(GuideSection.TV)
+                3 -> openSection(GuideSection.MOVIES)
+                4 -> openSection(GuideSection.SHOWS)
+                11 -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_SPORTS, playlist?.id))
+                12 -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_MUSIC, playlist?.id))
+                13 -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_SOURCES, playlist?.id))
+                5 -> playlist?.let { startActivity(LibraryActivity.intent(this, it.id)) }
+                6 -> playlist?.let { startActivity(com.olympus.iptv.record.RecordActivity.intent(this, it.id)) }
+                7 -> playlist?.let { startActivity(LibraryActivity.intent(this, it.id, tab = 0)) }
+                8 -> playlist?.let { startActivity(LibraryActivity.intent(this, it.id, tab = 2)) }
+                9 -> showAdminPane()
+                10 -> showAboutPane()
+            }
+            true
+        }
+        popup.show()
+    }
+
 internal fun BrowseActivity.setupMobileChrome() {
         if (railBrowse()) {
             binding.mobileTopBar.visibility = View.GONE
@@ -709,8 +748,9 @@ internal fun BrowseActivity.setupMobileChrome() {
             return
         }
         binding.mobileTopBar.visibility = View.VISIBLE
-        binding.mobileBottomTabs.visibility = View.VISIBLE
+        binding.mobileBottomTabs.visibility = View.GONE
         binding.mobileSectionRow.visibility = View.GONE
+        binding.mobileMenu.setOnClickListener { showPhoneMenu() }
         binding.mobileBack.setOnClickListener { onMobileBack() }
         binding.mobileTitle.setOnClickListener {  }
         binding.mobileAdmin.setOnClickListener { showAdminPane() }
@@ -722,6 +762,7 @@ internal fun BrowseActivity.setupMobileChrome() {
         }
         if (com.olympus.iptv.ui.DeviceForm.isCompact(this)) {
             binding.mobileAdmin.visibility = View.GONE
+            binding.mobileAbout.visibility = View.GONE
         }
         binding.groupsSearch.visibility = View.VISIBLE
         binding.groupsSearch.setOnClickListener { openSearch() }
@@ -869,6 +910,9 @@ internal fun BrowseActivity.setNavExpanded(expanded: Boolean) {
                 binding.tabLive,
                 binding.tabVod,
                 binding.tabShows,
+                binding.tabSports,
+                binding.tabMusic,
+                binding.btnSources,
                 binding.btnRecord,
                 binding.btnAdmin,
                 binding.btnAbout
@@ -1141,6 +1185,9 @@ internal fun BrowseActivity.navItems(): List<View> = listOf(
         binding.tabLive,
         binding.tabVod,
         binding.tabShows,
+        binding.tabSports,
+        binding.tabMusic,
+        binding.btnSources,
         binding.btnLibrary,
         binding.btnRecord,
         binding.navQueue,
@@ -1160,6 +1207,9 @@ internal fun BrowseActivity.activateNavItem(item: View) {
             binding.tabLive -> openSection(GuideSection.TV)
             binding.tabVod -> openSection(GuideSection.MOVIES)
             binding.tabShows -> openSection(GuideSection.SHOWS)
+            binding.tabSports -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_SPORTS, playlist?.id))
+            binding.tabMusic -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_MUSIC, playlist?.id))
+            binding.btnSources -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_SOURCES, playlist?.id))
             binding.btnSearch -> openSearch()
             binding.btnLibrary -> {
                 val saved = playlist ?: return

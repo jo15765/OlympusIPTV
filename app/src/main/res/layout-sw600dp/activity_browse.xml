@@ -21,6 +21,21 @@
         android:visibility="gone">
 
         <TextView
+            android:id="@+id/mobileMenu"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_nav"
+            android:clickable="true"
+            android:focusable="false"
+            android:gravity="center"
+            android:paddingHorizontal="14dp"
+            android:text="@string/mobile_menu"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
             android:id="@+id/mobileBack"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
@@ -211,6 +226,30 @@
                 android:drawablePadding="8dp"
                 android:drawableTint="@color/nav_icon"
                 android:text="@string/nav_shows" />
+
+            <TextView
+                android:id="@+id/tabSports"
+                style="@style/OlympusIptvNavItem"
+                android:drawableStart="@drawable/ic_nav_sports"
+                android:drawablePadding="8dp"
+                android:drawableTint="@color/nav_icon"
+                android:text="@string/nav_sports" />
+
+            <TextView
+                android:id="@+id/tabMusic"
+                style="@style/OlympusIptvNavItem"
+                android:drawableStart="@drawable/ic_nav_music"
+                android:drawablePadding="8dp"
+                android:drawableTint="@color/nav_icon"
+                android:text="@string/nav_music" />
+
+            <TextView
+                android:id="@+id/btnSources"
+                style="@style/OlympusIptvNavItem"
+                android:drawableStart="@drawable/ic_nav_sources"
+                android:drawablePadding="8dp"
+                android:drawableTint="@color/nav_icon"
+                android:text="@string/nav_sources" />
 
             <View
                 android:layout_width="match_parent"

@@ -46,7 +46,7 @@ object TvLauncherBridge {
                 put(TvContract.WatchNextPrograms.COLUMN_POSTER_ART_URI, it)
             }
         }
-        runCatching { upsertWatchNext(app, channel.id, values) }
+        runCatching { upsertWatchNext(app, channel.id, values) }.let { }
     }
 
     suspend fun refreshFavorites(app: OlympusIptvApp, playlistId: String) {
@@ -60,7 +60,7 @@ object TvLauncherBridge {
             val byId = channels.associateBy { it.id }
             val ordered = ids.mapNotNull { byId[it] }.filter { it.streamUrl.isNotBlank() }
             publishFavoriteRow(app, playlistId, ordered)
-        }
+        }.let { }
     }
 
     private fun publishFavoriteRow(context: Context, playlistId: String, channels: List<Channel>) {
@@ -83,7 +83,7 @@ object TvLauncherBridge {
                     put(TvContract.PreviewPrograms.COLUMN_POSTER_ART_URI, it)
                 }
             }
-            runCatching { resolver.insert(TvContract.PreviewPrograms.CONTENT_URI, values) }
+            runCatching { resolver.insert(TvContract.PreviewPrograms.CONTENT_URI, values) }.let { }
         }
     }
 
@@ -105,7 +105,7 @@ object TvLauncherBridge {
         }
         val uri = resolver.insert(TvContract.Channels.CONTENT_URI, values) ?: return null
         val id = android.content.ContentUris.parseId(uri)
-        runCatching { TvContract.requestChannelBrowsable(context, id) }
+        runCatching { TvContract.requestChannelBrowsable(context, id) }.let { }
         return id
     }
 

@@ -113,6 +113,8 @@ class PlayerActivity : AppCompatActivity() {
     private var prevPreparedId: String? = null
     private var preloadJob: Job? = null
     private var streamsReleased = false
+    private var musicPlayback = false
+    private var musicSession: android.media.session.MediaSession? = null
     private var recoverJob: Job? = null
     internal var countdownJob: Job? = null
     internal var nextLookup: Job? = null
@@ -333,6 +335,7 @@ class PlayerActivity : AppCompatActivity() {
         zapMode = intent.getStringExtra(EXTRA_ZAP) ?: ZAP_LIST
         categoryId = intent.getStringExtra(EXTRA_CATEGORY)
         enterPipOnReady = intent.getBooleanExtra(EXTRA_ENTER_PIP, false)
+        musicPlayback = intent.getBooleanExtra(EXTRA_MUSIC, false)
         index = intent.getIntExtra(EXTRA_INDEX, 0).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
         current = queue.getOrNull(index)
 
@@ -340,6 +343,14 @@ class PlayerActivity : AppCompatActivity() {
             ?: PlayerDecoder.HARDWARE
         player = newPlayer().also { exo ->
             binding.playerView.player = exo
+        }
+        if (musicPlayback && com.olympus.iptv.ui.DeviceForm.isTelevision(this)) {
+            holdMusicSession(playing = true)
+            player?.addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (!isDestroyed) holdMusicSession(isPlaying)
+                }
+            })
         }
 
         playCurrent(
@@ -1107,7 +1118,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun applyNightMode(exo: ExoPlayer) {
-        leveler?.let { runCatching { it.release() } }
+        leveler?.let { runCatching { it.release() }.let { } }
         leveler = null
         if (!nightMode) return
         leveler = AudioLeveler.attach(exo.audioSessionId)
@@ -1136,7 +1147,7 @@ class PlayerActivity : AppCompatActivity() {
         nightMode = enabled
         player?.let { applyNightMode(it) }
         val app = application as OlympusIptvApp
-        app.appScope.launch { runCatching { app.playlistStore.saveNightMode(enabled) } }
+        app.appScope.launch { runCatching { app.playlistStore.saveNightMode(enabled) }.let { } }
     }
 
     private fun discardSparePlayers() {
@@ -1153,8 +1164,8 @@ class PlayerActivity : AppCompatActivity() {
         val previousWatch = playbackWatch
         val previousLoad = loadWatch
         if (previousPlayer != null && previousPlayer !== exo) {
-            previousWatch?.let { runCatching { previousPlayer.removeListener(it) } }
-            previousLoad?.let { runCatching { previousPlayer.removeAnalyticsListener(it) } }
+            previousWatch?.let { runCatching { previousPlayer.removeListener(it) }.let { } }
+            previousLoad?.let { runCatching { previousPlayer.removeAnalyticsListener(it) }.let { } }
         }
         if (exo === watchedPlayer && playbackWatch != null) return
         val listener = object : Player.Listener {
@@ -1328,18 +1339,18 @@ class PlayerActivity : AppCompatActivity() {
                 videoDecoder = PlayerDecoder.SOFTWARE
                 decoderDirty = true
                 recoverAttempt = 0
-                runCatching { active.stop() }
+                runCatching { active.stop() }.let { }
                 discardSparePlayers()
-                runCatching { active.release() }
+                runCatching { active.release() }.let { }
                 if (player === active) player = null
                 playCurrent()
                 return@postDelayed
             }
             if (recoverAttempt >= 2 && DeviceForm.isTelevision(this) && !tvPlayerRecreated) {
                 tvPlayerRecreated = true
-                runCatching { active.stop() }
+                runCatching { active.stop() }.let { }
                 discardSparePlayers()
-                runCatching { active.release() }
+                runCatching { active.release() }.let { }
                 if (player === active) player = null
                 playCurrent(rebuilding = true)
                 return@postDelayed
@@ -1439,7 +1450,7 @@ class PlayerActivity : AppCompatActivity() {
                 playById(sibling.id)
                 return
             }
-            runCatching { exo.stop() }
+            runCatching { exo.stop() }.let { }
             showConnectingBadge(false)
             toastPlaybackIssue(error)
             return
@@ -1630,8 +1641,8 @@ class PlayerActivity : AppCompatActivity() {
             val fresh = newPlayer()
             player = fresh
             binding.playerView.player = fresh
-            runCatching { stale.stop() }
-            runCatching { stale.release() }
+            runCatching { stale.stop() }.let { }
+            runCatching { stale.release() }.let { }
             lastVideoFrameAt = 0L
             hadPlaybackReady = false
             bufferStartedAt = 0L
@@ -1906,7 +1917,7 @@ class PlayerActivity : AppCompatActivity() {
         val savedId = playlistId ?: return
         lifecycleScope.launch {
             val playlist = savedPlaylist(savedId) ?: return@launch
-            runCatching { epgRepo.nowNext(playlist, channel.copy(epgChannelId = channel.epgChannelId ?: channel.id)) }
+            runCatching { epgRepo.nowNext(playlist, channel.copy(epgChannelId = channel.epgChannelId ?: channel.id)) }.let { }
         }
     }
 
@@ -2007,7 +2018,7 @@ class PlayerActivity : AppCompatActivity() {
                 if (channel.kind == ContentKind.LIVE && channel.seriesId.isNullOrBlank()) {
                     app.playlistStore.rememberWatch(savedId, watchEntry(channel, 0L, 0L))
                 }
-            }
+            }.let { }
         }
     }
 
@@ -2062,19 +2073,19 @@ class PlayerActivity : AppCompatActivity() {
         lastSavedWatchAt = position
         app.appScope.launch {
             val entry = watchEntry(channel, position, duration)
-            runCatching { app.playlistStore.rememberWatch(savedId, entry) }
+            runCatching { app.playlistStore.rememberWatch(savedId, entry) }.let { }
             val email = runCatching { app.playlistStore.session.first()?.email?.trim().orEmpty() }.getOrDefault("")
             if (email.isNotBlank()) {
                 runCatching {
                     val deviceId = app.playlistStore.deviceId()
                     com.olympus.iptv.playlist.LineupClient(app).pushWatchProgress(email, deviceId, entry)
-                }
+                }.let { }
             }
             if (channel.kind != ContentKind.LIVE || !channel.seriesId.isNullOrBlank()) {
                 TvLauncherBridge.publishContinue(app, channel, savedId, position, duration)
             }
             if (finished) {
-                runCatching { app.catalogDb.markWatched(savedId, channel.id, channel.seriesId, channel.season) }
+                runCatching { app.catalogDb.markWatched(savedId, channel.id, channel.seriesId, channel.season) }.let { }
             }
         }
     }
@@ -2564,7 +2575,7 @@ class PlayerActivity : AppCompatActivity() {
             } else {
                 surface.setFrameRate(target, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
             }
-        }
+        }.let { }
     }
 
     private fun switchMultiAudio(primary: Boolean): Boolean {
@@ -3114,12 +3125,59 @@ class PlayerActivity : AppCompatActivity() {
         super.onResume()
         com.olympus.iptv.data.ProFeatureStore.watch(proWatcher)
         if (Build.VERSION.SDK_INT >= 31 && pipSwipeHome && canEnterPip() && !DeviceForm.isTelevision(this)) {
-            runCatching { setPictureInPictureParams(buildPipParams()) }
+            runCatching { setPictureInPictureParams(buildPipParams()) }.let { }
         }
+    }
+
+    private fun holdMusicSession(playing: Boolean) {
+        val session = musicSession ?: android.media.session.MediaSession(this, "OlympusMusic").also {
+            it.isActive = true
+            musicSession = it
+        }
+        val title = current?.name?.ifBlank { null } ?: getString(R.string.nav_music)
+        session.setMetadata(
+            android.media.MediaMetadata.Builder()
+                .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, title)
+                .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST, getString(R.string.music_youtube))
+                .build()
+        )
+        session.setPlaybackState(
+            android.media.session.PlaybackState.Builder()
+                .setActions(android.media.session.PlaybackState.ACTION_PLAY or android.media.session.PlaybackState.ACTION_PAUSE)
+                .setState(
+                    if (playing) android.media.session.PlaybackState.STATE_PLAYING else android.media.session.PlaybackState.STATE_PAUSED,
+                    player?.currentPosition ?: 0L,
+                    if (playing) 1f else 0f
+                )
+                .build()
+        )
+        if (playing) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        binding.playerView.keepScreenOn = playing
+    }
+
+    private fun releaseMusicSession() {
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (::binding.isInitialized) binding.playerView.keepScreenOn = false
+        musicSession?.isActive = false
+        musicSession?.release()
+        musicSession = null
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (musicPlayback && com.olympus.iptv.ui.DeviceForm.isTelevision(this)) {
+            player?.playWhenReady = false
+            player?.stop()
+            player?.clearMediaItems()
+            streamsReleased = true
+            releaseMusicSession()
+            finish()
+            return
+        }
         val playing = player?.playWhenReady == true || radioOn
         if (pipSwipeHome && canEnterPip() && playing && !DeviceForm.isTelevision(this)) {
             enterPip(manual = false)
@@ -3157,7 +3215,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun unregisterPipReceiver() {
         val receiver = pipReceiver ?: return
         pipReceiver = null
-        runCatching { unregisterReceiver(receiver) }
+        runCatching { unregisterReceiver(receiver) }.let { }
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean) {
@@ -3304,9 +3362,10 @@ class PlayerActivity : AppCompatActivity() {
         unregisterPipReceiver()
         phoneControls?.release()
         phoneControls = null
+        releaseMusicSession()
         statsHud?.release()
         statsHud = null
-        leveler?.let { runCatching { it.release() } }
+        leveler?.let { runCatching { it.release() }.let { } }
         leveler = null
         unhookReconnect()
         scrobbleStop()
@@ -3358,6 +3417,7 @@ class PlayerActivity : AppCompatActivity() {
         private const val EXTRA_ZAP = "zap"
         private const val EXTRA_CATEGORY = "category"
         private const val EXTRA_ENTER_PIP = "enter_pip"
+        private const val EXTRA_MUSIC = "music"
 
         private var returnToChannels = false
         private var browseBackUntil = 0L
@@ -3395,7 +3455,8 @@ class PlayerActivity : AppCompatActivity() {
             playlistId: String?,
             zapMode: String = ZAP_LIST,
             categoryId: String? = null,
-            enterPip: Boolean = false
+            enterPip: Boolean = false,
+            music: Boolean = false
         ): Intent {
             return Intent(context, PlayerActivity::class.java)
                 .putExtra(EXTRA_ID, channel.id)
@@ -3409,6 +3470,7 @@ class PlayerActivity : AppCompatActivity() {
                 .putExtra(EXTRA_ZAP, zapMode)
                 .putExtra(EXTRA_CATEGORY, categoryId)
                 .putExtra(EXTRA_ENTER_PIP, enterPip)
+                .putExtra(EXTRA_MUSIC, music)
         }
     }
 }

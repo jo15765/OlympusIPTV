@@ -33,7 +33,7 @@ object StreamHeaders {
             }
             root.put(playlistId, bucket)
             file.writeText(root.toString())
-        }
+        }.let { }
     }
 
     fun lookup(context: Context, playlistId: String?, channel: Channel?): Pair {

@@ -89,7 +89,7 @@ internal object ReminderStore {
     fun clear(context: Context) {
         synchronized(lock) {
             memory = null
-            runCatching { file(context).delete() }
+            runCatching { file(context).delete() }.let { }
         }
     }
 

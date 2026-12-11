@@ -152,17 +152,17 @@ internal class PhoneMediaControls(private val activity: PlayerActivity) {
                     .setShowActionsInCompactView(0, 1, 2)
             )
         val manager = activity.getSystemService(NotificationManager::class.java) ?: return
-        runCatching { manager.notify(NOTE_ID, note.build()) }
+        runCatching { manager.notify(NOTE_ID, note.build()) }.let { }
     }
 
     fun release() {
         if (registered) {
-            runCatching { activity.unregisterReceiver(transport) }
+            runCatching { activity.unregisterReceiver(transport) }.let { }
             registered = false
         }
         runCatching {
             activity.getSystemService(NotificationManager::class.java)?.cancel(NOTE_ID)
-        }
+        }.let { }
         session?.isActive = false
         session?.release()
         session = null

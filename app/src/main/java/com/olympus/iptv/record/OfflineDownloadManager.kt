@@ -63,7 +63,7 @@ object OfflineDownloadManager {
         cancelled.add(id)
         val existing = ProFeatureStore.load(app).downloads.firstOrNull { it.id == id }
         if (existing != null && existing.fileName.isNotBlank()) {
-            runCatching { file(app, existing.fileName).delete() }
+            runCatching { file(app, existing.fileName).delete() }.let { }
         }
         ProFeatureStore.update(app) { st -> st.copy(downloads = st.downloads.filterNot { it.id == id }) }
     }
@@ -81,7 +81,7 @@ object OfflineDownloadManager {
             val req = Request.Builder().url(item.streamUrl).build()
             HttpClients.xtream.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                val body = resp.body ?: error("Empty response")
+                val body = resp.body
                 val total = body.contentLength().coerceAtLeast(0L)
                 var written = 0L
                 var nextUpdate = 2L * 1024L * 1024L
@@ -106,7 +106,7 @@ object OfflineDownloadManager {
                     out.flush()
                 }
                 if (cancelled.remove(item.id)) {
-                    runCatching { outFile.delete() }
+                    runCatching { outFile.delete() }.let { }
                     return
                 }
                 mark(app, item.id) {
@@ -119,7 +119,7 @@ object OfflineDownloadManager {
                 }
             }
         }.onFailure { err ->
-            runCatching { outFile.delete() }
+            runCatching { outFile.delete() }.let { }
             if (!cancelled.remove(item.id)) {
                 mark(app, item.id) {
                     it.copy(

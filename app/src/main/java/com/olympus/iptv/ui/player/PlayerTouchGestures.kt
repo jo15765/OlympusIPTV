@@ -181,7 +181,7 @@ internal object PlayerTouchGestures {
                 } else if (audio != null) {
                     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                     val level = (startVolume + drag * max).toInt().coerceIn(0, max)
-                    runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0) }
+                    runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0) }.let { }
                     (level * 100) / max
                 } else {
                     return true

@@ -128,7 +128,7 @@ object CatalogIngest {
                 }
             }
         } finally {
-            runCatching { db.endBulkSearch() }
+            runCatching { db.endBulkSearch() }.let { }
             if (!liveReady.isCompleted) liveReady.complete(false)
             if (reached) {
                 synchronized(settled) { settled.add(playlist.id) }
@@ -150,7 +150,7 @@ object CatalogIngest {
                             )
                         }
                     }
-                }
+                }.let { }
                 app.playlistStore.saveLastRefreshAt(playlist.id, System.currentTimeMillis())
             }
         }
@@ -183,7 +183,7 @@ object CatalogIngest {
                     withContext(Dispatchers.IO) {
                         client.pushProviderLogin(playlist, deviceId, email)
                     }
-                }
+                }.let { }
             }
             report("Cloud $bucket catalog is empty, so the app is loading channels from the provider instead")
             return false
@@ -225,7 +225,7 @@ object CatalogIngest {
                 loader.loadLive(playlist, onPercent = { progress.live = it.coerceIn(0, 99) }) { batch -> send(batch) }
             }
         }.getOrElse { error ->
-            if (hashes.isNotEmpty()) runCatching { cache.writeHashes(playlist.id, CatalogDb.LIVE, hashes) }
+            if (hashes.isNotEmpty()) runCatching { cache.writeHashes(playlist.id, CatalogDb.LIVE, hashes) }.let { }
             report("Live channels did not load from the provider: ${error.message ?: error.javaClass.simpleName}", error)
             return false
         }
@@ -254,7 +254,7 @@ object CatalogIngest {
                 loader.loadShows(playlist, onPercent = { progress.shows = it.coerceIn(0, 99) }) { batch -> send(batch) }
             }
         }.getOrElse { error ->
-            if (hashes.isNotEmpty()) runCatching { cache.writeHashes(playlist.id, CatalogDb.SERIES, hashes) }
+            if (hashes.isNotEmpty()) runCatching { cache.writeHashes(playlist.id, CatalogDb.SERIES, hashes) }.let { }
             report("Shows did not load: ${error.message ?: error.javaClass.simpleName}", error)
             return false
         }
@@ -302,7 +302,7 @@ object CatalogIngest {
             }.getOrNull()
         }
         if (loaded == null) {
-            if (hashes.isNotEmpty()) runCatching { cache.writeHashes(playlist.id, CatalogDb.VOD, hashes) }
+            if (hashes.isNotEmpty()) runCatching { cache.writeHashes(playlist.id, CatalogDb.VOD, hashes) }.let { }
             report("Movies did not load from the provider")
             return false
         }

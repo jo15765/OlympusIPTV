@@ -27,6 +27,14 @@ object TwentyFourSeven {
 
     fun is247(name: String?, groupTitle: String?): Boolean = is247(name) || is247(groupTitle)
 
+    fun mergesCategory(label: String?): Boolean =
+        is247(label) && label?.contains("vod", ignoreCase = true) != true
+
+    fun mergesChannel(name: String?, groupTitle: String?): Boolean {
+        if (is247(groupTitle) && groupTitle?.contains("vod", ignoreCase = true) == true) return false
+        return is247(name, groupTitle)
+    }
+
     fun sortKey(rawName: String): String {
         var s = NameImages.strip(rawName).trim()
         if (s.isEmpty()) return rawName.trim().lowercase(Locale.US)

@@ -653,7 +653,7 @@ class SearchActivity : AppCompatActivity() {
                 MediaDetailActivity.intent(
                     this,
                     playlistId = savedId,
-                    itemId = if (series) channel.seriesId!! else channel.id,
+                    itemId = if (series) channel.seriesId else channel.id,
                     bucket = if (series) CatalogDb.SERIES else CatalogDb.VOD,
                     name = channel.name,
                     logoUrl = channel.logoUrl,

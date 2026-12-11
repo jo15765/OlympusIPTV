@@ -123,17 +123,14 @@ class SearchTileAdapter(
             )
             bindLogo(item)
             binding.playTarget.setOnClickListener {
-                val channel = entry.channel ?: return@setOnClickListener
-                onClick(channel, entry.indexInSection, entry.section)
+                onClick(entry.channel, entry.indexInSection, entry.section)
             }
             binding.playTarget.setOnLongClickListener {
-                val channel = entry.channel ?: return@setOnLongClickListener false
-                onLongClick(channel, entry.sectionKey)
+                onLongClick(entry.channel, entry.sectionKey)
                 true
             }
             binding.favorite.setOnClickListener {
-                val channel = entry.channel ?: return@setOnClickListener
-                onFavorite(channel, entry.sectionKey)
+                onFavorite(entry.channel, entry.sectionKey)
             }
         }
 

@@ -220,7 +220,7 @@ internal fun PlayerActivity.rememberSkipIntroFor(seriesId: String?) {
         if (id.isEmpty() || id in skipIntroSeries) return
         skipIntroSeries = skipIntroSeries + id
         (application as OlympusIptvApp).appScope.launch {
-            runCatching { (application as OlympusIptvApp).playlistStore.rememberSkipIntro(id) }
+            runCatching { (application as OlympusIptvApp).playlistStore.rememberSkipIntro(id) }.let { }
         }
     }
 
@@ -298,7 +298,7 @@ internal fun PlayerActivity.scrobbleStart(channel: Channel) {
             withContext(Dispatchers.IO) {
                 runCatching {
                     Scrobbler.start(config.provider, config.activeToken(), config.activeClientId(), channel)
-                }
+                }.let { }
             }
         }
     }
@@ -322,6 +322,6 @@ internal fun PlayerActivity.stopScrobbleIfStarted() {
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching {
                 Scrobbler.stop(config.provider, config.activeToken(), config.activeClientId(), channel)
-            }
+            }.let { }
         }
     }

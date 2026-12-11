@@ -88,12 +88,12 @@ object EpisodeCache {
         val dir = folder(filesDir)
         if (!dir.exists()) dir.mkdirs()
         val rows = episodes.map { EpisodeRow.from(it) }
-        runCatching { File(dir, key).writeText(gson.toJson(rows)) }
+        runCatching { File(dir, key).writeText(gson.toJson(rows)) }.let { }
     }
 
     fun clear(filesDir: File) {
         lock.withLock { memory.clear() }
-        runCatching { folder(filesDir).deleteRecursively() }
+        runCatching { folder(filesDir).deleteRecursively() }.let { }
     }
 
     private fun folder(filesDir: File) = File(filesDir, "episode-cache")

@@ -58,7 +58,7 @@ object DeviceCompat {
                     arrayOf(Manifest.permission.POST_NOTIFICATIONS),
                     REQ_POST_NOTIFICATIONS
                 )
-            }
+            }.let { }
         }
     }
 
@@ -94,7 +94,7 @@ object DeviceCompat {
                     }
                 }
             }
-        }
+        }.let { }
         cachedCodecs = result
         return result
     }

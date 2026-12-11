@@ -40,7 +40,7 @@ object SmbFiles {
         }
 
         override fun close() {
-            runCatching { file.close() }
+            runCatching { file.close() }.let { }
             session.close()
         }
     }
@@ -72,7 +72,7 @@ object SmbFiles {
             try {
                 return block(file, size)
             } finally {
-                runCatching { file.close() }
+                runCatching { file.close() }.let { }
             }
         } finally {
             session.close()
@@ -115,10 +115,10 @@ object SmbFiles {
         val share: DiskShare
     ) {
         fun close() {
-            runCatching { share.close() }
-            runCatching { session.close() }
-            runCatching { connection.close() }
-            runCatching { client.close() }
+            runCatching { share.close() }.let { }
+            runCatching { session.close() }.let { }
+            runCatching { connection.close() }.let { }
+            runCatching { client.close() }.let { }
         }
     }
 }

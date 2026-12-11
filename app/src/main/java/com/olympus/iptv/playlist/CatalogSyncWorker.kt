@@ -22,7 +22,7 @@ class CatalogSyncWorker : JobService() {
         app.appScope.launch {
             val saved = runCatching { app.playlistStore.session.first() }.getOrNull()
             if (saved != null) {
-                runCatching { CatalogIngest.start(app, saved).await() }
+                runCatching { CatalogIngest.start(app, saved).await() }.let { }
                 if (!MeteredNetwork.limited(app)) app.warmFresh(saved.id)
             }
             jobFinished(params, false)

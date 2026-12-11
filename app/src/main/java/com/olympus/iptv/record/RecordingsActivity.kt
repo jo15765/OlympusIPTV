@@ -233,7 +233,7 @@ class RecordingsActivity : AppCompatActivity() {
                         val book = app.playlistStore.recordingBook(playlistId)
                         val name = item.fileName
                         if (!name.isNullOrBlank()) {
-                            if (item.destination == Recording.SMB) runCatching { SmbFiles.delete(book.smbOrEmpty(), name) }
+                            if (item.destination == Recording.SMB) runCatching { SmbFiles.delete(book.smbOrEmpty(), name) }.let { }
                             else {
                                 RecordingFiles.file(this@RecordingsActivity, name).delete()
                                 RecordingFiles.invalidateSize()

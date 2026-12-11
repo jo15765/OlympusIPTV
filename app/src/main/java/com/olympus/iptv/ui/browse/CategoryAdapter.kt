@@ -288,7 +288,7 @@ class CategoryAdapter(
                 if (margins != null && (margins.topMargin != gap || margins.leftMargin != 0)) {
                     margins.setMargins(0, gap, 0, gap)
                 }
-                (binding.root.getChildAt(0) as? android.view.View)?.let { inner ->
+                binding.root.getChildAt(0)?.let { inner ->
                     val h = (10 * density).toInt()
                     val v = (3 * density).toInt()
                     if (inner.paddingLeft != h || inner.paddingTop != v) inner.setPadding(h, v, h, v)

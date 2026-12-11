@@ -75,6 +75,7 @@ class ProgramGuideAdapter(
         if (next == slotPx) return false
         slotPx = next
         blockCache.clear()
+        cellCache.clear()
         refreshAttachedRows()
         return true
     }
@@ -93,6 +94,7 @@ class ProgramGuideAdapter(
         windowStart = start
         windowEnd = end
         blockCache.clear()
+        cellCache.clear()
         refreshAttachedRows()
         return true
     }
@@ -249,6 +251,9 @@ class ProgramGuideAdapter(
     private val blockCache = object : LinkedHashMap<String, List<Block>>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Block>>?) = size > blockCacheCap
     }
+    private val cellCache = object : LinkedHashMap<String, List<ProgramRowView.Cell>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<ProgramRowView.Cell>>?) = size > blockCacheCap
+    }
 
     private fun cachedBlocks(channel: Channel, loaded: List<EpgProgram>?): List<Block> {
         val offsetMin = com.olympus.iptv.data.ProFeatureStore.load(appContext).playback.epgOffsetMinutes
@@ -346,7 +351,43 @@ class ProgramGuideAdapter(
         value.lowercase(Locale.US).replace(wordBreaks, " ").trim()
 
     private fun cellsFor(channel: Channel): List<ProgramRowView.Cell> {
-        val blocks = cachedBlocks(channel, programs[channel.id])
+        val playback = com.olympus.iptv.data.ProFeatureStore.load(appContext).playback
+        val loaded = programs[channel.id]
+        val key = buildString {
+            append(channel.id)
+            append(':')
+            append(windowStart)
+            append(':')
+            append(windowEnd)
+            append(':')
+            append(slotPx)
+            append(':')
+            append(playback.epgOffsetMinutes)
+            append(':')
+            append(if (playback.spoilerFreeSports) 1 else 0)
+            append(':')
+            append(System.currentTimeMillis() / 60_000L)
+            append(':')
+            append(System.identityHashCode(loaded))
+            append(':')
+            append(loaded?.size ?: -1)
+            append(':')
+            append(loaded?.firstOrNull()?.startMillis ?: 0L)
+            append(':')
+            append(loaded?.lastOrNull()?.endMillis ?: 0L)
+        }
+        cellCache[key]?.let { return it }
+        val built = buildCells(channel, loaded, playback.spoilerFreeSports)
+        cellCache[key] = built
+        return built
+    }
+
+    private fun buildCells(
+        channel: Channel,
+        loaded: List<EpgProgram>?,
+        maskSports: Boolean
+    ): List<ProgramRowView.Cell> {
+        val blocks = cachedBlocks(channel, loaded)
         if (blocks.isEmpty()) {
             return listOf(
                 ProgramRowView.Cell(
@@ -359,17 +400,15 @@ class ProgramGuideAdapter(
                 )
             )
         }
-        val maskSports = com.olympus.iptv.data.ProFeatureStore.load(appContext).playback.spoilerFreeSports
+        val channelName = com.olympus.iptv.data.NameStrip.shown(channel.name, channel.groupTitle)
+        val now = System.currentTimeMillis()
         return blocks.map { block ->
             val rawTitle = block.program.guideTitle.ifEmpty { block.program.title }
             val masked = com.olympus.iptv.data.ProFilters.maskSportsSpoilers(rawTitle, maskSports)
             val shown = sportsTitle(masked, channel, block.program)
-            val filler = isChannelFiller(
-                block.program.title,
-                com.olympus.iptv.data.NameStrip.shown(channel.name, channel.groupTitle)
-            )
+            val filler = isChannelFiller(block.program.title, channelName)
             val kind = if (filler) EpgKind.OTHER else EpgProgramStyle.kind(block.program, channel)
-            val catchup = block.program.endMillis < System.currentTimeMillis() && channel.supportsCatchup()
+            val catchup = block.program.endMillis < now && channel.supportsCatchup()
             val pill = EpgProgramStyle.pill(kind)
             val headline = buildString {
                 if (catchup) append("\u21ba ")
@@ -411,7 +450,7 @@ class ProgramGuideAdapter(
             row.focusedColumn = kept.coerceIn(0, cells.lastIndex)
             row.tag = Slot(position, row.focusedColumn)
             if (row.scrollX != scrollX) row.scrollTo(scrollX, 0)
-            (row.parent as? android.view.View)?.invalidate()
+            row.invalidate()
         }
     }
 

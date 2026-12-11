@@ -88,7 +88,7 @@ class VpnUi(
     fun onShow() {
         val saved = VpnStore.load(activity)
         if (!saved?.username.isNullOrBlank() && binding.vpnUser.text.isNullOrBlank()) {
-            binding.vpnUser.setText(saved?.username)
+            binding.vpnUser.setText(saved.username)
         }
         render(AppTunnel.state)
         binding.vpnBack.post { binding.vpnBack.requestFocus() }

@@ -265,10 +265,10 @@ internal fun BrowseActivity.saveGroupPin(groupId: String, digits: String?) {
         val app = application as OlympusIptvApp
         app.stagedLineup = saved.id to next
         app.appScope.launch {
-            runCatching { app.playlistStore.saveLineup(saved.id, next) }
+            runCatching { app.playlistStore.saveLineup(saved.id, next) }.let { }
             val email = saved.email
             if (!email.isNullOrBlank()) {
-                runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }
+                runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), next) }.let { }
             }
         }
     }

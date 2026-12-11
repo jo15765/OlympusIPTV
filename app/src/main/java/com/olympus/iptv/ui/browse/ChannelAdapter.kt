@@ -293,7 +293,7 @@ class ChannelAdapter(
             val frame = binding.logo.parent as? View ?: return
             val width = binding.root.width
             if (width > 0) {
-                val height = (width * 1.32f).toInt().coerceAtLeast(width)
+                val height = (width * 120f / 84f).toInt().coerceAtLeast(width)
                 val lp = frame.layoutParams
                 if (lp != null && lp.height != height) {
                     lp.height = height
@@ -306,7 +306,7 @@ class ChannelAdapter(
                     val w = binding.root.width
                     if (w <= 0) return@post
                     val f = binding.logo.parent as? View ?: return@post
-                    val height = (w * 1.32f).toInt().coerceAtLeast(w)
+                    val height = (w * 120f / 84f).toInt().coerceAtLeast(w)
                     val lp = f.layoutParams
                     if (lp != null && lp.height != height) {
                         lp.height = height
@@ -337,7 +337,9 @@ class ChannelAdapter(
 
             binding.btnPosterWatched.setOnClickListener { onWatched(item) }
             binding.btnPosterFavorite.setOnClickListener { onFavorite(item) }
-            binding.btnPosterMore.setOnClickListener { onLongClick(item) }
+            binding.btnPosterMore.setOnClickListener {
+                if (onLongClick(item)) return@setOnClickListener
+            }
 
             val touch = DeviceForm.isTouchPrimary(binding.root.context)
             binding.playTarget.setOnClickListener {
@@ -628,25 +630,32 @@ class ChannelAdapter(
                 return
             }
             val info = epgProvider(item)
-            val line = info?.nowLine()?.ifBlank { info.now?.title }.orEmpty()
+            val now = info?.now
+            val line = when {
+                now != null -> info.nowLine().ifBlank { now.title }
+                info != null -> context.getString(R.string.epg_none)
+                else -> ""
+            }
             if (line.isNotBlank()) {
                 binding.epgNow.text = line
                 binding.epgNow.visibility = View.VISIBLE
             } else {
                 binding.epgNow.visibility = View.GONE
             }
-            val now = info?.now
             val card = DeviceForm.isTouchPrimary(context) && DeviceForm.isCompact(context)
             if (card && now != null && now.endMillis > now.startMillis) {
                 val span = now.endMillis - now.startMillis
                 val fraction = ((System.currentTimeMillis() - now.startMillis) * 1000L / span).toInt()
                 binding.epgProgress.progress = fraction.coerceIn(0, 1000)
                 binding.epgProgress.visibility = View.VISIBLE
-                val next = info.nextLine()
-                binding.epgNext.text = next
-                binding.epgNext.visibility = if (next.isNotBlank()) View.VISIBLE else View.GONE
             } else {
                 binding.epgProgress.visibility = View.GONE
+            }
+            val next = if (card) info?.nextLine().orEmpty() else ""
+            if (next.isNotBlank()) {
+                binding.epgNext.text = next
+                binding.epgNext.visibility = View.VISIBLE
+            } else {
                 binding.epgNext.visibility = View.GONE
             }
         }

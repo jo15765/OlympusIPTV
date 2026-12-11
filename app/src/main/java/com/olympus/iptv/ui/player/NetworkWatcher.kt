@@ -54,7 +54,7 @@ internal class NetworkWatcher(
             } else {
                 manager.registerNetworkCallback(request, next)
             }
-        }
+        }.let { }
         callback = next
         val listener: (TunnelState) -> Unit = { state ->
             if (state is TunnelState.On) onReconnect(true)
@@ -65,7 +65,7 @@ internal class NetworkWatcher(
 
     fun stop() {
         val manager = context.getSystemService(ConnectivityManager::class.java)
-        callback?.let { runCatching { manager?.unregisterNetworkCallback(it) } }
+        callback?.let { runCatching { manager?.unregisterNetworkCallback(it) }.let { } }
         callback = null
         tunnel?.let { AppTunnel.removeListener(it) }
         tunnel = null

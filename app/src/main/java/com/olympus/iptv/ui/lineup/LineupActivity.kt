@@ -176,10 +176,10 @@ class LineupActivity : AppCompatActivity() {
         val app = application as OlympusIptvApp
         app.stagedLineup = playlistId to config
         app.appScope.launch {
-            runCatching { app.playlistStore.saveLineup(playlistId, config) }
+            runCatching { app.playlistStore.saveLineup(playlistId, config) }.let { }
             val email = app.playlistStore.session.first()?.email
             if (!email.isNullOrBlank()) {
-                runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), config) }
+                runCatching { LineupClient(app).push(email, app.playlistStore.deviceId(), config) }.let { }
             }
         }
         setResult(RESULT_OK)
