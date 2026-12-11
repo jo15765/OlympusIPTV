@@ -411,11 +411,9 @@ class ProgramGuideAdapter(
             val masked = com.olympus.iptv.data.ProFilters.maskSportsSpoilers(rawTitle, maskSports)
             val shown = sportsTitle(masked, channel, block.program)
             val onNow = now >= block.program.startMillis && now < block.program.endMillis
-            val body = if (
-                onNow && episode != null &&
-                !com.olympus.iptv.playlist.ShowGuide.isEpisode(shown) &&
-                !com.olympus.iptv.playlist.ShowGuide.isEpisode(rawTitle)
-            ) {
+            val listingIsChannel = rawTitle.equals(channel.name, ignoreCase = true) ||
+                rawTitle.equals(channelName, ignoreCase = true)
+            val body = if (onNow && episode != null && (listingIsChannel || !com.olympus.iptv.playlist.ShowGuide.isEpisode(rawTitle))) {
                 episode
             } else {
                 shown

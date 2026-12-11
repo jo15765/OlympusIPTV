@@ -25,7 +25,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     @Volatile private var fastCountryHold: FastCountryHold? = null
     @Volatile private var searchExportHold: SearchExportHold? = null
     @Volatile private var sorted247Hold: Sorted247Hold? = null
-    @Volatile private var favoritesHold: Pair<String, List<com.olympus.iptv.data.Channel>>? = null
+    @Volatile private var favoritesHold: FavoritesHold? = null
     @Volatile private var epgNowHold: EpgNowHold? = null
     @Volatile private var liveCategoryHold: CategoryHold? = null
     @Volatile private var vodCategoryHold: CategoryHold? = null
@@ -898,8 +898,9 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     }
 
     fun readDispatcharrFavorites(playlistId: String): List<com.olympus.iptv.data.Channel> {
+        val stamp = libraryStamp(playlistId)
         favoritesHold?.let { held ->
-            if (held.first == playlistId) return held.second
+            if (held.playlistId == playlistId && held.stamp == stamp) return held.rows
         }
         val rows = read {
             val db = readableDatabase
@@ -925,7 +926,9 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             take("category_id")
             out
         }
-        favoritesHold = playlistId to rows
+        if (libraryStamp(playlistId) == stamp) {
+            favoritesHold = FavoritesHold(playlistId, stamp, rows)
+        }
         return rows
     }
 
@@ -1640,6 +1643,12 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             null,
             "number, name COLLATE NOCASE"
         ).use { collect(it) }
+
+    private data class FavoritesHold(
+        val playlistId: String,
+        val stamp: Long,
+        val rows: List<com.olympus.iptv.data.Channel>
+    )
 
     private data class SqlFilter(val sql: String, val args: List<String>)
 

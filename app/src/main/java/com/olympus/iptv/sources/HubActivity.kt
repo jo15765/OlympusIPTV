@@ -42,8 +42,13 @@ class HubActivity : AppCompatActivity() {
     private var injuryFor: String? = null
     private val dayOf = HashMap<String, String>()
     private var followedHold: Set<String>? = null
-    private val dayFormat = java.text.SimpleDateFormat("EEE d", java.util.Locale.US)
-    private val clockFormat = java.text.SimpleDateFormat("H:mm", java.util.Locale.US)
+    private val eastern = java.util.TimeZone.getTimeZone("America/New_York")
+    private val dayFormat = java.text.SimpleDateFormat("EEE d", java.util.Locale.US).apply {
+        timeZone = eastern
+    }
+    private val clockFormat = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).apply {
+        timeZone = eastern
+    }
     private val clockTick = Runnable { paintClock() }
     private val playlistId by lazy { intent.getStringExtra(EXTRA_PLAYLIST).orEmpty() }
     private val mode by lazy { intent.getStringExtra(EXTRA_MODE) ?: MODE_SPORTS }
@@ -141,10 +146,6 @@ class HubActivity : AppCompatActivity() {
         row.addView(toolChip("teams", getString(R.string.sports_my_teams)) { sportsTool = "teams"; seenDay = null; paintSports() })
         row.addView(toolChip("highlights", getString(R.string.sports_highlights)) { showHighlights() })
         row.addView(toolChip("networks", getString(R.string.sports_networks)) { showNetworks() })
-        val redZone = toolChip("redzone", getString(R.string.sports_redzone)) { openRedZone() }
-        redZone.setBackgroundResource(R.drawable.bg_red_chip)
-        redZone.setTextColor(getColor(R.color.text_primary))
-        row.addView(redZone)
         paintSportsTools()
         paintClock()
         loadSports()
@@ -216,7 +217,6 @@ class HubActivity : AppCompatActivity() {
         val row = binding.hubChipRow
         for (index in 0 until row.childCount) {
             val chip = row.getChildAt(index) as TextView
-            if (chip.tag == "redzone") continue
             val on = chip.tag == selected
             chip.isSelected = on
             chip.setTextColor(getColor(if (on) R.color.accent else R.color.text_primary))
@@ -289,8 +289,8 @@ class HubActivity : AppCompatActivity() {
     private fun stampDays(games: List<SportsGame>) {
         dayOf.clear()
         if (games.isEmpty()) return
-        val now = java.util.Calendar.getInstance()
-        val tomorrow = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, 1) }
+        val now = java.util.Calendar.getInstance(eastern)
+        val tomorrow = java.util.Calendar.getInstance(eastern).apply { add(java.util.Calendar.DAY_OF_YEAR, 1) }
         val todayYear = now.get(java.util.Calendar.YEAR)
         val todayDay = now.get(java.util.Calendar.DAY_OF_YEAR)
         val tomorrowYear = tomorrow.get(java.util.Calendar.YEAR)
@@ -298,7 +298,7 @@ class HubActivity : AppCompatActivity() {
         val later = getString(R.string.sports_later)
         val next = getString(R.string.sports_tomorrow)
         val todayName = getString(R.string.sports_today)
-        val day = java.util.Calendar.getInstance()
+        val day = java.util.Calendar.getInstance(eastern)
         for (game in games) {
             if (game.startMs <= 0L) {
                 dayOf[game.id] = game.status.ifBlank { todayName }
@@ -433,8 +433,6 @@ class HubActivity : AppCompatActivity() {
         row.gravity = android.view.Gravity.CENTER_VERTICAL
         row.addView(musicChip(getString(R.string.music_home)) { showMusicHome() })
         row.addView(musicChip(getString(R.string.music_new)) { showMusicFace { YtmApi.newFace() } })
-        row.addView(musicChip(getString(R.string.music_radio)) { showMusicFace { YtmApi.radioFace() } })
-        row.addView(musicChip(getString(R.string.music_library)) { showMusicLibrary() })
         row.addView(musicChip(getString(R.string.search)) { showMusicSearch() })
         row.addView(chip(getString(R.string.nav_settings)) {
             startActivity(SourceFormActivity.intent(this, SourceFormActivity.KIND_MUSIC))

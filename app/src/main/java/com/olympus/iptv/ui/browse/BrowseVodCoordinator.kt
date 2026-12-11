@@ -122,6 +122,7 @@ import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 
 internal fun BrowseActivity.applyFavorites(ids: List<String>) {
+        val changed = ids != favoriteOrder
         invalidateTopWatchedCache()
         favoriteOrder.clear()
         favoriteOrder.addAll(ids)
@@ -129,6 +130,12 @@ internal fun BrowseActivity.applyFavorites(ids: List<String>) {
         favoriteIds.addAll(ids)
         warmFavoriteAndRecentEpg()
         updateGroupClock(force = true)
+        if (changed &&
+            selectedCategoryId == PlaylistLoader.FAVORITES_ID &&
+            binding.contentColumn.visibility == View.VISIBLE
+        ) {
+            showChannels()
+        }
     }
 
 internal fun BrowseActivity.updateGroupClock(force: Boolean = false) {
@@ -1788,7 +1795,15 @@ internal fun BrowseActivity.showChannels() {
         if (categoryId == PlaylistLoader.FAVORITES_ID) {
             binding.libraryStatus.visibility = View.GONE
             channelJob = lifecycleScope.launch {
-                val channels = withContext(Dispatchers.IO) { libraryFavorites(sectionNow, config) }
+                val app = application as OlympusIptvApp
+                var channels = withContext(Dispatchers.IO) { libraryFavorites(sectionNow, config) }
+                val refresh = app.catalogRefresh
+                if (channels.isEmpty() && refresh?.isActive == true) {
+                    showChannelWait(getString(R.string.favorites_setup_loading))
+                    refresh.join()
+                    if (!stillShowing(query, sectionNow, categoryId)) return@launch
+                    channels = withContext(Dispatchers.IO) { libraryFavorites(sectionNow, config) }
+                }
                 if (!stillShowing(query, sectionNow, categoryId)) return@launch
                 publishChannels(channels, scrollTop = true)
             }

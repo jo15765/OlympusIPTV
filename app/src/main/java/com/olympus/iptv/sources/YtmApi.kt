@@ -62,7 +62,7 @@ object YtmApi {
         }
         val root = home.get()
         val moods = moodPage.get()?.let { moodButtons(it) }.orEmpty().ifEmpty { moodButtons(root) }
-        MusicFace(moods.take(16), shelvesOf(root))
+        MusicFace(moods, shelvesOf(root))
     }
 
     fun newFace(): MusicFace = remember("face-new") {
@@ -358,31 +358,42 @@ object YtmApi {
     private fun moodButtons(root: JsonElement): List<MusicCard> {
         val moods = ArrayList<MusicCard>()
         val seen = HashSet<String>()
+        fun add(title: String, id: String, params: String) {
+            if (moods.size >= 48 || title.isBlank() || id.isBlank() || !seen.add(id)) return
+            moods.add(MusicCard(title, "", "", "", id, params))
+        }
+        fun endpointOf(obj: JsonObject): JsonObject? {
+            val command = childObject(obj, "clickCommand")
+                ?: childObject(obj, "navigationEndpoint")
+                ?: childObject(obj, "onTap")
+            return command?.let { childObject(it, "browseEndpoint") } ?: childObject(obj, "browseEndpoint")
+        }
         fun walk(element: JsonElement) {
-            if (moods.size >= 18) return
+            if (moods.size >= 48) return
             when {
                 element.isJsonObject -> {
                     val obj = element.asJsonObject
                     val button = childObject(obj, "musicNavigationButtonRenderer")
+                        ?: childObject(obj, "chipCloudChipRenderer")
                     if (button != null) {
-                        val endpoint = childObject(button, "clickCommand")?.let { childObject(it, "browseEndpoint") }
-                        val id = endpoint?.get("browseId")?.asString.orEmpty()
-                        val title = textOf(button.get("buttonText")).orEmpty()
-                        if (id.isNotBlank() && title.isNotBlank() && seen.add(id)) {
-                            moods.add(MusicCard(title, "", "", "", id, endpoint?.get("params")?.asString.orEmpty()))
+                        val endpoint = endpointOf(button)
+                        val title = textOf(button.get("buttonText"))
+                            ?: textOf(button.get("text"))
+                            ?: textOf(button.get("title"))
+                            .orEmpty()
+                        add(title, endpoint?.get("browseId")?.asString.orEmpty(), endpoint?.get("params")?.asString.orEmpty())
+                    } else {
+                        for ((key, child) in obj.entrySet()) {
+                            if (child.isJsonPrimitive || noise(key)) continue
+                            walk(child)
+                            if (moods.size >= 48) return
                         }
-                        return
-                    }
-                    for ((key, child) in obj.entrySet()) {
-                        if (child.isJsonPrimitive || noise(key)) continue
-                        walk(child)
-                        if (moods.size >= 18) return
                     }
                 }
                 element.isJsonArray -> {
                     for (child in element.asJsonArray) {
                         walk(child)
-                        if (moods.size >= 18) return
+                        if (moods.size >= 48) return
                     }
                 }
             }

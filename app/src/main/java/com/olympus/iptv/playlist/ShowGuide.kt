@@ -7,7 +7,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 object ShowGuide {
     private val episode = Regex("""(?i)(?:S\s*\d+\s*[. ]\s*E\s*\d+|\b\d{1,2}x\d{1,3}\b)""")
-    private val prefix = Regex("""(?i)^(?:24\s*[/\-xX]\s*7|cm)\s*[:|\-–—]*\s*""")
+    private val marker = Regex("""(?i)(?:(?<!\d)24\s*[/\-xX]\s*7(?!\d)|(?<![a-z0-9])cm(?![a-z0-9]))""")
+    private val leadingMarks = Regex("""^[\s:|\-–—]+""")
     private val leadingBar = Regex("""^\|\s*""")
     private val suffix = Regex("""(?i)\s+(?:fhd|hd)$""")
     private val keyBreaks = Regex("[^a-z0-9]+")
@@ -28,8 +29,13 @@ object ShowGuide {
 
     /** `S03E12  Episode name` from a 24/7 or CM channel name, when the listing itself has none. */
     fun airingEpisode(name: String): String? {
-        val body = bingeBody(name) ?: return null
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return null
+        val marked = marker.containsMatchIn(trimmed)
+        val body = bingeBody(trimmed) ?: trimmed
         val match = episodeAt.find(body) ?: return null
+        val worded = match.groupValues[1].isNotEmpty() || match.groupValues[5].isNotEmpty()
+        if (!worded && !marked) return null
         val season = (match.groupValues[1].ifEmpty { match.groupValues[3] }.ifEmpty { match.groupValues[5] }).toIntOrNull() ?: return null
         val number = (match.groupValues[2].ifEmpty { match.groupValues[4] }.ifEmpty { match.groupValues[6] }).toIntOrNull() ?: return null
         val rest = body.substring(match.range.last + 1)
@@ -42,8 +48,13 @@ object ShowGuide {
 
     private fun bingeBody(name: String): String? {
         val trimmed = name.trim()
-        if (!looksBinge(trimmed) || !prefix.containsMatchIn(trimmed)) return null
-        return trimmed.replace(prefix, "").replace(leadingBar, "").replace(suffix, "").trim().ifBlank { null }
+        val mark = marker.find(trimmed) ?: return null
+        val body = trimmed.substring(mark.range.last + 1)
+            .replace(leadingMarks, "")
+            .replace(leadingBar, "")
+            .replace(suffix, "")
+            .trim()
+        return body.ifBlank { null }
     }
 
     fun decorate(
@@ -105,14 +116,6 @@ object ShowGuide {
             if (best.isNotEmpty()) result[at] = channel to best
         }
         return result
-    }
-
-    private fun looksBinge(name: String): Boolean {
-        if (name.length < 3) return false
-        if (name.regionMatches(0, "24", 0, 2, true)) return true
-        if (!name.regionMatches(0, "cm", 0, 2, true)) return false
-        val mark = name[2]
-        return mark == ':' || mark == ' ' || mark == '|'
     }
 
     private fun showKey(name: String): String =

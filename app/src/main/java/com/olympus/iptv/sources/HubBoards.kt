@@ -248,9 +248,13 @@ private fun loadLogo(view: android.widget.ImageView, url: String) {
     }
 }
 
+private val easternClock: SimpleDateFormat = SimpleDateFormat("h:mm a", Locale.US).apply {
+    timeZone = java.util.TimeZone.getTimeZone("America/New_York")
+}
+
 private fun clock(ms: Long): String {
     if (ms <= 0L) return ""
-    return SimpleDateFormat("HH:mm", Locale.US).format(Date(ms))
+    return easternClock.format(Date(ms))
 }
 
 private fun startsIn(ms: Long): String {
