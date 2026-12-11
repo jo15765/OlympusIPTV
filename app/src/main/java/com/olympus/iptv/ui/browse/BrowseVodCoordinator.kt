@@ -1966,6 +1966,8 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
                 val db = (application as OlympusIptvApp).catalogDb
                 if (pageCategory != null) {
 
+                    val keepEnded = com.olympus.iptv.playlist.LiveGroupOrder.isCatchup(groupName) ||
+                        com.olympus.iptv.playlist.LiveGroupOrder.isCatchup(pageCategory)
                     var opened = db.readGroupPage(
                         saved.id,
                         pageBucket,
@@ -1974,7 +1976,8 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
                         cursor,
                         hiddenChannels,
                         if (pageCategory == com.olympus.iptv.playlist.TwentyFourSeven.GROUP_ID) hiddenCountries else emptySet(),
-                        if (pageCategory == com.olympus.iptv.playlist.TwentyFourSeven.GROUP_ID) config.includeInternational else true
+                        if (pageCategory == com.olympus.iptv.playlist.TwentyFourSeven.GROUP_ID) config.includeInternational else true,
+                        keepEnded
                     )
 
                     if (opened.channels.isEmpty() &&
@@ -1988,7 +1991,8 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
                             groupName,
                             pageLimit,
                             null,
-                            hiddenChannels
+                            hiddenChannels,
+                            keepEnded = keepEnded
                         )
                     }
                     opened

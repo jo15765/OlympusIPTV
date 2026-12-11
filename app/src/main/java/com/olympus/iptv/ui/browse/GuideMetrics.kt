@@ -1,7 +1,7 @@
 package com.olympus.iptv.ui.browse
 
 object GuideMetrics {
-    const val SPAN_MS = 90L * 60L * 1000L
+    const val SPAN_MS = 6L * 60L * 60L * 1000L
 
     fun start(now: Long, halfHourMs: Long): Long = now / halfHourMs * halfHourMs
 

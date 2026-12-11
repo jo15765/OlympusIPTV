@@ -119,9 +119,11 @@ class BrowseEpgController(
             binding.groupClock.visibility = View.GONE
         }
         setSpacer(0)
+        val guideOpen = binding.programPane.visibility == View.VISIBLE
+        binding.channelList.clipToPadding = guideOpen
         binding.channelList.setPadding(0, 0, 0, binding.channelList.paddingBottom)
         binding.programList.setPadding(0, 0, 0, binding.programList.paddingBottom)
-        if (binding.programPane.visibility != View.VISIBLE) return
+        if (!guideOpen) return
         binding.guideRow.post {
             if (binding.programPane.visibility != View.VISIBLE) return@post
             val channelAt = IntArray(2)

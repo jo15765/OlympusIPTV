@@ -955,18 +955,18 @@ class HubActivity : AppCompatActivity() {
         private val LEAGUES = listOf(
             League("nhl", "NHL", "NHL", "hockey", "nhl", "https://a.espncdn.com/i/teamlogos/leagues/500/nhl.png"),
             League("nfl", "NFL", "NFL", "football", "nfl", "https://a.espncdn.com/i/teamlogos/leagues/500/nfl.png"),
-            League("cfl", "CFL", "CFL", "football", "cfl", "https://a.espncdn.com/i/teamlogos/leagues/500/cfl.png"),
+            League("cfl", "CFL", "CFL", "football", "cfl", "https://cflscoreboard.cfl.ca/favicon.png"),
             League("nba", "NBA", "NBA", "basketball", "nba", "https://a.espncdn.com/i/teamlogos/leagues/500/nba.png"),
             League("mlb", "MLB", "MLB", "baseball", "mlb", "https://a.espncdn.com/i/teamlogos/leagues/500/mlb.png"),
-            League("ncaaf", "NCAAF", "College Football", "football", "college-football", "https://a.espncdn.com/i/teamlogos/leagues/500/ncaa.png"),
+            League("ncaaf", "NCAAF", "College Football", "football", "college-football", "https://a.espncdn.com/redesign/assets/img/icons/ESPN-icon-football-college.png"),
             League("wnba", "WNBA", "WNBA", "basketball", "wnba", "https://a.espncdn.com/i/teamlogos/leagues/500/wnba.png"),
-            League("mls", "MLS", "MLS", "soccer", "usa.1", "https://a.espncdn.com/i/teamlogos/leagues/500/mls.png"),
-            League("eng.1", "EPL", "Premier League", "soccer", "eng.1", "https://a.espncdn.com/i/teamlogos/leagues/500/eng.1.png"),
-            League("uefa.champions", "UCL", "Champions League", "soccer", "uefa.champions", "https://a.espncdn.com/i/teamlogos/leagues/500/uefa.champions.png"),
-            League("esp.1", "LaLiga", "LaLiga", "soccer", "esp.1", "https://a.espncdn.com/i/teamlogos/leagues/500/esp.1.png"),
-            League("ger.1", "BUN", "Bundesliga", "soccer", "ger.1", "https://a.espncdn.com/i/teamlogos/leagues/500/ger.1.png"),
-            League("ita.1", "SA", "Serie A", "soccer", "ita.1", "https://a.espncdn.com/i/teamlogos/leagues/500/ita.1.png"),
-            League("fra.1", "L1", "Ligue 1", "soccer", "fra.1", "https://a.espncdn.com/i/teamlogos/leagues/500/fra.1.png")
+            League("mls", "MLS", "MLS", "soccer", "usa.1", "https://a.espncdn.com/i/leaguelogos/soccer/500/19.png"),
+            League("eng.1", "EPL", "Premier League", "soccer", "eng.1", "https://a.espncdn.com/i/leaguelogos/soccer/500/23.png"),
+            League("uefa.champions", "UCL", "Champions League", "soccer", "uefa.champions", "https://a.espncdn.com/i/leaguelogos/soccer/500/2.png"),
+            League("esp.1", "LaLiga", "LaLiga", "soccer", "esp.1", "https://a.espncdn.com/i/leaguelogos/soccer/500/15.png"),
+            League("ger.1", "BUN", "Bundesliga", "soccer", "ger.1", "https://a.espncdn.com/i/leaguelogos/soccer/500/10.png"),
+            League("ita.1", "SA", "Serie A", "soccer", "ita.1", "https://a.espncdn.com/i/leaguelogos/soccer/500/12.png"),
+            League("fra.1", "L1", "Ligue 1", "soccer", "fra.1", "https://a.espncdn.com/i/leaguelogos/soccer/500/9.png")
         )
 
         fun intent(context: Context, mode: String, playlistId: String?, serverId: String? = null): Intent =

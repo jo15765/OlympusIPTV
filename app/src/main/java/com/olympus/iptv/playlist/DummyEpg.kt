@@ -60,6 +60,7 @@ object DummyEpg {
     private val quality = Regex("""\s*\((?:4KDV|4K|FHD|HD|SD)\)\s*$""", RegexOption.IGNORE_CASE)
     private val shortParen = Regex("""\s+\([A-Z0-9][A-Z0-9 .]{0,12}\)\s*$""")
     private val spaces = Regex("""\s+""")
+    private val twentyFour = Regex("""(?<!\d)24\s*[/\-xX]\s*7(?!\d)""")
 
     private val months = mapOf(
         "jan" to Calendar.JANUARY, "january" to Calendar.JANUARY,
@@ -119,14 +120,16 @@ object DummyEpg {
     fun parseEventStartMillis(channelName: String, now: Long = System.currentTimeMillis()): Long? {
         val raw = channelName.trim()
         if (raw.isEmpty()) return null
-        val lastAt = raw.lastIndexOf('@')
-        val slice = if (lastAt >= 0) raw.substring(lastAt) else raw
-        val timed = findTimed(slice) ?: findTimed(raw) ?: return null
+        val searchable = twentyFour.replace(raw, " ")
+        val lastAt = searchable.lastIndexOf('@')
+        val slice = if (lastAt >= 0) searchable.substring(lastAt) else searchable
+        val timed = findTimed(slice) ?: findTimed(searchable) ?: return null
         return matchStart(timed, now)
     }
 
-    private fun findTimed(text: String): MatchResult? =
-        isoDateTime.find(text)
+    private fun findTimed(text: String): MatchResult? {
+        if (text.length > 240) return null
+        return isoDateTime.find(text)
             ?: atTime.find(text)
             ?: atMonthDay.find(text)
             ?: atNumericDate.find(text)
@@ -136,12 +139,14 @@ object DummyEpg {
             ?: bareDayMonth.find(text)
             ?: bareNumeric.find(text)
             ?: timeOnly.find(text)
+    }
 
     private fun parse(channelName: String, now: Long): Parsed {
         val raw = channelName.trim()
         if (raw.isEmpty()) return Parsed("No event", null)
-        val timed = findTimed(raw)
-        val withoutTime = if (timed == null) raw else raw.removeRange(timed.range).trim()
+        val searchable = twentyFour.replace(raw, " ")
+        val timed = findTimed(searchable)
+        val withoutTime = if (timed == null) raw else searchable.removeRange(timed.range).trim()
         val title = cleanTitle(withoutTime).ifBlank { cleanTitle(raw) }.ifBlank { "No event" }
         val start = timed?.let { matchStart(it, now) }
         return Parsed(title, start)

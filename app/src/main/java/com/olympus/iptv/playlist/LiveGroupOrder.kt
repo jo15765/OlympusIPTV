@@ -6,8 +6,8 @@ import java.util.Locale
 object DispatcharrGroups {
     fun isFavorites(title: String?): Boolean {
         if (title.isNullOrBlank()) return false
-        var name = title.trim().lowercase(Locale.US)
-        if (name.startsWith("_")) name = name.substring(1).trim()
+        var name = title.trim().lowercase(Locale.US).trim('_', ' ', '*', '★', '|', '-', '.', '–', '—')
+        while (name.startsWith("_") || name.startsWith("*")) name = name.drop(1).trim()
         return name == "favorites" || name == "favourites"
     }
 }
@@ -55,7 +55,7 @@ object LiveGroupOrder {
         val restGroups = rest.map { it.second }
         val adultGroups = adult.map { it.second }
         val block = named.map { it.second } + nflGroups
-        val at = rest.indexOfFirst { it.first == "catch-up" || it.first == "catchup" || it.first == "catch up" }
+        val at = rest.indexOfFirst { isCatchup(it.second.name) }
         val body = if (at < 0) {
             block + restGroups
         } else {
@@ -69,6 +69,12 @@ object LiveGroupOrder {
     }
 
     private val spaces = Regex("\\s+")
+
+    fun isCatchup(title: String?): Boolean {
+        val key = fold(title ?: return false)
+        return key == "catch-up" || key == "catchup" || key == "catch up" ||
+            key.startsWith("catch-up ") || key.startsWith("catchup ") || key.startsWith("catch up ")
+    }
 
     private fun fold(title: String): String =
         title.lowercase(Locale.US)

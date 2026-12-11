@@ -94,6 +94,7 @@ object LineupApplier {
                 val category = indexed.value
                 category.id != PlaylistLoader.ALL_ID &&
                     category.id != PlaylistLoader.FAVORITES_ID &&
+                    !DispatcharrGroups.isFavorites(category.name) &&
                     category.id !in hiddenGroups &&
                     (category.id == TwentyFourSeven.GROUP_ID || !TwentyFourSeven.mergesCategory(category.name)) &&
                     (category.id == TwentyFourSeven.GROUP_ID ||

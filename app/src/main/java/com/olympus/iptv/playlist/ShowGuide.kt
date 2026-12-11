@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 object ShowGuide {
     private val episode = Regex("""(?i)(?:S\s*\d+\s*[. ]\s*E\s*\d+|\b\d{1,2}x\d{1,3}\b)""")
-    private val prefix = Regex("""(?i)^(?:24\s*/\s*7|cm)\s*:?\s*""")
+    private val prefix = Regex("""(?i)^(?:24\s*[/\-xX]\s*7|cm)\s*[:|\-–—]*\s*""")
     private val leadingBar = Regex("""^\|\s*""")
     private val suffix = Regex("""(?i)\s+(?:fhd|hd)$""")
     private val keyBreaks = Regex("[^a-z0-9]+")
@@ -16,7 +16,7 @@ object ShowGuide {
     fun isEpisode(title: String): Boolean = episode.containsMatchIn(title)
 
     private val episodeAt = Regex(
-        """(?i)(?:S\s*(\d{1,2})\s*[. ]?\s*E\s*(\d{1,3})|(\d{1,2})\s*x\s*(\d{1,3}))"""
+        """(?i)(?:S\s*(\d{1,2})\s*[. ]?\s*E\s*(\d{1,3})|(\d{1,2})\s*x\s*(\d{1,3})|(?:season|series)\s*(\d{1,2})\s*(?:episode|ep\.?)\s*(\d{1,3}))"""
     )
 
     fun bingeShowName(name: String): String? {
@@ -30,8 +30,8 @@ object ShowGuide {
     fun airingEpisode(name: String): String? {
         val body = bingeBody(name) ?: return null
         val match = episodeAt.find(body) ?: return null
-        val season = (match.groupValues[1].ifEmpty { match.groupValues[3] }).toIntOrNull() ?: return null
-        val number = (match.groupValues[2].ifEmpty { match.groupValues[4] }).toIntOrNull() ?: return null
+        val season = (match.groupValues[1].ifEmpty { match.groupValues[3] }.ifEmpty { match.groupValues[5] }).toIntOrNull() ?: return null
+        val number = (match.groupValues[2].ifEmpty { match.groupValues[4] }.ifEmpty { match.groupValues[6] }).toIntOrNull() ?: return null
         val rest = body.substring(match.range.last + 1)
             .replace(leadingBar, "")
             .replace(suffix, "")
@@ -59,6 +59,7 @@ object ShowGuide {
             val at = result.size
             result.add(channel to own)
             if (own.any { isEpisode(it.title) || isEpisode(it.guideTitle) }) continue
+            if (airingEpisode(channel.name) != null) continue
             val show = bingeShowName(channel.name) ?: continue
             val key = showKey(show)
             if (key.isEmpty()) continue
@@ -67,6 +68,7 @@ object ShowGuide {
                 if (saved.isNotEmpty()) result[at] = channel to saved
                 continue
             }
+            if (shows.size >= 24 && key !in shows) continue
             shows.putIfAbsent(key, show)
             pending.add(at)
         }

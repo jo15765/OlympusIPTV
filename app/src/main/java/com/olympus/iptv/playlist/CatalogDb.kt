@@ -455,7 +455,8 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         after: PageCursor?,
         hiddenChannels: Set<String> = emptySet(),
         hiddenCountries: Set<String> = emptySet(),
-        includeInternational: Boolean? = true
+        includeInternational: Boolean? = true,
+        keepEnded: Boolean = false
     ): VisiblePage = read {
         if (bucket == LIVE && categoryId == TwentyFourSeven.GROUP_ID) {
             return@read read247Page(
@@ -481,13 +482,15 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         val now = System.currentTimeMillis()
         val preWindow = now + NameStrip.PRE_EVENT_WINDOW_MS
         val postGraceCutoff = now - NameStrip.POST_EVENT_GRACE_MS
-        val liveFilterSql = if (bucket == LIVE) {
+        val liveFilterSql = if (bucket == LIVE && !keepEnded) {
             " AND UPPER(name) NOT LIKE '%: NO EVENT%' AND UPPER(name) NOT LIKE '%| NO EVENT%'" +
                 " AND ${liveEventWindowSql()}"
+        } else if (bucket == LIVE) {
+            " AND UPPER(name) NOT LIKE '%: NO EVENT%' AND UPPER(name) NOT LIKE '%| NO EVENT%'"
         } else {
             ""
         }
-        val liveFilterArgs = if (bucket == LIVE) {
+        val liveFilterArgs = if (bucket == LIVE && !keepEnded) {
             listOf(preWindow.toString(), postGraceCutoff.toString())
         } else {
             emptyList()
@@ -2482,7 +2485,15 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             WHERE playlist_id=? AND bucket=?
               AND UPPER(name) NOT LIKE '%: NO EVENT%'
               AND UPPER(name) NOT LIKE '%| NO EVENT%'
-              AND ${liveEventWindowSql()}
+              AND (
+                ${liveEventWindowSql()}
+                OR LOWER(IFNULL(group_title, '')) LIKE 'catch-up%'
+                OR LOWER(IFNULL(group_title, '')) LIKE 'catch up%'
+                OR LOWER(IFNULL(group_title, '')) LIKE 'catchup%'
+                OR LOWER(IFNULL(category_id, '')) LIKE 'catch-up%'
+                OR LOWER(IFNULL(category_id, '')) LIKE 'catch up%'
+                OR LOWER(IFNULL(category_id, '')) LIKE 'catchup%'
+              )
             """.trimIndent(),
             arrayOf(playlistId, LIVE, preWindow.toString(), postGraceCutoff.toString())
         ).use { cursor ->
@@ -2504,7 +2515,8 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     nowStartMs = cachedEpg?.second ?: 0L,
                     nowEndMs = cachedEpg?.third ?: 0L
                 )
-                if (!status.isVisibleAt(now)) continue
+                val catchupGroup = LiveGroupOrder.isCatchup(groupTitle) || LiveGroupOrder.isCatchup(categoryId)
+                if (!status.isVisibleAt(now) && !catchupGroup) continue
 
                 val key = categoryId?.takeIf { it.isNotBlank() } ?: groupTitle?.takeIf { it.isNotBlank() }
                 if (key != null) {

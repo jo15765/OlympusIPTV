@@ -71,7 +71,7 @@ class ProgramGuideAdapter(
 
     fun setViewportWidth(widthPx: Int): Boolean {
         if (widthPx <= 0) return false
-        val next = (widthPx / 3).coerceAtLeast(dp(148))
+        val next = (widthPx / 4).coerceAtLeast(dp(120))
         if (next == slotPx) return false
         slotPx = next
         blockCache.clear()
