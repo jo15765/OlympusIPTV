@@ -1858,13 +1858,9 @@ internal fun BrowseActivity.applyGuideColumns() {
         val phoneCards = touchPrimary && com.olympus.iptv.ui.DeviceForm.isCompact(this)
         val stacked = phoneCards && com.olympus.iptv.ui.DeviceForm.isPortrait(this)
         val phoneChrome = phoneCards
-        val titanRails = !phoneChrome && guideMenu == GuideMenu.CHANNELS
         val immersiveGuide = railBrowse() && live && guideMenu == GuideMenu.PROGRAMS
-        val showGroups = if (!phoneChrome && live && full) {
-            true
-        } else {
-            !immersiveGuide && (titanRails || !full || tablet)
-        }
+        val showGroups = !full || tablet
+        val titanRails = showGroups && !phoneChrome && guideMenu == GuideMenu.CHANNELS
         val showChannels = full
 
         val showPrograms = live && full && !phoneChrome

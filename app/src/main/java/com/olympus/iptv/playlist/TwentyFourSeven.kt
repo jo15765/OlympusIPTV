@@ -7,7 +7,7 @@ object TwentyFourSeven {
     const val GROUP_ID = "__247__"
     const val GROUP_NAME = "24/7 Channels"
 
-    private val tokenRegex = Regex("""(?<!\d)24\s*[/\-xX]\s*7(?!\d)""")
+    private val tokenRegex = Regex("""(?<!\d)24\s*[/\-xX／⁄\\]\s*7(?!\d)""")
     private val bracketedTokenRegex = Regex("""[\[\(\{]\s*24\s*[/\-xX]\s*7\s*[\]\)\}]""")
     private val leadingBracketRegex = Regex("""^(?:\[[^\]]*\]|\([^\)]*\)|\{[^\}]*\})\s*[:|\-–—/•★*·]*\s*""")
     private val leadingCountryOrTagRegex = Regex(

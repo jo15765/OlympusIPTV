@@ -10,13 +10,13 @@ object YtmApi {
     private const val HOLD_MS = 90_000L
     private val pages = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<MediaRow>>>()
 
-    fun home(): List<MediaRow> = page("home") { songs(browse("FEmusic_home")) }
+    fun home(): List<MediaRow> = page("home") { shelves(browse("FEmusic_home")) }
 
-    fun charts(): List<MediaRow> = page("charts") { songs(browse("FEmusic_charts")) }
+    fun charts(): List<MediaRow> = page("charts") { shelves(browse("FEmusic_charts")) }
 
-    fun explore(): List<MediaRow> = page("explore") { songs(browse("FEmusic_explore")) }
+    fun explore(): List<MediaRow> = page("explore") { shelves(browse("FEmusic_explore")) }
 
-    fun radio(): List<MediaRow> = page("radio") { songs(browse("FEmusic_moods_and_genres")) }
+    fun radio(): List<MediaRow> = page("radio") { shelves(browse("FEmusic_moods_and_genres")) }
 
     /** New releases. Explore and charts load together, so a thin explore page does not add a second wait. */
     fun newer(): List<MediaRow> = page("new") {
@@ -129,13 +129,70 @@ object YtmApi {
 
     private fun songs(root: JsonElement): List<MediaRow> {
         val rows = ArrayList<MediaRow>(80)
-        val seen = HashSet<String>()
-        walk(root, rows, seen)
+        walk(root, rows, HashSet(), 80)
         return rows
     }
 
-    private fun walk(element: JsonElement, rows: ArrayList<MediaRow>, seen: HashSet<String>) {
-        if (rows.size >= 80) return
+    /** Home, New, and Radio are shelves: a title, then the songs under it. */
+    private fun shelves(root: JsonElement): List<MediaRow> {
+        val rows = ArrayList<MediaRow>(80)
+        val seen = HashSet<String>()
+        collectShelves(root, rows, seen)
+        if (rows.none { it.kind == "ytm" }) return songs(root)
+        return rows
+    }
+
+    private fun collectShelves(element: JsonElement, rows: ArrayList<MediaRow>, seen: HashSet<String>) {
+        if (songCount(rows) >= 80) return
+        when {
+            element.isJsonObject -> {
+                val obj = element.asJsonObject
+                val carousel = childObject(obj, "musicCarouselShelfRenderer")
+                val list = if (carousel == null) childObject(obj, "musicShelfRenderer") else null
+                val shelf = carousel ?: list
+                if (shelf != null) {
+                    addShelf(shelf, carousel != null, rows, seen)
+                    return
+                }
+                for ((key, child) in obj.entrySet()) {
+                    if (child.isJsonPrimitive || key == "responseContext" || key == "thumbnail" || key == "thumbnails") continue
+                    collectShelves(child, rows, seen)
+                    if (songCount(rows) >= 80) return
+                }
+            }
+            element.isJsonArray -> {
+                for (child in element.asJsonArray) {
+                    collectShelves(child, rows, seen)
+                    if (songCount(rows) >= 80) return
+                }
+            }
+        }
+    }
+
+    private fun addShelf(shelf: JsonObject, carousel: Boolean, rows: ArrayList<MediaRow>, seen: HashSet<String>) {
+        val title = shelfTitle(shelf, carousel)
+        val headerAt = rows.size
+        if (title.isNotBlank()) rows.add(MediaRow("section:$title", title, "", "section"))
+        val before = songCount(rows)
+        val contents = shelf.get("contents") ?: shelf
+        walk(contents, rows, seen, before + 16)
+        if (songCount(rows) == before && headerAt < rows.size) rows.removeAt(headerAt)
+    }
+
+    private fun shelfTitle(shelf: JsonObject, carousel: Boolean): String {
+        if (carousel) {
+            val header = childObject(shelf, "header")
+            val basic = header?.let { childObject(it, "musicCarouselShelfBasicHeaderRenderer") }
+            val titled = textOf(basic?.get("title"))
+            if (!titled.isNullOrBlank()) return titled
+        }
+        return textOf(shelf.get("title")).orEmpty()
+    }
+
+    private fun songCount(rows: List<MediaRow>): Int = rows.count { it.kind == "ytm" }
+
+    private fun walk(element: JsonElement, rows: ArrayList<MediaRow>, seen: HashSet<String>, songCap: Int) {
+        if (songCount(rows) >= songCap || songCount(rows) >= 80) return
         when {
             element.isJsonObject -> {
                 val obj = element.asJsonObject
@@ -147,14 +204,14 @@ object YtmApi {
                 }
                 for ((key, child) in obj.entrySet()) {
                     if (child.isJsonPrimitive || key == "responseContext" || key == "thumbnail" || key == "thumbnails") continue
-                    walk(child, rows, seen)
-                    if (rows.size >= 80) return
+                    walk(child, rows, seen, songCap)
+                    if (songCount(rows) >= songCap || songCount(rows) >= 80) return
                 }
             }
             element.isJsonArray -> {
                 for (child in element.asJsonArray) {
-                    walk(child, rows, seen)
-                    if (rows.size >= 80) return
+                    walk(child, rows, seen, songCap)
+                    if (songCount(rows) >= songCap || songCount(rows) >= 80) return
                 }
             }
         }

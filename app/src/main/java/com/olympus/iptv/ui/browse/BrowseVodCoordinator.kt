@@ -1687,7 +1687,8 @@ internal fun BrowseActivity.render(restoreFocus: Boolean = false, reloadChannels
         val categories = when (section) {
             GuideSection.TV -> {
                 val listed = data.liveCategories.ifEmpty { heldLiveCategories }
-                if (data.liveCategories.isNotEmpty()) heldLiveCategories = data.liveCategories
+                    .filter { it.id == com.olympus.iptv.playlist.TwentyFourSeven.GROUP_ID || !com.olympus.iptv.playlist.TwentyFourSeven.mergesCategory(it.name) }
+                if (data.liveCategories.isNotEmpty()) heldLiveCategories = listed
                 val visible = withoutEmptyGroups(visibleGroups(listed, config))
                 val base = if (config.groupOrder.isNullOrEmpty()) LiveGroupOrder.arrange(visible) else visible
                 val withAll = if (base.none { it.id == PlaylistLoader.ALL_ID }) {
