@@ -6,8 +6,10 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import coil3.load
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -30,13 +32,26 @@ import kotlinx.coroutines.withContext
 class HubActivity : AppCompatActivity() {
     private lateinit var binding: ActivityHubBinding
     private val rows = HubAdapter { open(it) }
+    private val shelves = MusicShelfAdapter { openMusicCard(it) }
+    private val sportsPage = SportsPageAdapter(::openGame, ::followGame, ::seeDay)
+    private var slate = emptyList<SportsGame>()
+    private var sportsTool = "today"
+    private var sportsLeague: String? = null
+    private var seenDay: String? = null
+    private var heroInjuries = ""
+    private var injuryFor: String? = null
+    private val dayOf = HashMap<String, String>()
+    private var followedHold: Set<String>? = null
+    private val dayFormat = java.text.SimpleDateFormat("EEE d", java.util.Locale.US)
+    private val clockFormat = java.text.SimpleDateFormat("H:mm", java.util.Locale.US)
+    private val clockTick = Runnable { paintClock() }
     private val playlistId by lazy { intent.getStringExtra(EXTRA_PLAYLIST).orEmpty() }
     private val mode by lazy { intent.getStringExtra(EXTRA_MODE) ?: MODE_SPORTS }
     private val trail = ArrayList<Step>()
     private var pinJob: Job? = null
     private var loadJob: Job? = null
     private var ytm = false
-    private var league: League? = null
+    private var musicHome = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,8 +59,22 @@ class HubActivity : AppCompatActivity() {
         setContentView(binding.root)
         binding.hubList.layoutManager = LinearLayoutManager(this)
         binding.hubList.adapter = rows
+        binding.hubList.itemAnimator = null
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (mode == MODE_MUSIC && !musicHome) {
+                    val home = binding.hubChipRow.getChildAt(0)
+                    if (home != null) selectMusic(home)
+                    showMusicHome()
+                    return
+                }
+                if (mode == MODE_SPORTS && (seenDay != null || binding.hubList.adapter !== sportsPage)) {
+                    seenDay = null
+                    sportsTool = "today"
+                    paintSportsTools()
+                    paintSports()
+                    return
+                }
                 if (trail.size > 1 && mode != MODE_SOURCES && mode != MODE_SPORTS) {
                     trail.removeAt(trail.lastIndex)
                     showStep(trail.last())
@@ -69,6 +98,12 @@ class HubActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (mode == MODE_SOURCES) reload()
+        if (mode == MODE_SPORTS) paintClock()
+    }
+
+    override fun onPause() {
+        binding.hubClock.removeCallbacks(clockTick)
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -87,87 +122,318 @@ class HubActivity : AppCompatActivity() {
 
     private fun showLeagues() {
         binding.hubRoot.setBackgroundResource(R.drawable.bg_sports)
-        binding.hubRail.visibility = View.GONE
-        binding.hubTitle.visibility = View.VISIBLE
+        binding.hubRail.visibility = View.VISIBLE
+        val railWidth = (76 * resources.displayMetrics.density).toInt()
+        binding.hubRail.layoutParams = binding.hubRail.layoutParams.apply { width = railWidth }
+        binding.hubRailTitle.visibility = View.GONE
         binding.hubTitle.text = getString(R.string.sports_trak)
+        fillLeagueRail()
         binding.hubChips.visibility = View.VISIBLE
+        binding.hubClock.visibility = View.VISIBLE
+        binding.hubMoods.visibility = View.GONE
+        binding.hubNotice.visibility = View.GONE
+        binding.hubList.adapter = sportsPage
         val row = binding.hubChipRow
         row.removeAllViews()
-        row.addView(leagueChip(null))
-        for (item in LEAGUES) row.addView(leagueChip(item))
-        paintLeagueChips()
+        row.addView(toolChip("live", getString(R.string.sports_live_now)) { sportsTool = "live"; seenDay = null; paintSports() })
+        row.addView(toolChip("today", getString(R.string.sports_today)) { sportsTool = "today"; seenDay = null; paintSports() })
+        row.addView(toolChip("standings", getString(R.string.sports_standings)) { showStandings() })
+        row.addView(toolChip("teams", getString(R.string.sports_my_teams)) { sportsTool = "teams"; seenDay = null; paintSports() })
+        row.addView(toolChip("highlights", getString(R.string.sports_highlights)) { showHighlights() })
+        row.addView(toolChip("networks", getString(R.string.sports_networks)) { showNetworks() })
+        val redZone = toolChip("redzone", getString(R.string.sports_redzone)) { openRedZone() }
+        redZone.setBackgroundResource(R.drawable.bg_red_chip)
+        redZone.setTextColor(getColor(R.color.text_primary))
+        row.addView(redZone)
+        paintSportsTools()
+        paintClock()
         loadSports()
-        row.getChildAt(0)?.requestFocus()
+        row.getChildAt(1)?.requestFocus()
     }
 
-    private fun leagueChip(item: League?): TextView {
-        val label = item?.short ?: getString(R.string.sports_all)
+    private fun fillLeagueRail() {
+        val column = binding.hubRailColumn
+        while (column.childCount > 1) column.removeViewAt(column.childCount - 1)
+        column.addView(leagueButton(null))
+        for (item in LEAGUES) column.addView(leagueButton(item))
+        paintLeagueRail()
+    }
+
+    private fun leagueButton(item: League?): ImageView {
+        val density = resources.displayMetrics.density
+        val size = (44 * density).toInt()
+        val gap = (8 * density).toInt()
+        return ImageView(this).apply {
+            tag = item?.league ?: ALL_ID
+            contentDescription = item?.label ?: getString(R.string.sports_all)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, size).apply {
+                bottomMargin = gap
+            }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(gap, gap, gap, gap)
+            setBackgroundResource(R.drawable.bg_hub_card)
+            isFocusable = true
+            isClickable = true
+            if (item == null) {
+                setImageResource(R.drawable.ic_nav_sports)
+            } else {
+                load(item.logo)
+            }
+            setOnClickListener {
+                sportsLeague = item?.league
+                seenDay = null
+                sportsTool = "today"
+                binding.hubTitle.text = item?.label ?: getString(R.string.sports_trak)
+                paintLeagueRail()
+                paintSportsTools("today")
+                if (binding.hubList.adapter !== sportsPage) {
+                    binding.hubList.adapter = sportsPage
+                }
+                paintSports()
+            }
+        }
+    }
+
+    private fun paintLeagueRail() {
+        val selected = sportsLeague ?: ALL_ID
+        val column = binding.hubRailColumn
+        for (index in 1 until column.childCount) {
+            column.getChildAt(index).isSelected = column.getChildAt(index).tag == selected
+        }
+    }
+
+    private fun chosenLeague(): League =
+        LEAGUES.firstOrNull { it.league == sportsLeague } ?: LEAGUES.first { it.league == "nfl" }
+
+    private fun toolChip(id: String, label: String, onClick: () -> Unit): TextView {
         return chip(label) {
-            league = item
-            paintLeagueChips()
-            loadSports()
-        }.apply { tag = item?.id ?: ALL_ID }
+            paintSportsTools(id)
+            onClick()
+        }.apply { tag = id }
     }
 
-    private fun paintLeagueChips() {
+    private fun paintSportsTools(selected: String = sportsTool) {
         val row = binding.hubChipRow
-        val selected = league?.id ?: ALL_ID
         for (index in 0 until row.childCount) {
             val chip = row.getChildAt(index) as TextView
+            if (chip.tag == "redzone") continue
             val on = chip.tag == selected
             chip.isSelected = on
             chip.setTextColor(getColor(if (on) R.color.accent else R.color.text_primary))
         }
     }
 
+    private fun paintClock() {
+        binding.hubClock.text = clockFormat.format(java.util.Date())
+        binding.hubClock.removeCallbacks(clockTick)
+        binding.hubClock.postDelayed(clockTick, 30_000L)
+    }
+
     private fun loadSports() {
         binding.hubStatus.text = getString(R.string.sports_loading)
-        val picked = league
-        load {
-            val raw = if (picked == null) {
-                SportsApi.boards(LEAGUES.map { Triple(it.sport, it.league, it.short) })
-            } else {
-                SportsApi.scoreboard(picked.sport, picked.league)
+        loadJob?.cancel()
+        loadJob = lifecycleScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    SportsApi.slate(LEAGUES.map { Triple(it.sport, it.league, it.short) })
+                }
             }
-            sportsBoard(raw)
+            if (result.isFailure) {
+                binding.hubStatus.text = result.exceptionOrNull()?.message ?: getString(R.string.sports_none)
+                sportsPage.submit(null, "", emptyList())
+                return@launch
+            }
+            slate = result.getOrDefault(emptyList())
+            stampDays(slate)
+            heroInjuries = ""
+            injuryFor = null
+            paintSports()
+            val hero = slate.firstOrNull { it.state == "in" } ?: slate.firstOrNull { it.state == "pre" }
+            if (hero != null) {
+                val heroId = hero.id
+                val note = runCatching { withContext(Dispatchers.IO) { SportsApi.injuries(hero) } }.getOrDefault("")
+                if (note.isNotBlank() && injuryFor == null) {
+                    heroInjuries = note
+                    injuryFor = heroId
+                    paintSports()
+                }
+            }
         }
     }
 
-    private fun sportsBoard(rows: List<MediaRow>): List<MediaRow> {
-        val live = ArrayList<MediaRow>()
-        val upcoming = ArrayList<MediaRow>()
-        val done = ArrayList<MediaRow>()
-        for (row in rows) {
-            when (row.kind) {
-                "in" -> live.add(row)
-                "pre" -> upcoming.add(row)
-                else -> done.add(row)
+    private fun paintSports() {
+        binding.hubList.adapter = sportsPage
+        val games = filteredGames()
+        if (games.isEmpty()) {
+            sportsPage.submit(null, "", emptyList())
+            binding.hubStatus.text = if (sportsTool == "teams") getString(R.string.sports_follow_empty) else getString(R.string.sports_none)
+            return
+        }
+        binding.hubStatus.text = ""
+        val day = seenDay
+        if (day != null) {
+            val picked = games.filter { dayLabel(it) == day }
+            sportsPage.submit(null, "", listOf(SportsPageAdapter.Day(day, picked)))
+            return
+        }
+        val hero = games.firstOrNull { it.state == "in" } ?: games.firstOrNull { it.state == "pre" } ?: games.first()
+        val rest = games.filter { it.id != hero.id }
+        val groups = LinkedHashMap<String, ArrayList<SportsGame>>()
+        for (game in rest) {
+            groups.getOrPut(dayLabel(game)) { ArrayList() }.add(game)
+        }
+        val note = if (hero.id == injuryFor) heroInjuries else ""
+        sportsPage.submit(hero, note, groups.map { SportsPageAdapter.Day(it.key, it.value) })
+    }
+
+    private fun stampDays(games: List<SportsGame>) {
+        dayOf.clear()
+        if (games.isEmpty()) return
+        val now = java.util.Calendar.getInstance()
+        val tomorrow = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, 1) }
+        val todayYear = now.get(java.util.Calendar.YEAR)
+        val todayDay = now.get(java.util.Calendar.DAY_OF_YEAR)
+        val tomorrowYear = tomorrow.get(java.util.Calendar.YEAR)
+        val tomorrowDay = tomorrow.get(java.util.Calendar.DAY_OF_YEAR)
+        val later = getString(R.string.sports_later)
+        val next = getString(R.string.sports_tomorrow)
+        val todayName = getString(R.string.sports_today)
+        val day = java.util.Calendar.getInstance()
+        for (game in games) {
+            if (game.startMs <= 0L) {
+                dayOf[game.id] = game.status.ifBlank { todayName }
+                continue
+            }
+            day.timeInMillis = game.startMs
+            val year = day.get(java.util.Calendar.YEAR)
+            val dayOfYear = day.get(java.util.Calendar.DAY_OF_YEAR)
+            dayOf[game.id] = when {
+                year == todayYear && dayOfYear == todayDay -> later
+                year == tomorrowYear && dayOfYear == tomorrowDay -> next
+                else -> dayFormat.format(day.time)
             }
         }
-        val out = ArrayList<MediaRow>(rows.size + 3)
-        fun add(id: String, label: String, items: List<MediaRow>) {
-            if (items.isEmpty()) return
-            out.add(MediaRow(id, "$label  ${items.size}", "", "section"))
-            out.addAll(items)
+    }
+
+    private fun filteredGames(): List<SportsGame> {
+        val followed = followedTeams()
+        val league = sportsLeague
+        return slate.filter { game ->
+            if (league != null && game.league != league) return@filter false
+            when (sportsTool) {
+                "live" -> game.state == "in"
+                "teams" -> game.away.name in followed || game.home.name in followed ||
+                    game.away.short in followed || game.home.short in followed
+                else -> true
+            }
         }
-        add("live", "Live", live)
-        add("upcoming", "Upcoming", upcoming)
-        add("final", "Final", done)
-        return out
+    }
+
+    private fun dayLabel(game: SportsGame): String = dayOf[game.id] ?: getString(R.string.sports_today)
+
+    private fun seeDay(label: String) {
+        seenDay = label
+        paintSports()
+    }
+
+    private fun followGame(game: SportsGame) {
+        val prefs = getSharedPreferences("sports-follow", MODE_PRIVATE)
+        val names = prefs.getStringSet("teams", emptySet()).orEmpty().toMutableSet()
+        val team = game.home.short
+        if (team in names) names.remove(team) else names.add(team)
+        prefs.edit().putStringSet("teams", names).apply()
+        followedHold = names
+        binding.hubStatus.text = getString(R.string.sports_follow_added, names.joinToString(", ").ifBlank { team })
+    }
+
+    private fun followedTeams(): Set<String> {
+        followedHold?.let { return it }
+        val names = getSharedPreferences("sports-follow", MODE_PRIVATE).getStringSet("teams", emptySet()).orEmpty()
+        followedHold = names
+        return names
+    }
+
+    private fun showStandings() {
+        sportsTool = "standings"
+        val league = chosenLeague()
+        val sport = league.sport
+        val code = league.league
+        binding.hubList.adapter = rows
+        binding.hubStatus.text = getString(R.string.sports_loading)
+        load { SportsApi.standings(sport, code) }
+    }
+
+    private fun showHighlights() {
+        sportsTool = "highlights"
+        val league = chosenLeague()
+        val sport = league.sport
+        val code = league.league
+        binding.hubList.adapter = rows
+        binding.hubStatus.text = getString(R.string.sports_loading)
+        load { SportsApi.news(sport, code) }
+    }
+
+    private fun showNetworks() {
+        sportsTool = "networks"
+        binding.hubList.adapter = rows
+        binding.hubStatus.text = getString(R.string.sports_loading)
+        load {
+            if (playlistId.isBlank()) return@load emptyList()
+            val db = (application as OlympusIptvApp).catalogDb
+            val names = listOf("ESPN", "MSG", "TNT", "TBS", "FS1", "NBC Sports", "ABC", "CBS", "FOX", "NFL Network", "NBA TV", "NHL Network")
+            val parts = names.map { name ->
+                java.util.concurrent.CompletableFuture.supplyAsync {
+                    runCatching { db.searchChannels(playlistId, CatalogDb.LIVE, name, 4) }.getOrDefault(emptyList())
+                        .filter { it.streamUrl.isNotBlank() && it.name.contains(name, ignoreCase = true) }
+                        .map { MediaRow(it.id, it.name, name, "network", it.streamUrl) }
+                }
+            }
+            val seen = HashSet<String>()
+            val rows = ArrayList<MediaRow>()
+            for (part in parts) {
+                for (row in part.get()) {
+                    if (seen.add(row.id)) rows.add(row)
+                }
+            }
+            rows
+        }
+    }
+
+    private fun openRedZone() {
+        if (playlistId.isBlank()) {
+            binding.hubStatus.text = getString(R.string.sports_no_redzone)
+            return
+        }
+        lifecycleScope.launch {
+            val match = withContext(Dispatchers.IO) {
+                val db = (application as OlympusIptvApp).catalogDb
+                runCatching { db.searchChannels(playlistId, CatalogDb.LIVE, "RedZone", 8) }.getOrDefault(emptyList())
+                    .firstOrNull { it.name.contains("redzone", ignoreCase = true) && it.streamUrl.isNotBlank() }
+            }
+            if (match == null) binding.hubStatus.text = getString(R.string.sports_no_redzone)
+            else play(match.name, match.streamUrl, false)
+        }
+    }
+
+    private fun openGame(game: SportsGame) {
+        watch(MediaRow(game.id, game.away.short, game.broadcast, game.state, "${game.away.short}|${game.home.short}"))
     }
 
     private fun openMusic() {
         ytm = true
+        binding.hubRoot.setBackgroundColor(getColor(R.color.black))
         binding.hubRail.visibility = View.GONE
-        binding.hubTitle.visibility = View.VISIBLE
         binding.hubTitle.text = getString(R.string.music_v)
+        binding.hubTitle.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_nav_music, 0, 0, 0)
         binding.hubChips.visibility = View.VISIBLE
+        binding.hubClock.visibility = View.GONE
+        binding.hubList.adapter = shelves
         val row = binding.hubChipRow
         row.removeAllViews()
         row.gravity = android.view.Gravity.CENTER_VERTICAL
         row.addView(musicChip(getString(R.string.music_home)) { showMusicHome() })
-        row.addView(musicChip(getString(R.string.music_new)) { loadYtm { YtmApi.newer() } })
-        row.addView(musicChip(getString(R.string.music_radio)) { loadYtm { YtmApi.radio() } })
+        row.addView(musicChip(getString(R.string.music_new)) { showMusicFace { YtmApi.newFace() } })
+        row.addView(musicChip(getString(R.string.music_radio)) { showMusicFace { YtmApi.radioFace() } })
         row.addView(musicChip(getString(R.string.music_library)) { showMusicLibrary() })
         row.addView(musicChip(getString(R.string.search)) { showMusicSearch() })
         row.addView(chip(getString(R.string.nav_settings)) {
@@ -198,13 +464,67 @@ class HubActivity : AppCompatActivity() {
 
     private fun showMusicHome() {
         ytm = true
+        musicHome = true
         binding.hubActions.removeAllViews()
-        loadYtm { YtmApi.home() }
+        binding.hubNotice.visibility = View.VISIBLE
+        binding.hubNotice.text = getString(R.string.music_picks_note)
+        showMusicFace(showMoods = true) { YtmApi.homeFace() }
+    }
+
+    private fun showMusicFace(showMoods: Boolean = false, block: () -> MusicFace) {
+        ytm = true
+        binding.hubList.adapter = shelves
+        if (!showMoods) {
+            binding.hubMoods.visibility = View.GONE
+            binding.hubNotice.visibility = View.GONE
+        }
+        binding.hubStatus.text = getString(R.string.music_youtube)
+        loadJob?.cancel()
+        loadJob = lifecycleScope.launch {
+            val result = runCatching { withContext(Dispatchers.IO) { block() } }
+            if (result.isFailure) {
+                binding.hubStatus.text = result.exceptionOrNull()?.message ?: getString(R.string.music_none)
+                shelves.submit(emptyList())
+                return@launch
+            }
+            val face = result.getOrDefault(MusicFace())
+            if (showMoods) showMoods(face.moods)
+            shelves.submit(face.shelves)
+            binding.hubStatus.text = if (face.shelves.isEmpty()) getString(R.string.music_none) else ""
+        }
+    }
+
+    private fun showMoods(moods: List<MusicCard>) {
+        val row = binding.hubMoodRow
+        row.removeAllViews()
+        binding.hubMoods.visibility = if (moods.isEmpty()) View.GONE else View.VISIBLE
+        for (mood in moods) {
+            row.addView(chip(mood.title) {
+                musicHome = false
+                binding.hubNotice.visibility = View.GONE
+                showMusicFace { YtmApi.openFace(mood.browseId, mood.params) }
+            })
+        }
+    }
+
+    private fun openMusicCard(card: MusicCard) {
+        if (card.videoId.length == 11) {
+            playYtm(MediaRow(card.videoId, card.title, card.subtitle, "ytm"))
+            return
+        }
+        if (card.browseId.isBlank()) return
+        musicHome = false
+        binding.hubNotice.visibility = View.GONE
+        binding.hubMoods.visibility = View.GONE
+        showMusicFace { YtmApi.openFace(card.browseId, card.params) }
     }
 
     private fun showMusicLibrary() {
         val link = SourcesStore.read(this).music
         binding.hubActions.removeAllViews()
+        binding.hubMoods.visibility = View.GONE
+        binding.hubNotice.visibility = View.GONE
+        binding.hubList.adapter = rows
         if (link == null || link.url.isBlank()) {
             ytm = true
             rows.submit(emptyList())
@@ -228,14 +548,17 @@ class HubActivity : AppCompatActivity() {
                 imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
                 setOnEditorActionListener { _, _, _ ->
                     val query = text?.toString().orEmpty()
-                    if (query.isNotBlank()) loadYtm { YtmApi.search(query) }
+                    if (query.isNotBlank()) showMusicFace { YtmApi.searchFace(query) }
                     true
                 }
             }
             binding.hubActions.addView(field)
             field.requestFocus()
         }
-        rows.submit(emptyList())
+        binding.hubMoods.visibility = View.GONE
+        binding.hubNotice.visibility = View.GONE
+        binding.hubList.adapter = shelves
+        shelves.submit(emptyList())
         binding.hubStatus.text = ""
     }
 
@@ -437,7 +760,12 @@ class HubActivity : AppCompatActivity() {
     private fun open(row: MediaRow) {
         if (row.kind == "section") return
         when (mode) {
-            MODE_SPORTS -> watch(row)
+            MODE_SPORTS -> when (row.kind) {
+                "news" -> binding.hubStatus.text = row.detail
+                "section", "standing" -> Unit
+                "network" -> play(row.title, row.playUrl, false)
+                else -> watch(row)
+            }
             MODE_SOURCES -> openSource(row)
             MODE_REQUEST -> request(row)
             MODE_MUSIC -> if (ytm && row.kind == "ytm") playYtm(row) else openLibrary(row, "")
@@ -625,20 +953,20 @@ class HubActivity : AppCompatActivity() {
         private const val ALL_ID = "all"
 
         private val LEAGUES = listOf(
-            League("nhl", "NHL", "NHL", "hockey", "nhl"),
-            League("nfl", "NFL", "NFL", "football", "nfl"),
-            League("cfl", "CFL", "CFL", "football", "cfl"),
-            League("nba", "NBA", "NBA", "basketball", "nba"),
-            League("mlb", "MLB", "MLB", "baseball", "mlb"),
-            League("ncaaf", "NCAAF", "College Football", "football", "college-football"),
-            League("wnba", "WNBA", "WNBA", "basketball", "wnba"),
-            League("mls", "MLS", "MLS", "soccer", "usa.1"),
-            League("eng.1", "EPL", "Premier League", "soccer", "eng.1"),
-            League("uefa.champions", "UCL", "Champions League", "soccer", "uefa.champions"),
-            League("esp.1", "LaLiga", "LaLiga", "soccer", "esp.1"),
-            League("ger.1", "BUN", "Bundesliga", "soccer", "ger.1"),
-            League("ita.1", "SA", "Serie A", "soccer", "ita.1"),
-            League("fra.1", "L1", "Ligue 1", "soccer", "fra.1")
+            League("nhl", "NHL", "NHL", "hockey", "nhl", "https://a.espncdn.com/i/teamlogos/leagues/500/nhl.png"),
+            League("nfl", "NFL", "NFL", "football", "nfl", "https://a.espncdn.com/i/teamlogos/leagues/500/nfl.png"),
+            League("cfl", "CFL", "CFL", "football", "cfl", "https://a.espncdn.com/i/teamlogos/leagues/500/cfl.png"),
+            League("nba", "NBA", "NBA", "basketball", "nba", "https://a.espncdn.com/i/teamlogos/leagues/500/nba.png"),
+            League("mlb", "MLB", "MLB", "baseball", "mlb", "https://a.espncdn.com/i/teamlogos/leagues/500/mlb.png"),
+            League("ncaaf", "NCAAF", "College Football", "football", "college-football", "https://a.espncdn.com/i/teamlogos/leagues/500/ncaa.png"),
+            League("wnba", "WNBA", "WNBA", "basketball", "wnba", "https://a.espncdn.com/i/teamlogos/leagues/500/wnba.png"),
+            League("mls", "MLS", "MLS", "soccer", "usa.1", "https://a.espncdn.com/i/teamlogos/leagues/500/mls.png"),
+            League("eng.1", "EPL", "Premier League", "soccer", "eng.1", "https://a.espncdn.com/i/teamlogos/leagues/500/eng.1.png"),
+            League("uefa.champions", "UCL", "Champions League", "soccer", "uefa.champions", "https://a.espncdn.com/i/teamlogos/leagues/500/uefa.champions.png"),
+            League("esp.1", "LaLiga", "LaLiga", "soccer", "esp.1", "https://a.espncdn.com/i/teamlogos/leagues/500/esp.1.png"),
+            League("ger.1", "BUN", "Bundesliga", "soccer", "ger.1", "https://a.espncdn.com/i/teamlogos/leagues/500/ger.1.png"),
+            League("ita.1", "SA", "Serie A", "soccer", "ita.1", "https://a.espncdn.com/i/teamlogos/leagues/500/ita.1.png"),
+            League("fra.1", "L1", "Ligue 1", "soccer", "fra.1", "https://a.espncdn.com/i/teamlogos/leagues/500/fra.1.png")
         )
 
         fun intent(context: Context, mode: String, playlistId: String?, serverId: String? = null): Intent =
@@ -647,6 +975,6 @@ class HubActivity : AppCompatActivity() {
                 .putExtra(EXTRA_PLAYLIST, playlistId)
                 .putExtra(EXTRA_SERVER, serverId)
 
-        private data class League(val id: String, val short: String, val label: String, val sport: String, val league: String)
+        private data class League(val id: String, val short: String, val label: String, val sport: String, val league: String, val logo: String)
     }
 }

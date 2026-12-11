@@ -4,11 +4,30 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
+data class MusicCard(
+    val title: String,
+    val subtitle: String,
+    val art: String,
+    val videoId: String = "",
+    val browseId: String = "",
+    val params: String = ""
+)
+
+data class MusicShelf(val title: String, val cards: List<MusicCard>)
+
+data class MusicFace(
+    val moods: List<MusicCard> = emptyList(),
+    val shelves: List<MusicShelf> = emptyList()
+)
+
 object YtmApi {
     private const val VERSION = "1.20251201.01.00"
     private const val AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
+    private val wideArt = Regex("=w\\d+-h\\d+")
+    private val smallArt = Regex("=s\\d+")
     private const val HOLD_MS = 90_000L
     private val pages = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<MediaRow>>>()
+    private val faces = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, MusicFace>>()
 
     fun home(): List<MediaRow> = page("home") { shelves(browse("FEmusic_home")) }
 
@@ -34,6 +53,65 @@ object YtmApi {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
         return page("search:$trimmed") { songs(post("search", """{"query":${json(trimmed)}}""")) }
+    }
+
+    fun homeFace(): MusicFace = remember("face-home") {
+        val home = java.util.concurrent.CompletableFuture.supplyAsync { browse("FEmusic_home") }
+        val moodPage = java.util.concurrent.CompletableFuture.supplyAsync {
+            runCatching { browse("FEmusic_moods_and_genres") }.getOrNull()
+        }
+        val root = home.get()
+        val moods = moodPage.get()?.let { moodButtons(it) }.orEmpty().ifEmpty { moodButtons(root) }
+        MusicFace(moods.take(16), shelvesOf(root))
+    }
+
+    fun newFace(): MusicFace = remember("face-new") {
+        val explore = java.util.concurrent.CompletableFuture.supplyAsync {
+            runCatching { shelvesOf(browse("FEmusic_explore")) }.getOrDefault(emptyList())
+        }
+        val charts = java.util.concurrent.CompletableFuture.supplyAsync {
+            runCatching { shelvesOf(browse("FEmusic_charts")) }.getOrDefault(emptyList())
+        }
+        val first = explore.get()
+        MusicFace(shelves = if (first.isNotEmpty()) first else charts.get())
+    }
+
+    fun radioFace(): MusicFace = remember("face-radio") {
+        MusicFace(shelves = shelvesOf(browse("FEmusic_moods_and_genres")))
+    }
+
+    fun openFace(id: String, params: String): MusicFace = remember("face:$id:$params") {
+        val extra = if (params.isBlank()) {
+            """{"browseId":${json(id)}}"""
+        } else {
+            """{"browseId":${json(id)},"params":${json(params)}}"""
+        }
+        faced(post("browse", extra))
+    }
+
+    fun searchFace(query: String): MusicFace {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return MusicFace()
+        return remember("face-search:$trimmed") { faced(post("search", """{"query":${json(trimmed)}}""")) }
+    }
+
+    private fun remember(key: String, fetch: () -> MusicFace): MusicFace {
+        val now = System.currentTimeMillis()
+        val hit = faces[key]
+        if (hit != null && now - hit.first < HOLD_MS) return hit.second
+        val face = fetch()
+        if (face.shelves.isNotEmpty() || face.moods.isNotEmpty()) {
+            if (faces.size > 16) faces.clear()
+            faces[key] = System.currentTimeMillis() to face
+        }
+        return face
+    }
+
+    private fun faced(root: JsonElement): MusicFace {
+        val shelves = shelvesOf(root)
+        if (shelves.isNotEmpty()) return MusicFace(shelves = shelves)
+        val tracks = tracksOf(root)
+        return if (tracks.isEmpty()) MusicFace() else MusicFace(shelves = listOf(MusicShelf("", tracks)))
     }
 
     private fun page(key: String, fetch: () -> List<MediaRow>): List<MediaRow> {
@@ -129,7 +207,7 @@ object YtmApi {
 
     private fun songs(root: JsonElement): List<MediaRow> {
         val rows = ArrayList<MediaRow>(80)
-        walk(root, rows, HashSet(), 80)
+        walk(root, rows, HashSet(), IntArray(1), 80)
         return rows
     }
 
@@ -137,13 +215,14 @@ object YtmApi {
     private fun shelves(root: JsonElement): List<MediaRow> {
         val rows = ArrayList<MediaRow>(80)
         val seen = HashSet<String>()
-        collectShelves(root, rows, seen)
-        if (rows.none { it.kind == "ytm" }) return songs(root)
+        val songs = IntArray(1)
+        collectShelves(root, rows, seen, songs)
+        if (songs[0] == 0) return this.songs(root)
         return rows
     }
 
-    private fun collectShelves(element: JsonElement, rows: ArrayList<MediaRow>, seen: HashSet<String>) {
-        if (songCount(rows) >= 80) return
+    private fun collectShelves(element: JsonElement, rows: ArrayList<MediaRow>, seen: HashSet<String>, songs: IntArray) {
+        if (songs[0] >= 80) return
         when {
             element.isJsonObject -> {
                 val obj = element.asJsonObject
@@ -151,32 +230,220 @@ object YtmApi {
                 val list = if (carousel == null) childObject(obj, "musicShelfRenderer") else null
                 val shelf = carousel ?: list
                 if (shelf != null) {
-                    addShelf(shelf, carousel != null, rows, seen)
+                    addShelf(shelf, carousel != null, rows, seen, songs)
                     return
                 }
                 for ((key, child) in obj.entrySet()) {
-                    if (child.isJsonPrimitive || key == "responseContext" || key == "thumbnail" || key == "thumbnails") continue
-                    collectShelves(child, rows, seen)
-                    if (songCount(rows) >= 80) return
+                    if (child.isJsonPrimitive || noise(key)) continue
+                    collectShelves(child, rows, seen, songs)
+                    if (songs[0] >= 80) return
                 }
             }
             element.isJsonArray -> {
                 for (child in element.asJsonArray) {
-                    collectShelves(child, rows, seen)
-                    if (songCount(rows) >= 80) return
+                    collectShelves(child, rows, seen, songs)
+                    if (songs[0] >= 80) return
                 }
             }
         }
     }
 
-    private fun addShelf(shelf: JsonObject, carousel: Boolean, rows: ArrayList<MediaRow>, seen: HashSet<String>) {
+    private fun addShelf(shelf: JsonObject, carousel: Boolean, rows: ArrayList<MediaRow>, seen: HashSet<String>, songs: IntArray) {
         val title = shelfTitle(shelf, carousel)
         val headerAt = rows.size
         if (title.isNotBlank()) rows.add(MediaRow("section:$title", title, "", "section"))
-        val before = songCount(rows)
+        val before = songs[0]
         val contents = shelf.get("contents") ?: shelf
-        walk(contents, rows, seen, before + 16)
-        if (songCount(rows) == before && headerAt < rows.size) rows.removeAt(headerAt)
+        walk(contents, rows, seen, songs, before + 16)
+        if (songs[0] == before && headerAt < rows.size) rows.removeAt(headerAt)
+    }
+
+    private fun noise(key: String): Boolean =
+        key == "responseContext" || key == "thumbnail" || key == "thumbnails" ||
+            key == "trackingParams" || key == "playbackTracking" || key == "accessibility" || key == "menu"
+
+    private fun shelvesOf(root: JsonElement): List<MusicShelf> {
+        val out = ArrayList<MusicShelf>()
+        collectFace(root, out)
+        return out.filter { it.cards.isNotEmpty() }.take(12)
+    }
+
+    private fun collectFace(element: JsonElement, out: ArrayList<MusicShelf>) {
+        if (out.size >= 12) return
+        when {
+            element.isJsonObject -> {
+                val obj = element.asJsonObject
+                val carousel = childObject(obj, "musicCarouselShelfRenderer")
+                val list = if (carousel == null) childObject(obj, "musicShelfRenderer") else null
+                val shelf = carousel ?: list
+                if (shelf != null) {
+                    val cards = cardsOf(shelf.get("contents"))
+                    if (cards.isNotEmpty()) out.add(MusicShelf(shelfTitle(shelf, carousel != null), cards.take(18)))
+                    return
+                }
+                for ((key, child) in obj.entrySet()) {
+                    if (child.isJsonPrimitive || noise(key)) continue
+                    collectFace(child, out)
+                    if (out.size >= 12) return
+                }
+            }
+            element.isJsonArray -> {
+                for (child in element.asJsonArray) {
+                    collectFace(child, out)
+                    if (out.size >= 12) return
+                }
+            }
+        }
+    }
+
+    private fun cardsOf(contents: JsonElement?): List<MusicCard> {
+        if (contents == null || !contents.isJsonArray) return emptyList()
+        val cards = ArrayList<MusicCard>()
+        val seen = HashSet<String>()
+        for (child in contents.asJsonArray) {
+            if (!child.isJsonObject) continue
+            val obj = child.asJsonObject
+            val item = childObject(obj, "musicTwoRowItemRenderer")
+                ?: childObject(obj, "musicResponsiveListItemRenderer")
+                ?: continue
+            val card = cardOf(item) ?: continue
+            val key = card.videoId.ifBlank { card.browseId + card.title }
+            if (key.isNotBlank() && seen.add(key)) cards.add(card)
+        }
+        return cards
+    }
+
+    private fun tracksOf(root: JsonElement): List<MusicCard> {
+        val cards = ArrayList<MusicCard>()
+        val seen = HashSet<String>()
+        fun walk(element: JsonElement) {
+            if (cards.size >= 40) return
+            when {
+                element.isJsonObject -> {
+                    val obj = element.asJsonObject
+                    val item = childObject(obj, "musicResponsiveListItemRenderer")
+                        ?: childObject(obj, "musicTwoRowItemRenderer")
+                    if (item != null) {
+                        val card = cardOf(item)
+                        if (card != null && card.videoId.length == 11 && seen.add(card.videoId)) cards.add(card)
+                        return
+                    }
+                    for ((key, child) in obj.entrySet()) {
+                        if (child.isJsonPrimitive || noise(key)) continue
+                        walk(child)
+                        if (cards.size >= 40) return
+                    }
+                }
+                element.isJsonArray -> {
+                    for (child in element.asJsonArray) {
+                        walk(child)
+                        if (cards.size >= 40) return
+                    }
+                }
+            }
+        }
+        walk(root)
+        return cards
+    }
+
+    private fun cardOf(item: JsonObject): MusicCard? {
+        val title = titleOf(item)?.trim().orEmpty()
+        if (title.length < 2) return null
+        val browse = browseOf(item)
+        val video = videoId(item).orEmpty()
+        if (video.isEmpty() && browse.first.isEmpty()) return null
+        return MusicCard(title, artistOf(item), artOf(item), video, browse.first, browse.second)
+    }
+
+    private fun moodButtons(root: JsonElement): List<MusicCard> {
+        val moods = ArrayList<MusicCard>()
+        val seen = HashSet<String>()
+        fun walk(element: JsonElement) {
+            if (moods.size >= 18) return
+            when {
+                element.isJsonObject -> {
+                    val obj = element.asJsonObject
+                    val button = childObject(obj, "musicNavigationButtonRenderer")
+                    if (button != null) {
+                        val endpoint = childObject(button, "clickCommand")?.let { childObject(it, "browseEndpoint") }
+                        val id = endpoint?.get("browseId")?.asString.orEmpty()
+                        val title = textOf(button.get("buttonText")).orEmpty()
+                        if (id.isNotBlank() && title.isNotBlank() && seen.add(id)) {
+                            moods.add(MusicCard(title, "", "", "", id, endpoint?.get("params")?.asString.orEmpty()))
+                        }
+                        return
+                    }
+                    for ((key, child) in obj.entrySet()) {
+                        if (child.isJsonPrimitive || noise(key)) continue
+                        walk(child)
+                        if (moods.size >= 18) return
+                    }
+                }
+                element.isJsonArray -> {
+                    for (child in element.asJsonArray) {
+                        walk(child)
+                        if (moods.size >= 18) return
+                    }
+                }
+            }
+        }
+        walk(root)
+        return moods
+    }
+
+    private fun browseOf(obj: JsonObject): Pair<String, String> {
+        val browse = childObject(obj, "navigationEndpoint")?.let { childObject(it, "browseEndpoint") }
+            ?: childObject(obj, "browseEndpoint")
+            ?: return "" to ""
+        return browse.get("browseId")?.asString.orEmpty() to browse.get("params")?.asString.orEmpty()
+    }
+
+    private fun artOf(obj: JsonObject): String {
+        val found = ArrayList<Pair<Int, String>>()
+        for (name in listOf("thumbnailRenderer", "thumbnail", "thumbnails")) {
+            val node = obj.get(name) ?: continue
+            collectThumbs(node, found, 0)
+        }
+        val best = found.map { it.first to artUrl(it.second) }
+            .filter { it.second.startsWith("https://") }
+            .maxByOrNull { it.first }
+            ?.second
+        if (!best.isNullOrBlank()) return best
+        val video = videoId(obj)
+        return if (video != null) "https://i.ytimg.com/vi/$video/hqdefault.jpg" else ""
+    }
+
+    private fun artUrl(raw: String): String {
+        val url = raw.trim().let { if (it.startsWith("//")) "https:$it" else it }
+        return url.replace(wideArt, "=w544-h544").replace(smallArt, "=s544")
+    }
+
+    private fun collectThumbs(element: JsonElement, out: ArrayList<Pair<Int, String>>, depth: Int) {
+        if (depth > 8) return
+        when {
+            element.isJsonObject -> {
+                val obj = element.asJsonObject
+                val url = obj.get("url")?.takeIf { it.isJsonPrimitive }?.asString
+                if (!url.isNullOrBlank()) out.add(thumbWidth(obj) to url)
+                for ((_, child) in obj.entrySet()) {
+                    if (!child.isJsonPrimitive) collectThumbs(child, out, depth + 1)
+                }
+            }
+            element.isJsonArray -> {
+                for (child in element.asJsonArray) collectThumbs(child, out, depth + 1)
+            }
+        }
+    }
+
+    private fun thumbWidth(obj: JsonObject): Int {
+        val value = obj.get("width") ?: return 0
+        if (!value.isJsonPrimitive) return 0
+        val primitive = value.asJsonPrimitive
+        return when {
+            primitive.isNumber -> primitive.asInt
+            primitive.isString -> primitive.asString.toIntOrNull() ?: 0
+            else -> 0
+        }
     }
 
     private fun shelfTitle(shelf: JsonObject, carousel: Boolean): String {
@@ -189,29 +456,29 @@ object YtmApi {
         return textOf(shelf.get("title")).orEmpty()
     }
 
-    private fun songCount(rows: List<MediaRow>): Int = rows.count { it.kind == "ytm" }
-
-    private fun walk(element: JsonElement, rows: ArrayList<MediaRow>, seen: HashSet<String>, songCap: Int) {
-        if (songCount(rows) >= songCap || songCount(rows) >= 80) return
+    private fun walk(element: JsonElement, rows: ArrayList<MediaRow>, seen: HashSet<String>, songs: IntArray, songCap: Int) {
+        if (songs[0] >= songCap || songs[0] >= 80) return
         when {
             element.isJsonObject -> {
                 val obj = element.asJsonObject
                 val item = childObject(obj, "musicResponsiveListItemRenderer")
                     ?: childObject(obj, "musicTwoRowItemRenderer")
                 if (item != null) {
+                    val before = rows.size
                     addSong(item, rows, seen)
+                    if (rows.size > before) songs[0]++
                     return
                 }
                 for ((key, child) in obj.entrySet()) {
-                    if (child.isJsonPrimitive || key == "responseContext" || key == "thumbnail" || key == "thumbnails") continue
-                    walk(child, rows, seen, songCap)
-                    if (songCount(rows) >= songCap || songCount(rows) >= 80) return
+                    if (child.isJsonPrimitive || noise(key)) continue
+                    walk(child, rows, seen, songs, songCap)
+                    if (songs[0] >= songCap || songs[0] >= 80) return
                 }
             }
             element.isJsonArray -> {
                 for (child in element.asJsonArray) {
-                    walk(child, rows, seen, songCap)
-                    if (songCount(rows) >= songCap || songCount(rows) >= 80) return
+                    walk(child, rows, seen, songs, songCap)
+                    if (songs[0] >= songCap || songs[0] >= 80) return
                 }
             }
         }

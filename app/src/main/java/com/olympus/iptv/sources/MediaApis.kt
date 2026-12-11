@@ -409,35 +409,181 @@ object MusicApi {
     }
 }
 
+data class SportsSide(
+    val name: String,
+    val short: String,
+    val logo: String,
+    val record: String,
+    val score: String
+)
+
+data class SportsGame(
+    val id: String,
+    val sport: String,
+    val league: String,
+    val leagueName: String,
+    val leagueLogo: String,
+    val startMs: Long,
+    val state: String,
+    val status: String,
+    val away: SportsSide,
+    val home: SportsSide,
+    val broadcast: String
+)
+
 object SportsApi {
     private const val HOLD_MS = 45_000L
-    private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<MediaRow>>>()
-    private val inflight = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<List<MediaRow>>>()
-
-    fun scoreboard(sport: String, league: String): List<MediaRow> = load("$sport/$league") {
-        val text = Net.get("https://site.api.espn.com/apis/site/v2/sports/$sport/$league/scoreboard")
-        parse(text)
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SportsGame>>>()
+    private val inflight = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<List<SportsGame>>>()
+    private val textCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<MediaRow>>>()
+    private val injuryCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
+    private val stamps = object : ThreadLocal<Array<java.text.SimpleDateFormat>>() {
+        override fun initialValue(): Array<java.text.SimpleDateFormat> = arrayOf(
+            java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mmXXX", java.util.Locale.US),
+            java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US),
+            java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mmX", java.util.Locale.US),
+            java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssX", java.util.Locale.US)
+        )
     }
 
-    /** Every league at once. A second open of All reuses the board for 45 seconds. */
-    fun boards(leagues: List<Triple<String, String, String>>): List<MediaRow> = load("all") {
+    fun scoreboard(sport: String, league: String): List<MediaRow> = games(sport, league, league).map { it.row() }
+
+    fun boards(leagues: List<Triple<String, String, String>>): List<MediaRow> =
+        slate(leagues).map { it.row() }
+
+    fun games(sport: String, league: String, label: String): List<SportsGame> = load("$sport/$league") {
+        val text = Net.get("https://site.api.espn.com/apis/site/v2/sports/$sport/$league/scoreboard")
+        parse(text, sport, league, label, logoFor(league))
+    }
+
+    /** Every league at once. A second open of the board reuses it for 45 seconds. */
+    fun slate(leagues: List<Triple<String, String, String>>): List<SportsGame> = load("slate") {
         val parts = leagues.map { (sport, league, label) ->
             java.util.concurrent.CompletableFuture.supplyAsync {
-                val games = runCatching { scoreboard(sport, league) }.getOrDefault(emptyList())
-                if (label.isEmpty() || games.isEmpty()) games
-                else games.map { game -> game.copy(title = "$label   ${game.title}") }
+                runCatching { games(sport, league, label) }.getOrDefault(emptyList())
             }
         }
-        val rows = ArrayList<MediaRow>()
+        val rows = ArrayList<SportsGame>()
         for (part in parts) rows.addAll(part.get())
+        rows.sortBy { it.startMs }
         rows
     }
 
-    private fun load(key: String, fetch: () -> List<MediaRow>): List<MediaRow> {
+    fun injuries(game: SportsGame): String {
+        val now = System.currentTimeMillis()
+        val hit = injuryCache[game.id]
+        if (hit != null && now - hit.first < HOLD_MS) return hit.second
+        val note = injuryText(game)
+        injuryCache[game.id] = System.currentTimeMillis() to note
+        return note
+    }
+
+    private fun injuryText(game: SportsGame): String {
+        val text = Net.get(
+            "https://site.api.espn.com/apis/site/v2/sports/${game.sport}/${game.league}/summary?event=${game.id}"
+        )
+        val teams = JsonParser.parseString(text).asJsonObject.getAsJsonArray("injuries") ?: return ""
+        val lines = ArrayList<String>()
+        for (teamElement in teams) {
+            val team = teamElement.asJsonObject
+            val name = team.getAsJsonObject("team")?.get("shortDisplayName")?.asString ?: continue
+            val list = team.getAsJsonArray("injuries") ?: continue
+            val bits = ArrayList<String>()
+            for (item in list) {
+                if (bits.size >= 2) break
+                val injury = item.asJsonObject
+                val athlete = injury.getAsJsonObject("athlete")?.get("displayName")?.asString ?: continue
+                val status = injury.get("status")?.asString.orEmpty()
+                bits.add(if (status.isBlank()) athlete else "$athlete · $status")
+            }
+            if (bits.isNotEmpty()) lines.add("$name: ${bits.joinToString(", ")}")
+        }
+        return lines.joinToString("   ")
+    }
+
+    fun standings(sport: String, league: String): List<MediaRow> = textCached("standings:$sport/$league") {
+        val text = Net.get("https://site.api.espn.com/apis/v2/sports/$sport/$league/standings")
+        val root = JsonParser.parseString(text).asJsonObject
+        val rows = ArrayList<MediaRow>()
+        fun take(name: String, entries: com.google.gson.JsonArray?) {
+            if (entries == null) return
+            if (name.isNotBlank()) rows.add(MediaRow(name, name, "", "section"))
+            var place = 1
+            for (entry in entries) {
+                val row = entry.asJsonObject
+                val team = row.getAsJsonObject("team") ?: continue
+                val title = team.get("displayName")?.asString ?: team.get("name")?.asString ?: continue
+                val stats = statsOf(row.getAsJsonArray("stats"))
+                val summary = stats["summary"] ?: listOfNotNull(
+                    stats["wins"],
+                    stats["losses"],
+                    stats["otLosses"] ?: stats["ties"]
+                ).joinToString("-")
+                rows.add(MediaRow("$league-$place", "$place  $title", summary, "standing"))
+                place += 1
+            }
+        }
+        val children = root.getAsJsonArray("children")
+        if (children != null && children.size() > 0) {
+            for (child in children) {
+                val group = child.asJsonObject
+                val standings = group.getAsJsonObject("standings")
+                take(group.get("name")?.asString ?: group.get("abbreviation")?.asString.orEmpty(), standings?.getAsJsonArray("entries"))
+            }
+        } else {
+            take("", root.getAsJsonObject("standings")?.getAsJsonArray("entries"))
+        }
+        rows
+    }
+
+    fun news(sport: String, league: String): List<MediaRow> = textCached("news:$sport/$league") {
+        val text = Net.get("https://site.api.espn.com/apis/site/v2/sports/$sport/$league/news?limit=15")
+        val articles = JsonParser.parseString(text).asJsonObject.getAsJsonArray("articles") ?: return@textCached emptyList()
+        val rows = ArrayList<MediaRow>()
+        for (article in articles) {
+            val item = article.asJsonObject
+            val headline = item.get("headline")?.asString ?: continue
+            val detail = item.get("description")?.asString.orEmpty()
+            rows.add(MediaRow(item.get("id")?.asString ?: headline, headline, detail, "news"))
+        }
+        rows
+    }
+
+    private fun textCached(key: String, fetch: () -> List<MediaRow>): List<MediaRow> {
+        val now = System.currentTimeMillis()
+        val hit = textCache[key]
+        if (hit != null && now - hit.first < HOLD_MS) return hit.second
+        val rows = fetch()
+        textCache[key] = System.currentTimeMillis() to rows
+        return rows
+    }
+
+    private fun statsOf(stats: com.google.gson.JsonArray?): Map<String, String> {
+        if (stats == null) return emptyMap()
+        val wanted = HashMap<String, String>(stats.size())
+        for (item in stats) {
+            val stat = item.asJsonObject
+            val key = stat.get("name")?.asString ?: stat.get("abbreviation")?.asString ?: continue
+            val value = stat.get("displayValue")?.asString?.takeIf { it.isNotBlank() } ?: continue
+            wanted.putIfAbsent(key, value)
+        }
+        return wanted
+    }
+
+    private fun SportsGame.row(): MediaRow {
+        val score = if (away.score.isNotBlank() || home.score.isNotBlank()) {
+            "${away.short}  ${away.score}  –  ${home.score}  ${home.short}"
+        } else {
+            "${away.short}  at  ${home.short}"
+        }
+        return MediaRow(id, "$leagueName   $score", status, state, "$away.short|$home.short")
+    }
+
+    private fun load(key: String, fetch: () -> List<SportsGame>): List<SportsGame> {
         val now = System.currentTimeMillis()
         val hit = cache[key]
         if (hit != null && now - hit.first < HOLD_MS) return hit.second
-        val created = java.util.concurrent.CompletableFuture<List<MediaRow>>()
+        val created = java.util.concurrent.CompletableFuture<List<SportsGame>>()
         val existing = inflight.putIfAbsent(key, created)
         if (existing != null) return existing.get()
         return try {
@@ -453,48 +599,107 @@ object SportsApi {
         }
     }
 
-    private fun parse(text: String): List<MediaRow> {
+    private fun parse(text: String, sport: String, league: String, label: String, logo: String): List<SportsGame> {
         val events = JsonParser.parseString(text).asJsonObject.getAsJsonArray("events") ?: return emptyList()
-        val rows = ArrayList<MediaRow>(events.size())
+        val rows = ArrayList<SportsGame>(events.size())
         for (element in events) {
             val event = element.asJsonObject
             val id = event.get("id")?.asString ?: continue
-            val competition = event.getAsJsonArray("competitions")?.firstOrNull()?.asJsonObject
-            val teams = competition?.getAsJsonArray("competitors")
-            var home = ""
-            var away = ""
-            var homeScore = ""
-            var awayScore = ""
-            if (teams != null) {
-                for (teamElement in teams) {
-                    val team = teamElement.asJsonObject
-                    val club = team.getAsJsonObject("team")
-                    val name = club?.get("shortDisplayName")?.asString
-                        ?: club?.get("displayName")?.asString
-                        ?: continue
-                    val score = team.get("score")?.asString.orEmpty()
-                    if (team.get("homeAway")?.asString == "home") {
-                        home = name
-                        homeScore = score
-                    } else {
-                        away = name
-                        awayScore = score
-                    }
-                }
+            val competition = event.getAsJsonArray("competitions")?.firstOrNull()?.asJsonObject ?: continue
+            val teams = competition.getAsJsonArray("competitors") ?: continue
+            var home: SportsSide? = null
+            var away: SportsSide? = null
+            for (teamElement in teams) {
+                val team = teamElement.asJsonObject
+                val side = sideOf(team) ?: continue
+                if (team.get("homeAway")?.asString == "home") home = side else away = side
             }
-            val status = competition?.getAsJsonObject("status")?.getAsJsonObject("type")
-            val detail = status?.get("shortDetail")?.asString
-                ?: event.get("status")?.asJsonObject?.getAsJsonObject("type")?.get("shortDetail")?.asString
-                ?: ""
-            val state = status?.get("state")?.asString ?: ""
-            val title = when {
-                home.isBlank() -> event.get("shortName")?.asString ?: event.get("name")?.asString ?: "Game"
-                awayScore.isNotBlank() || homeScore.isNotBlank() -> "$away  $awayScore  –  $homeScore  $home"
-                else -> "$away  at  $home"
-            }
-            rows.add(MediaRow(id, title, detail, state, "$away|$home"))
+            val homeSide = home ?: continue
+            val awaySide = away ?: continue
+            val status = competition.getAsJsonObject("status")?.getAsJsonObject("type")
+                ?: event.getAsJsonObject("status")?.getAsJsonObject("type")
+            val whenText = competition.get("date")?.asString ?: event.get("date")?.asString ?: ""
+            rows.add(SportsGame(
+                id = id,
+                sport = sport,
+                league = league,
+                leagueName = label,
+                leagueLogo = logo,
+                startMs = epoch(whenText),
+                state = status?.get("state")?.asString ?: "pre",
+                status = status?.get("shortDetail")?.asString ?: status?.get("detail")?.asString.orEmpty(),
+                away = awaySide,
+                home = homeSide,
+                broadcast = broadcastOf(competition)
+            ))
         }
         return rows
+    }
+
+    private fun sideOf(team: JsonObject): SportsSide? {
+        val club = team.getAsJsonObject("team") ?: return null
+        val name = club.get("displayName")?.asString ?: club.get("name")?.asString ?: return null
+        val short = club.get("shortDisplayName")?.asString ?: name
+        val records = team.getAsJsonArray("records")
+        val record = records?.firstOrNull()?.asJsonObject?.get("summary")?.asString.orEmpty()
+        var logo = club.get("logo")?.asString.orEmpty()
+        if (logo.isBlank()) {
+            logo = club.getAsJsonArray("logos")?.firstOrNull()?.asJsonObject?.get("href")?.asString.orEmpty()
+        }
+        val rawScore = team.get("score")
+        val score = when {
+            rawScore == null || rawScore.isJsonNull -> ""
+            rawScore.isJsonObject -> rawScore.asJsonObject.get("displayValue").text().orEmpty()
+            else -> rawScore.text().orEmpty()
+        }
+        return SportsSide(name, short, logo, record, score)
+    }
+
+    private fun broadcastOf(competition: JsonObject): String {
+        val names = LinkedHashSet<String>()
+        val broadcasts = competition.getAsJsonArray("broadcasts")
+        if (broadcasts != null) {
+            for (item in broadcasts) {
+                val namesArray = item.asJsonObject.getAsJsonArray("names")
+                if (namesArray != null) {
+                    for (name in namesArray) {
+                        val text = name.asString
+                        if (text.isNotBlank()) names.add(text)
+                    }
+                }
+                val media = item.asJsonObject.getAsJsonObject("media")?.get("shortName")?.asString
+                if (!media.isNullOrBlank()) names.add(media)
+            }
+        }
+        val geo = competition.getAsJsonArray("geoBroadcasts")
+        if (geo != null) {
+            for (item in geo) {
+                val media = item.asJsonObject.getAsJsonObject("media")?.get("shortName")?.asString
+                if (!media.isNullOrBlank()) names.add(media)
+            }
+        }
+        val first = names.firstOrNull() ?: return ""
+        return "US: $first"
+    }
+
+    private fun epoch(raw: String): Long {
+        if (raw.isBlank()) return 0L
+        val formats = stamps.get() ?: return 0L
+        for (format in formats) {
+            val parsed = runCatching { format.parse(raw)?.time }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return 0L
+    }
+
+    private fun logoFor(league: String): String = when (league) {
+        "nhl" -> "https://a.espncdn.com/i/teamlogos/leagues/500/nhl.png"
+        "nfl" -> "https://a.espncdn.com/i/teamlogos/leagues/500/nfl.png"
+        "nba" -> "https://a.espncdn.com/i/teamlogos/leagues/500/nba.png"
+        "mlb" -> "https://a.espncdn.com/i/teamlogos/leagues/500/mlb.png"
+        "wnba" -> "https://a.espncdn.com/i/teamlogos/leagues/500/wnba.png"
+        "college-football" -> "https://a.espncdn.com/i/teamlogos/leagues/500/ncaa.png"
+        else -> "https://a.espncdn.com/i/teamlogos/leagues/500/$league.png"
     }
 }
 
