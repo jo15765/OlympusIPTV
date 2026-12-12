@@ -1271,6 +1271,39 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         ids
     }
 
+    fun liveNames(playlistId: String): HashMap<String, String> = read {
+        val names = HashMap<String, String>()
+        readableDatabase.rawQuery(
+            "SELECT id, name FROM channels WHERE playlist_id=? AND bucket=?",
+            arrayOf(playlistId, LIVE)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0)
+                if (!id.isNullOrEmpty()) names[id] = cursor.getString(1).orEmpty()
+            }
+        }
+        names
+    }
+
+    fun dropEpg(playlistId: String, channelIds: Collection<String>) = write {
+        if (channelIds.isEmpty()) return@write
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val stmt = db.compileStatement("DELETE FROM epg_cache WHERE playlist_id=? AND channel_id=?")
+            for (id in channelIds) {
+                stmt.clearBindings()
+                stmt.bindString(1, playlistId)
+                stmt.bindString(2, id)
+                stmt.executeUpdateDelete()
+            }
+            epgNowHold = null
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun hasLibrary(playlistId: String): Boolean = read {
         val db = readableDatabase
         db.rawQuery(

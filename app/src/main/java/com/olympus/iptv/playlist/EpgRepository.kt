@@ -296,6 +296,16 @@ class EpgRepository(
         return "${playlist?.id.orEmpty()}::${channel.id}"
     }
 
+    fun forget(playlistId: String, channelIds: Collection<String>) {
+        if (channelIds.isEmpty()) return
+        for (id in channelIds) {
+            val key = "$playlistId::$id"
+            cache.remove(key)
+            parsedNames.remove(key)
+        }
+        windows.evictAll()
+    }
+
     fun evictExpired(now: Long = System.currentTimeMillis()) {
         windows.evictAll()
         cache.entries.removeIf { (_, list) ->

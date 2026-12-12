@@ -174,6 +174,13 @@ class ProgramGuideAdapter(
 
     fun programsFor(id: String): List<EpgProgram>? = if (id in programs) programs[id] else null
 
+    fun forget(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        for (id in ids) programs.remove(id)
+        blockCache.clear()
+        cellCache.clear()
+    }
+
     fun programAt(channelId: String, column: Int): EpgProgram? {
         val channel = indexById[channelId]?.let { channels.getOrNull(it) } ?: return null
         val shown = cachedBlocks(channel, programs[channelId]).getOrNull(column)?.program ?: return null

@@ -256,6 +256,92 @@ internal fun BrowseActivity.storeBatch(
         return added.channels.size
     }
 
+internal class LiveRenames(
+    val stored: HashMap<String, String>,
+    val prefixes: List<String>,
+    val suffixes: List<String>
+) {
+    val changed = ArrayList<Channel>()
+    val hashes = HashMap<String, Int>()
+}
+
+internal fun BrowseActivity.renameBatch(
+        db: CatalogDb,
+        playlistId: String,
+        channels: List<Channel>,
+        book: LiveRenames
+    ) {
+        if (channels.isEmpty() || book.stored.isEmpty()) return
+        val rules = book.prefixes.isNotEmpty() || book.suffixes.isNotEmpty()
+        val stale = ArrayList<Channel>()
+        val source = HashMap<String, Int>()
+        for (channel in channels) {
+            val held = book.stored[channel.id] ?: continue
+            if (held == channel.name) continue
+            if (channel.groupTitle?.contains("Teams", ignoreCase = true) == true) continue
+            val wanted = if (rules) {
+                com.olympus.iptv.data.NameStrip.apply(channel.name, book.prefixes, book.suffixes)
+            } else {
+                channel.name
+            }
+            if (wanted.isBlank() || held == wanted) continue
+            if (com.olympus.iptv.data.NameImages.strip(held) == com.olympus.iptv.data.NameImages.strip(wanted)) continue
+            stale.add(if (wanted == channel.name) channel else channel.copy(name = wanted))
+            source[channel.id] = com.olympus.iptv.playlist.CatalogDelta.rowHash(channel)
+        }
+        if (stale.isEmpty()) return
+        val updated = db.insertMissing(playlistId, CatalogDb.LIVE, emptyList(), CountryIndex.tagChannels(stale))
+        for (channel in updated.channels) {
+            book.stored[channel.id] = channel.name
+            book.changed.add(channel)
+            source[channel.id]?.let { book.hashes[channel.id] = it }
+        }
+    }
+
+internal fun BrowseActivity.settleRenames(playlistId: String, book: LiveRenames?) {
+        val renamed = book?.changed.orEmpty()
+        if (renamed.isEmpty()) return
+        val app = application as OlympusIptvApp
+        val ids = HashSet<String>(renamed.size * 2)
+        for (channel in renamed) {
+            ids.add(channel.id)
+            channel.epgChannelId?.takeIf { it.isNotBlank() }?.let { ids.add(it) }
+        }
+        runCatching { app.catalogDb.dropEpg(playlistId, ids) }.let { }
+        app.epgRepository.forget(playlistId, ids)
+        runCatching {
+            val cache = com.olympus.iptv.playlist.CatalogCache(app)
+            val hashes = cache.readHashes(playlistId, CatalogDb.LIVE)
+            if (hashes.isNotEmpty()) {
+                val next = HashMap(hashes)
+                next.putAll(book?.hashes.orEmpty())
+                cache.writeHashes(playlistId, CatalogDb.LIVE, next)
+            }
+        }.let { }
+        com.olympus.iptv.AppLog.info("Catalog", "Refreshed the names of ${renamed.size} live channels")
+    }
+
+internal fun BrowseActivity.showRenamedLive(renamed: List<Channel>, reload: Boolean) {
+        if (renamed.isEmpty() || isDestroyed || !viewReady()) return
+        val ids = renamed.mapTo(HashSet(renamed.size)) { it.id }
+        for (id in ids) epgCache.remove(id)
+        if (guideReady()) programAdapter.forget(ids)
+        guideEpgStamp = ""
+        if (!reload || section != GuideSection.TV) return
+        if (binding.contentColumn.visibility != View.VISIBLE) return
+        val selected = selectedCategoryId ?: return
+        val group = selectedCategoryName.trim()
+        val touched = selected == PlaylistLoader.LIVE_EVENTS_ID ||
+            visibleChannels.any { it.id in ids } ||
+            renamed.any { channel ->
+                channel.categoryId == selected ||
+                    (group.isNotEmpty() && channel.groupTitle?.trim().equals(group, ignoreCase = true))
+            }
+        if (!touched) return
+        holdChannelId = holdChannelId ?: visibleFocusId()
+        showChannels()
+    }
+
 internal suspend inline fun <T> BrowseActivity.refreshResult(crossinline block: suspend () -> T): T? {
         return try {
             block()
@@ -329,7 +415,16 @@ internal fun BrowseActivity.refreshPlaylist(quiet: Boolean = false) {
             val keepLive = if (quiet) foundLive else null
             val keepVod = if (quiet) foundVod else null
             val keepSeries = if (quiet) foundSeries else null
+            var renames: LiveRenames? = null
             try {
+            val rules = runCatching { app.playlistStore.lineup(saved.id) }.getOrNull()
+            val stripFront = rules?.namePrefixes.orEmpty()
+            val stripBack = rules?.nameSuffixes.orEmpty()
+            val liveScope = if (rules?.includeInternational == true && saved.includeInternational != true) {
+                saved.copy(includeInternational = true)
+            } else {
+                saved
+            }
             if (saved.type == PlaylistType.XTREAM) {
                 coroutineScope {
                     var liveAdded = 0
@@ -338,14 +433,17 @@ internal fun BrowseActivity.refreshPlaylist(quiet: Boolean = false) {
                         val prior = Process.getThreadPriority(Process.myTid())
                         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
                         try {
-                            liveKnown.addAll(db.knownChannelIds(saved.id, CatalogDb.LIVE))
+                            val book = LiveRenames(db.liveNames(saved.id), stripFront, stripBack)
+                            renames = book
+                            liveKnown.addAll(book.stored.keys)
                             refreshResult {
                                 pipeBatches(
                                     write = { batch ->
                                         liveAdded += storeBatch(db, saved.id, CatalogDb.LIVE, batch, true, liveKnown, keepLive)
+                                        renameBatch(db, saved.id, batch, book)
                                     }
                                 ) { send ->
-                                    loader.loadLive(saved) { batch -> send(batch) }
+                                    loader.loadLive(liveScope) { batch -> send(batch) }
                                 }
                             }
                         } finally {
@@ -398,6 +496,7 @@ internal fun BrowseActivity.refreshPlaylist(quiet: Boolean = false) {
                         reached = true
                         val categories = db.insertMissing(saved.id, CatalogDb.LIVE, live.liveCategories, emptyList())
                         liveAdded += storeBatch(db, saved.id, CatalogDb.LIVE, live.liveChannels, true, liveKnown, keepLive)
+                        renames?.let { book -> renameBatch(db, saved.id, live.liveChannels, book) }
                         added += liveAdded
                         if (quiet) newLive.addAll(categories.categories) else {
                             publishAdded(CatalogDb.Added(live.liveCategories, emptyList()), CatalogDb.LIVE)
@@ -486,10 +585,13 @@ internal fun BrowseActivity.refreshPlaylist(quiet: Boolean = false) {
                 val fresh = runCatching { CountryIndex.annotate(loader.load(saved)) }.getOrNull()
                 if (fresh != null) {
                     reached = true
-                    val liveKnown = db.knownChannelIds(saved.id, CatalogDb.LIVE)
+                    val book = LiveRenames(db.liveNames(saved.id), stripFront, stripBack)
+                    renames = book
+                    val liveKnown = book.stored.keys
                     val movieKnown = db.knownChannelIds(saved.id, CatalogDb.VOD)
                     val liveRows = fresh.liveChannels.filter { it.id !in liveKnown }
                     val movieRows = fresh.vodChannels.filter { it.id !in movieKnown }
+                    renameBatch(db, saved.id, fresh.liveChannels, book)
                     val live = db.insertMissing(saved.id, CatalogDb.LIVE, fresh.liveCategories, liveRows)
                     val movies = db.insertMissing(saved.id, CatalogDb.VOD, fresh.vodCategories, movieRows)
                     added += live.channels.size + movies.channels.size
@@ -505,8 +607,11 @@ internal fun BrowseActivity.refreshPlaylist(quiet: Boolean = false) {
                 }
             }
             if (reached) app.playlistStore.saveLastRefreshAt(saved.id, System.currentTimeMillis())
+            settleRenames(saved.id, renames)
+            val renamedLive = renames?.changed.orEmpty()
             withContext(Dispatchers.Main) {
                 if (isDestroyed) return@withContext
+                showRenamedLive(renamedLive, reload = quiet || binding.groupColumn.visibility != View.VISIBLE)
                 if (quiet) {
                     absorbNewCategories(newLive, newVod, newSeries, foundLive, foundVod, foundSeries)
                     showRefreshStatus(

@@ -38,7 +38,7 @@
     <string name="refresh_current">Playlist is up to date</string>
     <string name="refresh_options_hint">New channels and groups are added in the background. Channels already on this TV are left as they are.</string>
     <string name="refresh_now">Refresh now</string>
-    <string name="refresh_now_body">Checks the provider and saves only channels and groups that are not already on this TV.</string>
+    <string name="refresh_now_body">Checks the provider, saves new channels and groups, and updates live channels whose names changed.</string>
     <string name="refresh_interval">Refresh interval</string>
     <string name="refresh_interval_body">Runs in the background and does not interrupt playback. Press OK to change.</string>
     <string name="refresh_every">Every %1$s</string>
