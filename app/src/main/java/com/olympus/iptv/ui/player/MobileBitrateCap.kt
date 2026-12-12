@@ -15,8 +15,7 @@ object MobileBitrateCap {
         if (DeviceForm.isTelevision(context)) return
         val cap = if (MeteredNetwork.limited(context)) {
             val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            val dataSaver = android.os.Build.VERSION.SDK_INT >= 24 &&
-                manager?.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+            val dataSaver = manager?.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
             val downKbps = downstreamKbps(context)
             when {
                 dataSaver -> CELLULAR_SLOW_BPS

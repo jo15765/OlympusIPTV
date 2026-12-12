@@ -113,39 +113,46 @@ class BrowseEpgController(
         channelAdapter?.setGuideFocused(channel.id)
     }
 
-    fun syncChannelOffset() {
+    fun syncChannelOffset(allowRetry: Boolean = true) {
 
         if (binding.programPane.visibility == View.VISIBLE) {
             binding.groupClock.visibility = View.GONE
         }
-        setSpacer(0)
         val guideOpen = binding.programPane.visibility == View.VISIBLE
-        binding.channelList.clipToPadding = guideOpen
+        binding.channelList.clipToPadding = false
+        binding.programList.clipToPadding = false
         binding.channelList.setPadding(0, 0, 0, binding.channelList.paddingBottom)
         binding.programList.setPadding(0, 0, 0, binding.programList.paddingBottom)
-        if (!guideOpen) return
+        if (!guideOpen) {
+            setSpacer(0)
+            return
+        }
         binding.guideRow.post {
             if (binding.programPane.visibility != View.VISIBLE) return@post
+            val spacerAt = IntArray(2)
             val channelAt = IntArray(2)
             val programAt = IntArray(2)
+            binding.channelGuideSpacer.getLocationInWindow(spacerAt)
             binding.channelList.getLocationInWindow(channelAt)
             binding.programList.getLocationInWindow(programAt)
-            val delta = GuideMetrics.verticalDelta(channelAt[1], programAt[1])
-            if (delta > 1) {
-                binding.channelList.setPadding(0, delta, 0, binding.channelList.paddingBottom)
-            } else if (delta < -1) {
-                binding.programList.setPadding(0, -delta, 0, binding.programList.paddingBottom)
+            val laidOut = binding.channelGuideSpacer.height
+            val asked = binding.channelGuideSpacer.layoutParams?.height ?: laidOut
+            if (laidOut != asked) {
+                if (allowRetry) binding.channelList.post { syncChannelOffset(allowRetry = false) }
+                return@post
             }
+            val gap = channelAt[1] - spacerAt[1] - laidOut
+            val next = (programAt[1] - spacerAt[1] - gap).coerceAtLeast(0)
+            if (kotlin.math.abs(next - asked) > 1) setSpacer(next)
             val browse = activity as? BrowseActivity ?: return@post
             binding.programList.post {
-                if (binding.programPane.visibility == View.VISIBLE) {
-                    if (programAdapter.setViewportWidth(binding.programList.width)) {
-                        browse.buildProgramHeader()
-                    }
-                    browse.syncProgramRowHeight()
-                    browse.alignGuide(binding.channelList, binding.programList)
-                    positionNowLine(programAdapter.scrollX)
+                if (binding.programPane.visibility != View.VISIBLE) return@post
+                if (programAdapter.setViewportWidth(binding.programList.width)) {
+                    browse.buildProgramHeader()
                 }
+                browse.syncProgramRowHeight()
+                browse.alignGuide(binding.channelList, binding.programList)
+                positionNowLine(programAdapter.scrollX)
             }
         }
     }

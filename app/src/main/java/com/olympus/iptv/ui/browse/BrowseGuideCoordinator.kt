@@ -1102,7 +1102,7 @@ internal fun BrowseActivity.applySavedLineup() {
         channelJob?.cancel()
         channelQuery++
         binding.lineupStatus.visibility = View.GONE
-            if (staged != null) {
+        if (staged != null) {
             activeConfig = staged
             epgRepo.useNameEpg(staged.nameEpg == true)
             renderedSection = null
@@ -2477,7 +2477,10 @@ internal fun BrowseActivity.alignGuide(
                 val got = followShown.top - target.paddingTop
                 val delta = got - want
                 if (kotlin.math.abs(delta) > 1) {
+                    val before = target.computeVerticalScrollOffset()
                     target.scrollBy(0, delta)
+                    val leftover = delta - (target.computeVerticalScrollOffset() - before)
+                    if (kotlin.math.abs(leftover) > 1) source.scrollBy(0, -leftover)
                 }
                 lastAlignIndex = followIndex
                 lastAlignTop = followChild.top - source.paddingTop

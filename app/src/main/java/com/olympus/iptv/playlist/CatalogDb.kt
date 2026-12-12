@@ -926,7 +926,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             take("category_id")
             out
         }
-        if (libraryStamp(playlistId) == stamp) {
+        if (rows.isNotEmpty() && libraryStamp(playlistId) == stamp) {
             favoritesHold = FavoritesHold(playlistId, stamp, rows)
         }
         return rows

@@ -60,9 +60,11 @@ object YtmApi {
         val moodPage = java.util.concurrent.CompletableFuture.supplyAsync {
             runCatching { browse("FEmusic_moods_and_genres") }.getOrNull()
         }
-        val root = home.get()
-        val moods = moodPage.get()?.let { moodButtons(it) }.orEmpty().ifEmpty { moodButtons(root) }
-        MusicFace(moods, shelvesOf(root))
+        val root = runCatching { home.get() }.getOrNull()
+        val parsed = moodPage.get()?.let { moodButtons(it) }.orEmpty()
+            .ifEmpty { root?.let { moodButtons(it) }.orEmpty() }
+        val moods = if (parsed.size >= defaultMoods().size) parsed else defaultMoods()
+        MusicFace(moods, if (root == null) emptyList() else shelvesOf(root))
     }
 
     fun newFace(): MusicFace = remember("face-new") {
@@ -353,6 +355,53 @@ object YtmApi {
         val video = videoId(item).orEmpty()
         if (video.isEmpty() && browse.first.isEmpty()) return null
         return MusicCard(title, artistOf(item), artOf(item), video, browse.first, browse.second)
+    }
+
+    private fun defaultMoods(): List<MusicCard> {
+        val id = "FEmusic_moods_and_genres_category"
+        val saved = listOf(
+            "Chill" to "ggMPOg1uX1JOQWZFeDByc2Jm",
+            "Christmas" to "ggMPOg1uXzQ2UUV2Um13S3Jn",
+            "Commute" to "ggMPOg1uX044Z2o5WERLckpU",
+            "Energize" to "ggMPOg1uX2lRZUZiMnNrQnJW",
+            "Feel good" to "ggMPOg1uXzZQbDB5eThLRTQ3",
+            "Focus" to "ggMPOg1uX0NvNGNhWThMYWRh",
+            "Gaming" to "ggMPOg1uX3NmUVV4Vzl3WGQ0",
+            "Hanukkah" to "ggMPOg1uX1hOSERQSk00VWpo",
+            "Party" to "ggMPOg1uX2w1aW1CRDFTSUNo",
+            "Romance" to "ggMPOg1uX1JCQnB2QXVYVEIz",
+            "Sad" to "ggMPOg1uX3NISTh4UmtWcFgz",
+            "Sleep" to "ggMPOg1uX1MxaFQ3Z0JMZkN4",
+            "Workout" to "ggMPOg1uXzIxYkNac21YZ2Z0",
+            "African" to "ggMPOg1uX0UzWGxlRE5jMDVk",
+            "Arabic" to "ggMPOg1uX3VOQWxsblVZTFNE",
+            "Blues" to "ggMPOg1uX2NXUkgxdW0zUHJp",
+            "Bollywood & Indian" to "ggMPOg1uX2hacTRJOU5KcndD",
+            "Brazilian" to "ggMPOg1uX3Vmb2NXbUdLcHNU",
+            "Christian & gospel" to "ggMPOg1uX3E1VnpSRHhLVElG",
+            "Classical" to "ggMPOg1uX1N4VmduTmdUR3dm",
+            "Country & Americana" to "ggMPOg1uX1RXcFlyZEpRb1d3",
+            "Dance & electronic" to "ggMPOg1uX1NPTld3SDN3WGs4",
+            "Decades" to "ggMPOg1uX3NjZllsNGVEMkZo",
+            "Family" to "ggMPOg1uXzMyY3J2SGM0bVh5",
+            "Folk & acoustic" to "ggMPOg1uXzBTRFBmQ3N4b0R6",
+            "Hip-hop" to "ggMPOg1uX01sVVAwVmNXcEIx",
+            "Indie & alternative" to "ggMPOg1uX21NWWpBbU01SDgy",
+            "J-Pop" to "ggMPOg1uXzAwSjVITDBZckJR",
+            "Jazz" to "ggMPOg1uX3lPcDFRaE9wM1BS",
+            "K-Pop" to "ggMPOg1uX0JrbjBDOFFPSzJW",
+            "Latin" to "ggMPOg1uX29wWTRjMHV1dWN5",
+            "Mandopop & cantopop" to "ggMPOg1uX2hXVUQwc0JTNXlE",
+            "Metal" to "ggMPOg1uXzdlSXhKZ0hMV1Z4",
+            "OPM" to "ggMPOg1uX2JScEx5R3J4bmp5",
+            "Pop" to "ggMPOg1uX1BmNzc2V2p0YXJ5",
+            "R&B & soul" to "ggMPOg1uX2JxQ2hxc2J5UFhR",
+            "Reggae & caribbean" to "ggMPOg1uX1JUc2lFcDFuUUth",
+            "Rock" to "ggMPOg1uXzJKTm5jUEZ5Uzlu",
+            "Songwriters & producers" to "ggMPOg1uX0cyenN2blVadXBC",
+            "Soundtracks & musicals" to "ggMPOg1uX2tWZXBsRm05cHNR"
+        )
+        return saved.map { (title, params) -> MusicCard(title, "", "", "", id, params) }
     }
 
     private fun moodButtons(root: JsonElement): List<MusicCard> {

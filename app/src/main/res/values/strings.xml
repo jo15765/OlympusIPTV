@@ -84,13 +84,11 @@
     <string name="sports_my_teams">My Teams</string>
     <string name="sports_highlights">Highlights</string>
     <string name="sports_networks">Networks</string>
-    <string name="sports_redzone">NFL RedZone</string>
     <string name="sports_see_all">See all</string>
     <string name="sports_later">Later today</string>
     <string name="sports_tomorrow">Tomorrow</string>
     <string name="sports_follow_added">Following %1$s</string>
     <string name="sports_follow_empty">Hold a game to follow those teams.</string>
-    <string name="sports_no_redzone">No RedZone channel is in this lineup.</string>
     <string name="music_picks_note">Play a few songs: your quick picks are made from what you listen to.</string>
     <string name="music_none">No albums came back from the music server.</string>
     <string name="music_sign_in">Add a Navidrome or Subsonic address to play music.</string>
@@ -98,10 +96,6 @@
     <string name="music_v">Music</string>
     <string name="music_home">Home</string>
     <string name="music_new">New</string>
-    <string name="music_radio">Radio</string>
-    <string name="music_library">Library</string>
-    <string name="music_library_sign_in">Library shows a linked Navidrome or Subsonic server. Home, New, and Radio use YouTube Music.</string>
-    <string name="music_charts">Charts</string>
     <string name="hub_requested">Requested.</string>
     <string name="hub_empty">Nothing to show.</string>
     <string name="source_address">Address</string>

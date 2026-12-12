@@ -399,22 +399,6 @@ class HubActivity : AppCompatActivity() {
         }
     }
 
-    private fun openRedZone() {
-        if (playlistId.isBlank()) {
-            binding.hubStatus.text = getString(R.string.sports_no_redzone)
-            return
-        }
-        lifecycleScope.launch {
-            val match = withContext(Dispatchers.IO) {
-                val db = (application as OlympusIptvApp).catalogDb
-                runCatching { db.searchChannels(playlistId, CatalogDb.LIVE, "RedZone", 8) }.getOrDefault(emptyList())
-                    .firstOrNull { it.name.contains("redzone", ignoreCase = true) && it.streamUrl.isNotBlank() }
-            }
-            if (match == null) binding.hubStatus.text = getString(R.string.sports_no_redzone)
-            else play(match.name, match.streamUrl, false)
-        }
-    }
-
     private fun openGame(game: SportsGame) {
         watch(MediaRow(game.id, game.away.short, game.broadcast, game.state, "${game.away.short}|${game.home.short}"))
     }
@@ -493,15 +477,42 @@ class HubActivity : AppCompatActivity() {
     }
 
     private fun showMoods(moods: List<MusicCard>) {
-        val row = binding.hubMoodRow
-        row.removeAllViews()
+        val board = binding.hubMoodRow
+        board.removeAllViews()
         binding.hubMoods.visibility = if (moods.isEmpty()) View.GONE else View.VISIBLE
+        if (moods.isEmpty()) return
+        binding.hubMoods.scrollTo(0, 0)
         for (mood in moods) {
-            row.addView(chip(mood.title) {
+            board.addView(moodChip(mood.title) {
                 musicHome = false
                 binding.hubNotice.visibility = View.GONE
+                binding.hubMoods.visibility = View.GONE
                 showMusicFace { YtmApi.openFace(mood.browseId, mood.params) }
             })
+        }
+    }
+
+    private fun moodChip(label: String, onClick: () -> Unit): TextView {
+        val density = resources.displayMetrics.density
+        return TextView(this).apply {
+            text = label
+            textSize = 16f
+            isFocusable = true
+            isClickable = true
+            setPadding((18 * density).toInt(), (9 * density).toInt(), (18 * density).toInt(), (9 * density).toInt())
+            setBackgroundResource(R.drawable.bg_mood_chip)
+            setTextColor(getColorStateList(R.color.mood_chip_text))
+            setOnClickListener { onClick() }
+            setOnFocusChangeListener { view, focused ->
+                if (!focused) return@setOnFocusChangeListener
+                val extra = (24 * density).toInt()
+                val shown = android.graphics.Rect(view.left - extra, view.top, view.right + extra, view.bottom)
+                binding.hubMoods.requestChildRectangleOnScreen(binding.hubMoodRow, shown, true)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = (8 * density).toInt() }
         }
     }
 
@@ -515,23 +526,6 @@ class HubActivity : AppCompatActivity() {
         binding.hubNotice.visibility = View.GONE
         binding.hubMoods.visibility = View.GONE
         showMusicFace { YtmApi.openFace(card.browseId, card.params) }
-    }
-
-    private fun showMusicLibrary() {
-        val link = SourcesStore.read(this).music
-        binding.hubActions.removeAllViews()
-        binding.hubMoods.visibility = View.GONE
-        binding.hubNotice.visibility = View.GONE
-        binding.hubList.adapter = rows
-        if (link == null || link.url.isBlank()) {
-            ytm = true
-            rows.submit(emptyList())
-            binding.hubStatus.text = getString(R.string.music_library_sign_in)
-            return
-        }
-        ytm = false
-        trail.clear()
-        push("albums", "", "")
     }
 
     private fun showMusicSearch() {

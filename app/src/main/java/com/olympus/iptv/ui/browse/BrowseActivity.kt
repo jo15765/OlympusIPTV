@@ -193,6 +193,7 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
     internal var hideEmptyGroups = true
     internal var recentStamp = ""
     internal val favoriteIds = mutableSetOf<String>()
+    internal var favoritesLoaded = false
 
     internal val epgCache = java.util.concurrent.ConcurrentHashMap<String, EpgNowNext>()
     internal val groupClockFormat = SimpleDateFormat("MM/dd/yyyy  hh:mm a", Locale.US)

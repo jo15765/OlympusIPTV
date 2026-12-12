@@ -128,12 +128,12 @@ internal fun BrowseActivity.applyFavorites(ids: List<String>) {
         favoriteOrder.addAll(ids)
         favoriteIds.clear()
         favoriteIds.addAll(ids)
+        favoritesLoaded = true
         warmFavoriteAndRecentEpg()
         updateGroupClock(force = true)
-        if (changed &&
-            selectedCategoryId == PlaylistLoader.FAVORITES_ID &&
+        val favoritesOpen = selectedCategoryId == PlaylistLoader.FAVORITES_ID &&
             binding.contentColumn.visibility == View.VISIBLE
-        ) {
+        if (favoritesOpen && (changed || visibleChannels.isEmpty())) {
             showChannels()
         }
     }
@@ -1793,14 +1793,18 @@ internal fun BrowseActivity.showChannels() {
             return
         }
         if (categoryId == PlaylistLoader.FAVORITES_ID) {
+            if (!favoritesLoaded) {
+                showChannelWait(getString(R.string.favorites_setup_loading))
+                return
+            }
             binding.libraryStatus.visibility = View.GONE
             channelJob = lifecycleScope.launch {
                 val app = application as OlympusIptvApp
                 var channels = withContext(Dispatchers.IO) { libraryFavorites(sectionNow, config) }
                 val refresh = app.catalogRefresh
-                if (channels.isEmpty() && refresh?.isActive == true) {
+                if (channels.isEmpty() && (refresh?.isActive == true || favoriteIds.isNotEmpty())) {
                     showChannelWait(getString(R.string.favorites_setup_loading))
-                    refresh.join()
+                    if (refresh?.isActive == true) refresh.join()
                     if (!stillShowing(query, sectionNow, categoryId)) return@launch
                     channels = withContext(Dispatchers.IO) { libraryFavorites(sectionNow, config) }
                 }
@@ -1862,6 +1866,9 @@ internal fun BrowseActivity.showChannelWait(text: String) {
     }
 
 internal fun BrowseActivity.publishChannels(channels: List<Channel>, scrollTop: Boolean) {
+        pageCursor = null
+        pageExhausted = true
+        pageLoading = false
         val coldNames = ArrayList<String>()
         for (channel in channels) {
             if (!com.olympus.iptv.data.NameStrip.hasShown(channel.name)) coldNames.add(channel.name)
@@ -1944,6 +1951,19 @@ internal fun BrowseActivity.maybePrefetchGroupPage(recyclerView: androidx.recycl
     }
 
 internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
+        val held = selectedCategoryId
+        if (held == PlaylistLoader.FAVORITES_ID ||
+            held == PlaylistLoader.RECENT_ID ||
+            held == PlaylistLoader.CONTINUE_ID ||
+            held == PlaylistLoader.TOP_WATCHED_ID ||
+            held == PlaylistLoader.FOR_YOU_ID ||
+            held == PlaylistLoader.LIVE_EVENTS_ID ||
+            held == PlaylistLoader.FRESH_ID
+        ) {
+            pageExhausted = true
+            pageLoading = false
+            return
+        }
         if (reset) {
             pageCursor = null
             pageExhausted = false
