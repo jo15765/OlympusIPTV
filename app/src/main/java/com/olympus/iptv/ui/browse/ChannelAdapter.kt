@@ -204,6 +204,15 @@ class ChannelAdapter(
         indexById[channelId]?.let { notifyItemChanged(it, PAYLOAD_FAVORITE) }
     }
 
+    fun removeAll(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val before = items.size
+        items.removeAll { it.id in ids }
+        if (items.size == before) return
+        rebuildIndex()
+        notifyDataSetChanged()
+    }
+
     fun remove(channelId: String) {
         val index = indexById[channelId] ?: return
         items.removeAt(index)

@@ -27,6 +27,7 @@ object NameStrip {
     private const val SHORT_EVENT_DURATION_MS = 90L * 60L * 1000L
 
     private val LEADING_REGION_PREFIX = Regex("^(?:[A-Z]{2,3}|INTL|LATAM|EURO|ENG|ESP|FRE|GER)\\s*[|:]\\s+", RegexOption.IGNORE_CASE)
+    private val noEventPhrase = Regex("(?i)\\bno\\s+event\\b")
 
     private fun stripLeadingRegionPrefix(text: String): String {
         val m = LEADING_REGION_PREFIX.find(text) ?: return text
@@ -158,6 +159,15 @@ object NameStrip {
         val strippedSlot = t.trim(' ', '-', ':', '|', '–', '—')
         if (strippedSlot.isEmpty() || strippedSlot.all { it.isDigit() }) return true
         return false
+    }
+
+    fun isBlankListing(text: String?): Boolean {
+        if (text.isNullOrBlank()) return true
+        if (isPlaceholderEvent(text)) return true
+        val trimmed = text.trim()
+        val tail = trimmed.substringAfterLast(':').substringAfterLast('|').trim()
+        if (tail.isNotEmpty() && !tail.equals(trimmed, ignoreCase = true) && isPlaceholderEvent(tail)) return true
+        return trimmed.length <= 96 && noEventPhrase.containsMatchIn(trimmed)
     }
 
     fun inspect(

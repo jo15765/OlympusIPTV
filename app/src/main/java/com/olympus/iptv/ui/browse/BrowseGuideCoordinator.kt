@@ -2325,6 +2325,11 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                         continue
                     }
                     val upcoming = list.filter { it.endMillis > now }.sortedBy { it.startMillis }.take(96)
+                    val real = upcoming.any { !com.olympus.iptv.data.NameStrip.isBlankListing(it.title) }
+                    if (!real) {
+                        still.add(channel)
+                        continue
+                    }
                     ready.add(channel to upcoming)
                 }
                 val displays = withContext(Dispatchers.IO) {
@@ -2375,38 +2380,6 @@ internal suspend fun BrowseActivity.fetchGuidePrograms(saved: SavedPlaylist, cha
                 val list = displays[id] ?: pulled[id].orEmpty()
                 val nowNext = com.olympus.iptv.playlist.EpgUtils.nowNext(list)
                 epgCache[id] = nowNext
-                val hasProgram = list.any { program ->
-                    val title = program.title.trim()
-                    title.isNotEmpty() && !com.olympus.iptv.data.NameStrip.isPlaceholderEvent(title)
-                }
-                if (!hasProgram &&
-                    list.isNotEmpty() &&
-                    section == GuideSection.TV &&
-                    selectedCategoryId != null &&
-                    selectedCategoryId != PlaylistLoader.FAVORITES_ID
-                ) {
-                    val catId = selectedCategoryId
-                    visibleChannels.removeAll { it.id == id }
-                    channelAdapter.remove(id)
-                    programAdapter.submit(visibleChannels)
-                    if (catId != null) {
-                        val updated = HashMap(groupCounts)
-                        val nextCount = if (pageExhausted || visibleChannels.isEmpty()) {
-                            visibleChannels.size
-                        } else {
-                            ((updated[catId] ?: visibleChannels.size) - 1).coerceAtLeast(visibleChannels.size)
-                        }
-                        if (nextCount > 0) updated[catId] = nextCount else updated.remove(catId)
-                        groupCounts = updated
-                        groupCountCache.clear()
-                        categoryAdapter.refreshDetails()
-                    }
-                    if (visibleChannels.isEmpty()) {
-                        finishChannelPane(emptyList())
-                        if (hideEmptyGroups) render(restoreFocus = false, reloadChannels = false)
-                    }
-                    return@forEach
-                }
                 val slot = currentFocus?.tag as? ProgramGuideAdapter.Slot
                 val keep = slot != null && visibleChannels.getOrNull(slot.row)?.id == id
                 programAdapter.put(id, list)
@@ -2700,6 +2673,10 @@ private fun BrowseActivity.prefetchPhoneEpg(saved: SavedPlaylist, channels: List
                     continue
                 }
                 val upcoming = list.filter { it.endMillis > now }.sortedBy { it.startMillis }
+                if (upcoming.none { !com.olympus.iptv.data.NameStrip.isBlankListing(it.title) }) {
+                    still.add(channel)
+                    continue
+                }
                 rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(upcoming))
                 channelAdapter.notifyEpgChanged(channel.id)
             }

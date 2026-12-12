@@ -530,8 +530,8 @@ class SearchActivity : AppCompatActivity() {
                 coroutineScope {
                     val live = async {
                         libraryMatches(app, CatalogDb.LIVE, query) { ch ->
-                            com.olympus.iptv.data.NameStrip.inspect(ch.name, ch.groupTitle, ch.epgChannelId)
-                                .isVisibleAt(now)
+                            val status = com.olympus.iptv.data.NameStrip.inspect(ch.name, ch.groupTitle, ch.epgChannelId)
+                            status.eventStartMs <= 0L || status.isVisibleAt(now)
                         }
                     }
                     val movies = async { libraryMatches(app, CatalogDb.VOD, query) { it.seriesId.isNullOrBlank() } }

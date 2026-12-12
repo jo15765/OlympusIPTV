@@ -78,9 +78,11 @@ object EpgUtils {
 
     fun nowNext(programs: List<EpgProgram>, now: Long = System.currentTimeMillis()): EpgNowNext {
         if (programs.isEmpty()) return EpgNowNext(now = null, next = null)
+        val real = programs.filter { !com.olympus.iptv.data.NameStrip.isBlankListing(it.title) }
+        val source = if (real.isNotEmpty()) real else programs
         var current: EpgProgram? = null
         var upcoming: EpgProgram? = null
-        for (p in programs) {
+        for (p in source) {
             if (p.contains(now)) {
                 if (current == null || p.startMillis < current.startMillis) current = p
             } else if (p.startMillis > now) {

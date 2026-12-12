@@ -55,10 +55,17 @@ object XmltvParser {
                     inner = parser.next()
                 }
 
-                if (channelId.isNotBlank() && title.isNotBlank() && start != null && stop != null) {
+                val programTitle = if (!com.olympus.iptv.data.NameStrip.isBlankListing(title)) {
+                    title
+                } else if (!description.isNullOrBlank() && !com.olympus.iptv.data.NameStrip.isBlankListing(description)) {
+                    description
+                } else {
+                    title
+                }
+                if (channelId.isNotBlank() && programTitle.isNotBlank() && start != null && stop != null) {
                     result.getOrPut(channelId) { mutableListOf() }.add(
                         EpgProgram(
-                            title = title.trim(),
+                            title = programTitle.trim(),
                             startMillis = start,
                             endMillis = stop,
                             description = description?.trim()

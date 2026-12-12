@@ -187,7 +187,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     }
 
     private fun liveEventWindowSql(): String =
-        "(is_event_slot = 0 OR event_start_ms = -1 OR event_start_ms = 0 OR (event_start_ms > 0 AND ? >= event_start_ms AND ? < event_end_ms))"
+        "(is_event_slot = 0 OR event_start_ms <= 0 OR (event_start_ms > 0 AND ? >= event_start_ms AND ? < event_end_ms))"
 
     fun readLiveEventsHub(
         playlistId: String,
@@ -2525,8 +2525,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     nowEndMs = cachedEpg?.third ?: 0L
                 )
                 val catchupGroup = LiveGroupOrder.isCatchup(groupTitle) || LiveGroupOrder.isCatchup(categoryId)
-                val unresolved = cachedEpg == null && status.isEventSlot && status.eventStartMs == 0L
-                if (!status.isVisibleAt(now) && !catchupGroup && !unresolved) continue
+                if (status.eventStartMs > 0L && !status.isVisibleAt(now) && !catchupGroup) continue
 
                 val key = categoryId?.takeIf { it.isNotBlank() } ?: groupTitle?.takeIf { it.isNotBlank() }
                 if (key != null) {
@@ -3498,9 +3497,12 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         values.put("fetched_at", now)
         values.put("payload", encodeEpg(programs))
         db.insertWithOnConflict("epg_cache", null, values, SQLiteDatabase.CONFLICT_REPLACE)
-        val activeProg = programs.firstOrNull { now >= it.startMillis && now < it.endMillis }
+        val realProg = programs.firstOrNull { now >= it.startMillis && now < it.endMillis && !NameStrip.isBlankListing(it.title) }
+            ?: programs.firstOrNull { it.startMillis > now && !NameStrip.isBlankListing(it.title) }
+        val activeProg = realProg
+            ?: programs.firstOrNull { now >= it.startMillis && now < it.endMillis }
             ?: programs.firstOrNull { it.startMillis > now }
-        if (activeProg != null && NameStrip.isPlaceholderEvent(activeProg.title)) {
+        if (activeProg != null && NameStrip.isBlankListing(activeProg.title)) {
             db.execSQL(
                 "UPDATE channels SET is_event_slot=1, event_start_ms=-2, event_end_ms=0 WHERE playlist_id=? AND bucket=? AND (id=? OR epg_channel_id=?)",
                 arrayOf(playlistId, LIVE, channelId, channelId)

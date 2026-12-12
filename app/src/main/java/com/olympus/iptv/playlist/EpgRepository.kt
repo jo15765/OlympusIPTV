@@ -13,7 +13,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import android.util.LruCache
 import java.util.concurrent.ConcurrentHashMap
@@ -28,6 +30,7 @@ class EpgRepository(
     private val windows = LruCache<String, List<EpgProgram>>(512)
     private val parsedNames = ConcurrentHashMap<String, List<EpgProgram>>()
     private val inflight = ConcurrentHashMap<String, Mutex>()
+    private val shortEpgGate = Semaphore(4)
     private var disk: CatalogDb? = null
     private var refreshScope: kotlinx.coroutines.CoroutineScope? = null
     @Volatile private var nameEpg = false
@@ -155,7 +158,12 @@ class EpgRepository(
         val key = cacheKey(playlist, channel)
         cache[key]?.let { return GuideLoad(it) }
         val playlistId = playlist?.id
-        val stored = if (playlistId.isNullOrBlank()) null else disk?.readEpg(playlistId, channel.epgChannelId ?: channel.id)
+        val stored = if (playlistId.isNullOrBlank()) {
+            null
+        } else {
+            disk?.readEpg(playlistId, channel.id)
+                ?: channel.epgChannelId?.takeIf { it != channel.id }?.let { disk?.readEpg(playlistId, it) }
+        }
         if (stored != null && hasListing(stored.second)) {
             putCache(key, stored.second)
             val freshEnough = System.currentTimeMillis() - stored.first < STALE_MS
@@ -168,9 +176,9 @@ class EpgRepository(
             cache[key]?.let { return GuideLoad(it) }
             val programs = choosePrograms(playlist, channel)
             putCache(key, programs)
-            val storeId = channel.epgChannelId ?: channel.id
+            val storeId = channel.id
             val savedId = playlistId
-            val pending = if (savedId.isNullOrBlank()) null else storeId to programs
+            val pending = if (savedId.isNullOrBlank() || !hasListing(programs)) null else storeId to programs
             if (pending != null && !deferStore && savedId != null) disk?.writeEpg(savedId, storeId, programs)
             GuideLoad(programs, if (deferStore) pending else null)
         }
@@ -179,8 +187,9 @@ class EpgRepository(
     private suspend fun refresh(playlist: SavedPlaylist?, channel: Channel, key: String) {
         val programs = runCatching { choosePrograms(playlist, channel) }.getOrNull() ?: return
         putCache(key, programs)
+        if (!hasListing(programs)) return
         val playlistId = playlist?.id ?: return
-        disk?.writeEpg(playlistId, channel.epgChannelId ?: channel.id, programs)
+        disk?.writeEpg(playlistId, channel.id, programs)
     }
 
     private suspend fun choosePrograms(playlist: SavedPlaylist?, channel: Channel): List<EpgProgram> {
@@ -195,7 +204,7 @@ class EpgRepository(
         for (program in programs) {
             val title = program.title.trim()
             if (title.isEmpty()) continue
-            if (com.olympus.iptv.data.NameStrip.isPlaceholderEvent(title)) continue
+            if (com.olympus.iptv.data.NameStrip.isBlankListing(title)) continue
             return true
         }
         return false
@@ -203,30 +212,49 @@ class EpgRepository(
 
     private suspend fun fetchPrograms(playlist: SavedPlaylist?, channel: Channel): List<EpgProgram> {
         val epgId = channel.epgChannelId ?: channel.id
-        val fromGuide = xmltv[epgId]
+        val fromGuide = programmesFor(channel, xmltv[epgId]
             ?: xmltv[channel.id]
             ?: xmltvFolded[epgId.lowercase()]
             ?: xmltvFolded[channel.id.lowercase()]
-            ?: emptyList()
-        if (hasListing(fromGuide)) return fromGuide
+            ?: emptyList())
+        if (fromGuide.isNotEmpty()) return fromGuide
         val short = if (playlist?.type == PlaylistType.XTREAM) {
-            runCatching { xtreamClient.getShortEpg(playlist, channel.id) }.getOrDefault(emptyList())
+            programmesFor(channel, shortEpgGate.withPermit {
+                runCatching { xtreamClient.getShortEpg(playlist, channel.id) }.getOrDefault(emptyList())
+            })
         } else {
             emptyList()
         }
-        if (hasListing(short)) return short
+        if (short.isNotEmpty()) return short
         val named = if (nameEpg && channel.kind == ContentKind.LIVE) {
             parsedNames[cacheKey(playlist, channel)]
         } else {
             null
         }
         if (named != null && hasListing(named)) return named
-        return when {
-            fromGuide.isNotEmpty() -> fromGuide
-            short.isNotEmpty() -> short
-            named != null -> named
-            else -> emptyList()
-        }
+        return named ?: emptyList()
+    }
+
+    private fun programmesFor(channel: Channel, programs: List<EpgProgram>): List<EpgProgram> {
+        if (programs.isEmpty()) return programs
+        val now = System.currentTimeMillis()
+        val real = programs.filter { !com.olympus.iptv.data.NameStrip.isBlankListing(it.title) }
+        if (real.isEmpty()) return emptyList()
+        val current = real.filter { it.contains(now) }.map { it.title.trim().lowercase() }.distinct()
+        if (current.size <= 1) return real
+        val matched = real.filter { belongsTo(channel, it) }
+        return matched
+    }
+
+    private fun belongsTo(channel: Channel, program: EpgProgram): Boolean {
+        val slot = slotNumber(channel.name) ?: return false
+        val hay = "${program.title} ${program.description.orEmpty()}"
+        return Regex("(?i)(^|\\D)${Regex.escape(slot)}(\\D|$)").containsMatchIn(hay)
+    }
+
+    private fun slotNumber(name: String): String? {
+        val head = name.substringBefore(':').substringBefore('|').trim()
+        return Regex("(\\d{1,4})\\s*$").find(head)?.groupValues?.get(1)
     }
 
     private fun putCache(key: String, programs: List<EpgProgram>) {
@@ -265,8 +293,7 @@ class EpgRepository(
     }
 
     private fun cacheKey(playlist: SavedPlaylist?, channel: Channel): String {
-        val epgId = channel.epgChannelId ?: channel.id
-        return "${playlist?.id.orEmpty()}::$epgId"
+        return "${playlist?.id.orEmpty()}::${channel.id}"
     }
 
     fun evictExpired(now: Long = System.currentTimeMillis()) {

@@ -349,7 +349,7 @@ class ProgramGuideAdapter(
 
     private fun isChannelFiller(title: String, channelName: String): Boolean {
         if (com.olympus.iptv.playlist.ShowGuide.isEpisode(title)) return false
-        if (com.olympus.iptv.data.NameStrip.isPlaceholderEvent(title)) return true
+        if (com.olympus.iptv.data.NameStrip.isBlankListing(title)) return true
         val program = normalize(title)
         if (program.isEmpty() || program in emptyGuide) return true
         val channel = normalize(channelName)

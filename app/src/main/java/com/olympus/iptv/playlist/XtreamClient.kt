@@ -214,6 +214,7 @@ class XtreamClient(
                     categoryId = fields["category_id"],
                     kind = ContentKind.LIVE,
                     number = fields["num"]?.toIntOrNull(),
+                    epgChannelId = fields["epg_channel_id"]?.takeIf { it.isNotBlank() },
                     tvArchive = archive,
                     tvArchiveDuration = fields["tv_archive_duration"]?.toIntOrNull()
                 ),
@@ -854,7 +855,16 @@ class XtreamClient(
             }
         }
         reader.endObject()
-        val decoded = EpgUtils.decodeTitle(title).ifBlank { return null }
+        val decodedTitle = EpgUtils.decodeTitle(title)
+        val decodedDetail = EpgUtils.decodeTitle(description)
+        val decoded = if (!com.olympus.iptv.data.NameStrip.isBlankListing(decodedTitle)) {
+            decodedTitle
+        } else if (!com.olympus.iptv.data.NameStrip.isBlankListing(decodedDetail)) {
+            decodedDetail
+        } else {
+            decodedTitle
+        }
+        if (decoded.isBlank()) return null
         val start = EpgUtils.parseTimeToMillis(startStamp) ?: EpgUtils.parseTimeToMillis(startText) ?: return null
         val end = EpgUtils.parseTimeToMillis(stopStamp)
             ?: EpgUtils.parseTimeToMillis(endText)
@@ -1286,6 +1296,7 @@ class XtreamClient(
                 categoryId = obj.string("category_id"),
                 kind = ContentKind.LIVE,
                 number = obj.int("num"),
+                epgChannelId = obj.string("epg_channel_id")?.takeIf { it.isNotBlank() },
                 tvArchive = archive,
                 tvArchiveDuration = obj.int("tv_archive_duration")
             )
