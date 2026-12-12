@@ -803,6 +803,8 @@ class PlayerActivity : AppCompatActivity() {
 
     private val leaveAfterBack = Runnable {
         if (isDestroyed) return@Runnable
+        val live = current?.kind == ContentKind.LIVE && current?.seriesId.isNullOrBlank()
+        if (live && !touchPrimary && !musicPlayback) requestPreviewReturn()
         armBrowseBack()
         finish()
     }
@@ -3421,6 +3423,17 @@ class PlayerActivity : AppCompatActivity() {
 
         private var returnToChannels = false
         private var browseBackUntil = 0L
+        private var previewReturn = false
+
+        fun requestPreviewReturn() {
+            previewReturn = true
+        }
+
+        fun takePreviewReturn(): Boolean {
+            val value = previewReturn
+            previewReturn = false
+            return value
+        }
 
         fun armBrowseBack() {
             browseBackUntil = android.os.SystemClock.uptimeMillis() + 800L

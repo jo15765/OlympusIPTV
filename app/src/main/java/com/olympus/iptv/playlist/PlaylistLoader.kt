@@ -169,7 +169,6 @@ class PlaylistLoader(
         val parsed = M3uParser.parse(
             fetchText(resolveM3uUrl(playlist), playlist.username, playlist.password)
         )
-        val allCategory = Category(id = ALL_ID, name = "All channels", kind = ContentKind.LIVE)
         val home = playlist.homeCountry?.takeIf { it.isNotBlank() } ?: "us"
         val localOnly = playlist.includeInternational != true
         val liveChannels = parsed.channels.filter { !isVodGroup(it.groupTitle) }.filter { channel ->
@@ -182,7 +181,7 @@ class PlaylistLoader(
         } else {
             emptyList()
         }
-        val liveCategories = listOf(allCategory) + parsed.categories.filter { !isVodGroup(it.name) }.filter { category ->
+        val liveCategories = parsed.categories.filter { !isVodGroup(it.name) && it.id != ALL_ID }.filter { category ->
             !localOnly || !CountryIndex.isForeign(category.name, home)
         }
         val vodCategories = if (playlist.includeVod) {

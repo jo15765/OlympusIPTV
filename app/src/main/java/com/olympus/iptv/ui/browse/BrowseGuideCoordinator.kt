@@ -1191,6 +1191,7 @@ internal fun BrowseActivity.goBackOneScreen() {
             return
         }
         if (binding.programPane.visibility == View.VISIBLE && focusIsIn(binding.programPane)) {
+            clearGuideReturn()
             landOnOpened = false
             if (railBrowse()) {
                 showMenu(GuideMenu.CHANNELS)
@@ -1258,6 +1259,7 @@ internal fun BrowseActivity.hostOnStop() {
         if (vpnReady()) vpnUi.stop()
         focusHandler.removeCallbacks(clockTick)
         focusHandler.removeCallbacks(welcomeClock)
+        clearGuideReturn()
         runCatching { unregisterReceiver(systemClock) }.let { }
         if (previewReady()) previewCtl.release()
     }
@@ -1339,7 +1341,6 @@ internal fun BrowseActivity.hostOnResume() {
         GroupLock.purgeExpired()
         paintNowPlayingBar()
         paintFreshCount()
-        GuideCoach.maybe(this)
         lifecycleScope.launch {
             val store = (application as OlympusIptvApp).playlistStore
             val prefs = withContext(Dispatchers.IO) { store.devicePrefs() }
@@ -1362,10 +1363,23 @@ internal fun BrowseActivity.hostOnResume() {
             playerClosedAt = android.os.SystemClock.uptimeMillis()
             restorePlaybackFocus = true
             holdChannelId = returnChannelId
+            val holdPreview = PlayerActivity.takePreviewReturn()
             binding.channelList.post {
+                if (holdPreview && section == GuideSection.TV && !touchPrimary) {
+                    val playing = (application as OlympusIptvApp).lastPlayed
+                    if (playing != null &&
+                        playing.kind == ContentKind.LIVE &&
+                        playing.seriesId.isNullOrBlank() &&
+                        playing.streamUrl.isNotBlank()
+                    ) {
+                        guideReturnChannel = playing
+                        returnOnProgram = true
+                    }
+                }
                 restoreAfterPlayer()
                 restoreGuideUiIfPossible()
                 maybeShowGuidePip()
+                if (guideReturnChannel != null) scheduleReturnToFull()
                 paintNowPlayingBar()
                 adoptRemoteLineup()
             }
@@ -1396,7 +1410,7 @@ internal fun BrowseActivity.resumeEntry(channel: Channel): WatchEntry? =
         }
 
 internal fun BrowseActivity.hostDispatchKey(event: KeyEvent): Boolean {
-        if (GuideCoach.onKey(this, event)) return true
+        if (guideReturnChannel != null && event.action == KeyEvent.ACTION_DOWN) scheduleReturnToFull()
         if (browseToolHost.isToolVisible()) {
             when (val tool = supportFragmentManager.findFragmentById(R.id.toolHost)) {
                 is ParentalFragment -> if (tool.dispatchKeyEvent(event)) return true
@@ -2103,7 +2117,39 @@ internal fun BrowseActivity.waitingOnGuide(): Boolean {
     }
 
 internal fun BrowseActivity.queuePreview(channel: Channel) {
+        if (guideReturnChannel != null) return
         previewCtl.queue(channel, liveSection = section == GuideSection.TV)
+    }
+
+internal fun BrowseActivity.scheduleReturnToFull() {
+        if (guideReturnChannel == null) return
+        focusHandler.removeCallbacks(returnToFull)
+        focusHandler.postDelayed(returnToFull, 5_000L)
+    }
+
+internal fun BrowseActivity.clearGuideReturn() {
+        guideReturnChannel = null
+        focusHandler.removeCallbacks(returnToFull)
+    }
+
+internal fun BrowseActivity.resumeHeldLive() {
+        val channel = guideReturnChannel ?: return
+        if (isDestroyed || openingPlayer) return
+        if (section != GuideSection.TV || binding.programPane.visibility != View.VISIBLE) {
+            clearGuideReturn()
+            return
+        }
+        if (binding.groupPin.visibility == View.VISIBLE || browseToolHost.isToolVisible()) {
+            scheduleReturnToFull()
+            return
+        }
+        guideReturnChannel = null
+        focusHandler.removeCallbacks(returnToFull)
+        play(channel)
+        if (!openingPlayer) {
+            guideReturnChannel = channel
+            scheduleReturnToFull()
+        }
     }
 
 internal fun BrowseActivity.startPreview(channel: Channel) {
@@ -2301,6 +2347,10 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                 if (generation == guideEpgStamp && !isDestroyed) {
                     fetchGuidePrograms(saved, still.drop(24))
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                com.olympus.iptv.AppLog.error("Guide", "The program guide failed to load", error)
             } finally {
                 if (generation == guideEpgStamp) missing.forEach { guideEpgBusy.remove(it.id) }
             }

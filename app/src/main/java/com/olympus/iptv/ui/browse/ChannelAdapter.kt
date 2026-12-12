@@ -39,6 +39,13 @@ internal fun stableRowId(vararg parts: String?): Long {
     return hash
 }
 
+internal fun occurrenceRowId(id: String?, occurrence: Int, poster: Boolean = false): Long {
+    var hash = stableRowId(id)
+    if (poster) hash = hash xor 1L
+    if (occurrence > 0) hash = hash xor (occurrence.toLong() * 0x9E3779B9L)
+    return hash
+}
+
 class ChannelAdapter(
     private val onClick: (Channel) -> Unit,
     private val onLongClick: (Channel) -> Boolean = { false },
@@ -265,8 +272,12 @@ class ChannelAdapter(
     override fun getItemCount(): Int = items.size
 
     override fun getItemId(position: Int): Long {
-        val hash = stableRowId(items.getOrNull(position)?.id)
-        return if (posterMode) hash xor 1L else hash
+        val id = items.getOrNull(position)?.id
+        var copies = 0
+        for (index in 0 until position) {
+            if (items[index].id == id) copies++
+        }
+        return occurrenceRowId(id, copies, posterMode)
     }
 
     abstract inner class Holder(view: View) : RecyclerView.ViewHolder(view) {

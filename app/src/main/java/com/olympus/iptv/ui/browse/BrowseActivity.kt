@@ -131,6 +131,8 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
     internal var returnOnProgram = false
     internal var restorePlaybackFocus = false
     internal var playerClosedAt = 0L
+    internal var guideReturnChannel: Channel? = null
+    internal val returnToFull = Runnable { resumeHeldLive() }
     internal var moviesPending = false
     internal var showsPending = false
     @Volatile internal var movieCount = 0

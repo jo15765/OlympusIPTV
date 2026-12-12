@@ -1694,16 +1694,12 @@ internal fun BrowseActivity.render(restoreFocus: Boolean = false, reloadChannels
         val categories = when (section) {
             GuideSection.TV -> {
                 val listed = data.liveCategories.ifEmpty { heldLiveCategories }
+                    .filter { it.id != PlaylistLoader.ALL_ID && !it.name.equals("All channels", ignoreCase = true) }
                     .filter { it.id == com.olympus.iptv.playlist.TwentyFourSeven.GROUP_ID || !com.olympus.iptv.playlist.TwentyFourSeven.mergesCategory(it.name) }
                 if (data.liveCategories.isNotEmpty()) heldLiveCategories = listed
                 val visible = withoutEmptyGroups(visibleGroups(listed, config))
                 val base = if (config.groupOrder.isNullOrEmpty()) LiveGroupOrder.arrange(visible) else visible
-                val withAll = if (base.none { it.id == PlaylistLoader.ALL_ID }) {
-                    listOf(Category(PlaylistLoader.ALL_ID, getString(R.string.all_channels))) + base
-                } else {
-                    base
-                }
-                val assembled = listOf(favorites) + withAll
+                val assembled = listOf(favorites) + base
                 val adultTail = assembled.filter { it.id == com.olympus.iptv.playlist.AdultGroup.GROUP_ID }
                 val ordered = if (adultTail.isEmpty()) assembled else assembled.filterNot { it.id == com.olympus.iptv.playlist.AdultGroup.GROUP_ID } + adultTail
                 withFresh(ordered)
@@ -2689,6 +2685,7 @@ internal fun BrowseActivity.playDirect(
         rememberReturn: Boolean = true,
         enterPip: Boolean = false
     ) {
+        if (guideReturnChannel != null) clearGuideReturn()
         if (rememberReturn) {
             returnMenu = guideMenu
             returnChannelId = channel.id

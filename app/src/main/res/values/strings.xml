@@ -78,6 +78,7 @@
     <string name="sports_loading">Loading scores…</string>
     <string name="sports_none">No games on the board right now.</string>
     <string name="sports_no_channel">No live channel matched this game.</string>
+    <string name="sports_airing_on">Airing on %1$s</string>
     <string name="sports_live_now">Live now</string>
     <string name="sports_today">Today</string>
     <string name="sports_standings">Standings</string>

@@ -64,7 +64,14 @@ class ProgramGuideAdapter(
         for (i in channels.indices) indexById.putIfAbsent(channels[i].id, i)
     }
 
-    override fun getItemId(position: Int): Long = stableRowId(channels.getOrNull(position)?.id)
+    override fun getItemId(position: Int): Long {
+        val id = channels.getOrNull(position)?.id
+        var copies = 0
+        for (index in 0 until position) {
+            if (channels[index].id == id) copies++
+        }
+        return occurrenceRowId(id, copies)
+    }
 
     var slotPx = dp(240)
         private set
@@ -179,7 +186,13 @@ class ProgramGuideAdapter(
 
     fun put(id: String, list: List<EpgProgram>) {
         programs[id] = list
-        indexById[id]?.let { notifyItemChanged(it, PAYLOAD_EPG) }
+        val index = indexById[id] ?: return
+        val listView = host
+        if (listView != null && listView.isComputingLayout) {
+            listView.post { if (indexById[id] == index) notifyItemChanged(index, PAYLOAD_EPG) }
+        } else {
+            notifyItemChanged(index, PAYLOAD_EPG)
+        }
     }
 
     fun columnAt(channel: Channel, time: Long): Int {

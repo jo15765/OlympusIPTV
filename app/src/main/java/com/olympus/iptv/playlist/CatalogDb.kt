@@ -3384,24 +3384,61 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         val db = readableDatabase
         val freshAfter = System.currentTimeMillis() - 6L * 3_600_000L
         for (chunk in ids.asSequence().filter { it.isNotBlank() }.distinct().chunked(200)) {
-            val marks = chunk.joinToString(",") { "?" }
-            val args = ArrayList<String>(chunk.size + 1)
-            args.add(playlistId)
-            args.addAll(chunk)
-            db.rawQuery(
-                "SELECT channel_id, payload, fetched_at FROM epg_cache WHERE playlist_id=? AND channel_id IN ($marks)",
-                args.toTypedArray()
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    if (cursor.getLong(2) < freshAfter) continue
-                    val id = cursor.getString(0) ?: continue
-                    val payload = cursor.getString(1) ?: continue
-                    out[id] = decodeEpg(payload, fromMs, toMs)
+            val loaded = runCatching { readEpgChunk(db, playlistId, chunk, freshAfter, fromMs, toMs) }
+                .getOrElse {
+                    chunk.mapNotNull { id ->
+                        val programs = readOneEpg(db, playlistId, id, freshAfter, fromMs, toMs) ?: return@mapNotNull null
+                        id to programs
+                    }.toMap()
                 }
-            }
+            out.putAll(loaded)
         }
         out
     }
+
+    private fun readEpgChunk(
+        db: SQLiteDatabase,
+        playlistId: String,
+        chunk: List<String>,
+        freshAfter: Long,
+        fromMs: Long,
+        toMs: Long
+    ): Map<String, List<com.olympus.iptv.data.EpgProgram>> {
+        val marks = chunk.joinToString(",") { "?" }
+        val args = ArrayList<String>(chunk.size + 1)
+        args.add(playlistId)
+        args.addAll(chunk)
+        val out = HashMap<String, List<com.olympus.iptv.data.EpgProgram>>()
+        db.rawQuery(
+            "SELECT channel_id, payload, fetched_at FROM epg_cache WHERE playlist_id=? AND channel_id IN ($marks)",
+            args.toTypedArray()
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                if (cursor.getLong(2) < freshAfter) continue
+                val id = cursor.getString(0) ?: continue
+                val payload = cursor.getString(1) ?: continue
+                out[id] = decodeEpg(payload, fromMs, toMs)
+            }
+        }
+        return out
+    }
+
+    private fun readOneEpg(
+        db: SQLiteDatabase,
+        playlistId: String,
+        channelId: String,
+        freshAfter: Long,
+        fromMs: Long,
+        toMs: Long
+    ): List<com.olympus.iptv.data.EpgProgram>? = runCatching {
+        db.rawQuery(
+            "SELECT payload, fetched_at FROM epg_cache WHERE playlist_id=? AND channel_id=?",
+            arrayOf(playlistId, channelId)
+        ).use { cursor ->
+            if (!cursor.moveToFirst() || cursor.getLong(1) < freshAfter) return@use null
+            decodeEpg(cursor.getString(0), fromMs, toMs)
+        }
+    }.getOrNull()
 
     fun readEpg(playlistId: String, channelId: String): Pair<Long, List<com.olympus.iptv.data.EpgProgram>>? = read {
         readableDatabase.query(

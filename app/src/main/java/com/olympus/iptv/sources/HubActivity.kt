@@ -400,7 +400,84 @@ class HubActivity : AppCompatActivity() {
     }
 
     private fun openGame(game: SportsGame) {
+        if (game.state == "in") {
+            openLiveGame(game)
+            return
+        }
         watch(MediaRow(game.id, game.away.short, game.broadcast, game.state, "${game.away.short}|${game.home.short}"))
+    }
+
+    private fun openLiveGame(game: SportsGame) {
+        val networks = broadcastNetworks(game.broadcast)
+        val teams = listOf(game.away.short, game.home.short, game.away.name, game.home.name)
+            .map { it.trim() }
+            .filter { it.length >= 3 }
+            .distinct()
+        if (playlistId.isBlank() || (networks.isEmpty() && teams.isEmpty())) {
+            binding.hubStatus.text = getString(R.string.sports_no_channel)
+            return
+        }
+        binding.hubStatus.text = getString(R.string.sports_loading)
+        lifecycleScope.launch {
+            val match = withContext(Dispatchers.IO) {
+                val db = (application as OlympusIptvApp).catalogDb
+                var best: Channel? = null
+                var bestScore = 0
+                for (network in networks) {
+                    val hits = runCatching {
+                        db.searchChannels(playlistId, CatalogDb.LIVE, network, 16)
+                    }.getOrDefault(emptyList())
+                    for (hit in hits) {
+                        if (hit.streamUrl.isBlank()) continue
+                        val score = networkScore(hit.name, network)
+                        if (score > bestScore) {
+                            best = hit
+                            bestScore = score
+                        }
+                    }
+                }
+                val picked = best ?: teams.flatMap { name ->
+                    runCatching { db.searchChannels(playlistId, CatalogDb.LIVE, name, 8) }.getOrDefault(emptyList())
+                }.firstOrNull { channel ->
+                    channel.streamUrl.isNotBlank() && teams.all { channel.name.contains(it, ignoreCase = true) }
+                } ?: teams.flatMap { name ->
+                    runCatching { db.searchChannels(playlistId, CatalogDb.LIVE, name, 8) }.getOrDefault(emptyList())
+                }.firstOrNull { it.streamUrl.isNotBlank() }
+                picked?.let { db.readChannel(playlistId, CatalogDb.LIVE, it.id) } ?: picked
+            }
+            if (match == null || match.streamUrl.isBlank()) {
+                binding.hubStatus.text = getString(R.string.sports_no_channel)
+            } else {
+                binding.hubStatus.text = getString(R.string.sports_airing_on, match.name)
+                startActivity(PlayerActivity.intent(this@HubActivity, match, game.broadcast, game.status, 0, playlistId))
+            }
+        }
+    }
+
+    private fun broadcastNetworks(broadcast: String): List<String> {
+        val body = broadcast.substringAfter(':', broadcast).trim()
+        if (body.isBlank()) return emptyList()
+        return body.split(Regex("\\s*/\\s*|\\s*,\\s*|\\s+&\\s+|\\s+and\\s+", RegexOption.IGNORE_CASE))
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .distinct()
+    }
+
+    private fun networkScore(name: String, network: String): Int {
+        val clean = name.lowercase().replace(Regex("\\b(fhd|uhd|hd|sd|4k)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val needle = network.lowercase().trim()
+        if (needle.isEmpty() || !clean.contains(needle)) return -1
+        var score = when {
+            clean == needle -> 100
+            clean.startsWith("$needle ") || clean.startsWith("$needle|") -> 80
+            else -> 40
+        }
+        for (extra in listOf("news", "deportes", "plus", "+", " goal")) {
+            if (extra in clean && extra !in needle) score -= 30
+        }
+        return score
     }
 
     private fun openMusic() {
