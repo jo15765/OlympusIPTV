@@ -187,7 +187,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     }
 
     private fun liveEventWindowSql(): String =
-        "(is_event_slot = 0 OR event_start_ms = -1 OR (event_start_ms > 0 AND ? >= event_start_ms AND ? < event_end_ms))"
+        "(is_event_slot = 0 OR event_start_ms = -1 OR event_start_ms = 0 OR (event_start_ms > 0 AND ? >= event_start_ms AND ? < event_end_ms))"
 
     fun readLiveEventsHub(
         playlistId: String,
@@ -483,10 +483,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         val preWindow = now + NameStrip.PRE_EVENT_WINDOW_MS
         val postGraceCutoff = now - NameStrip.POST_EVENT_GRACE_MS
         val liveFilterSql = if (bucket == LIVE && !keepEnded) {
-            " AND UPPER(name) NOT LIKE '%: NO EVENT%' AND UPPER(name) NOT LIKE '%| NO EVENT%'" +
-                " AND ${liveEventWindowSql()}"
-        } else if (bucket == LIVE) {
-            " AND UPPER(name) NOT LIKE '%: NO EVENT%' AND UPPER(name) NOT LIKE '%| NO EVENT%'"
+            " AND ${liveEventWindowSql()}"
         } else {
             ""
         }
@@ -593,7 +590,6 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     "channels",
                     LIST_COLUMNS,
                     "playlist_id=? AND bucket=? AND (category_id=? OR group_title=?) " +
-                        "AND UPPER(name) NOT LIKE '%: NO EVENT%' AND UPPER(name) NOT LIKE '%| NO EVENT%' " +
                         "AND ${liveEventWindowSql()}",
                     arrayOf(playlistId, bucket, categoryId, categoryId, preWindow.toString(), postGraceCutoff.toString()),
                     null,
@@ -677,8 +673,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             rounds += 1
             val fetchLimit = ((limit - visible.size) * 2).coerceAtLeast(40).coerceAtMost(200)
             val where = StringBuilder(
-                "playlist_id=? AND bucket=? AND is_247=1 " +
-                    "AND UPPER(name) NOT LIKE '%: NO EVENT%' AND UPPER(name) NOT LIKE '%| NO EVENT%'"
+                "playlist_id=? AND bucket=? AND is_247=1 "
             )
             val args = ArrayList<String>(6).apply {
                 add(playlistId)
@@ -749,8 +744,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         db.query(
             "channels",
             LIST_COLUMNS,
-            "playlist_id=? AND bucket=? AND is_247=1 " +
-                "AND UPPER(name) NOT LIKE '%: NO EVENT%' AND UPPER(name) NOT LIKE '%| NO EVENT%'",
+            "playlist_id=? AND bucket=? AND is_247=1 ",
             arrayOf(playlistId, LIVE),
             null,
             null,
@@ -2382,7 +2376,15 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     nowEndMs = cached?.third ?: 0L
                 )
                 if (!status.isEventSlot && status.eventStartMs <= 0L && status.eventEndMs <= 0L) continue
-                slots.add(arrayOf(pid, id, if (status.isEventSlot) 1L else 0L, status.eventStartMs, status.eventEndMs))
+                val confirmedEmpty = cached != null && NameStrip.isPlaceholderEvent(cached.first)
+                val slotStart = when {
+                    confirmedEmpty -> -2L
+                    status.eventStartMs > 0L -> status.eventStartMs
+                    status.isEventSlot -> -1L
+                    else -> status.eventStartMs
+                }
+                val slotEnd = if (slotStart > 0L) status.eventEndMs else 0L
+                slots.add(arrayOf(pid, id, if (status.isEventSlot || confirmedEmpty) 1L else 0L, slotStart, slotEnd))
             }
         }
         write {
@@ -2492,8 +2494,6 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             SELECT id, name, group_title, category_id, epg_channel_id, country_id
             FROM channels
             WHERE playlist_id=? AND bucket=?
-              AND UPPER(name) NOT LIKE '%: NO EVENT%'
-              AND UPPER(name) NOT LIKE '%| NO EVENT%'
               AND (
                 ${liveEventWindowSql()}
                 OR LOWER(IFNULL(group_title, '')) LIKE 'catch-up%'
@@ -2525,7 +2525,8 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     nowEndMs = cachedEpg?.third ?: 0L
                 )
                 val catchupGroup = LiveGroupOrder.isCatchup(groupTitle) || LiveGroupOrder.isCatchup(categoryId)
-                if (!status.isVisibleAt(now) && !catchupGroup) continue
+                val unresolved = cachedEpg == null && status.isEventSlot && status.eventStartMs == 0L
+                if (!status.isVisibleAt(now) && !catchupGroup && !unresolved) continue
 
                 val key = categoryId?.takeIf { it.isNotBlank() } ?: groupTitle?.takeIf { it.isNotBlank() }
                 if (key != null) {
@@ -3501,7 +3502,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             ?: programs.firstOrNull { it.startMillis > now }
         if (activeProg != null && NameStrip.isPlaceholderEvent(activeProg.title)) {
             db.execSQL(
-                "UPDATE channels SET is_event_slot=1, event_start_ms=0, event_end_ms=0 WHERE playlist_id=? AND bucket=? AND (id=? OR epg_channel_id=?)",
+                "UPDATE channels SET is_event_slot=1, event_start_ms=-2, event_end_ms=0 WHERE playlist_id=? AND bucket=? AND (id=? OR epg_channel_id=?)",
                 arrayOf(playlistId, LIVE, channelId, channelId)
             )
         } else if (activeProg != null && activeProg.startMillis > 0L && activeProg.endMillis > activeProg.startMillis) {

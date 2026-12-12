@@ -237,9 +237,6 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
         setContentView(binding.root)
         watchBrowseWidth()
         binding.root.post {
-            com.olympus.iptv.ui.RemoteTip.show(this, getString(R.string.remote_tip_browse), binding.root as? android.view.ViewGroup)
-        }
-        binding.root.post {
             reportFullyDrawn()
             (application as OlympusIptvApp).warmAfterFirstFrame()
         }
@@ -2378,9 +2375,12 @@ internal suspend fun BrowseActivity.fetchGuidePrograms(saved: SavedPlaylist, cha
                 val list = displays[id] ?: pulled[id].orEmpty()
                 val nowNext = com.olympus.iptv.playlist.EpgUtils.nowNext(list)
                 epgCache[id] = nowNext
-                val firstTitle = nowNext.now?.title ?: list.firstOrNull()?.title
-                if (com.olympus.iptv.data.NameStrip.isPlaceholderEvent(firstTitle) &&
-                    !firstTitle.isNullOrBlank() &&
+                val hasProgram = list.any { program ->
+                    val title = program.title.trim()
+                    title.isNotEmpty() && !com.olympus.iptv.data.NameStrip.isPlaceholderEvent(title)
+                }
+                if (!hasProgram &&
+                    list.isNotEmpty() &&
                     section == GuideSection.TV &&
                     selectedCategoryId != null &&
                     selectedCategoryId != PlaylistLoader.FAVORITES_ID

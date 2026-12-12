@@ -192,7 +192,7 @@ object NameStrip {
         nowEndMs: Long = 0L
     ): StreamStatus {
         val ch = sanitizeRaw(rawChannel)
-        val cleanEpg = if (isDummyEpgId(epgChannelId)) "" else sanitizeRaw(nowTitle.orEmpty())
+        val cleanEpg = sanitizeRaw(nowTitle.orEmpty())
 
         val firstPipe = ch.indexOf('|')
         if (firstPipe in 1..4) {

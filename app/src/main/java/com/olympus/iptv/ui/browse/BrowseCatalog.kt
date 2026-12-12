@@ -151,7 +151,8 @@ internal fun BrowseActivity.prepareGroup(
                 nowEndMs = cachedEpg?.endMillis ?: 0L
             )
 
-            if (!status.isVisibleAt(now)) continue
+            val unresolved = cachedEpg == null && status.isEventSlot && status.eventStartMs == 0L
+            if (!status.isVisibleAt(now) && !unresolved) continue
         }
         val name = ChannelNames.present(channel, config)
         out.add(if (name == channel.name) channel else channel.copy(name = name))

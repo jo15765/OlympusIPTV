@@ -425,11 +425,14 @@ class HubActivity : AppCompatActivity() {
                 var bestScore = 0
                 for (network in networks) {
                     val hits = runCatching {
-                        db.searchChannels(playlistId, CatalogDb.LIVE, network, 16)
+                        db.searchChannels(playlistId, CatalogDb.LIVE, network, 48)
                     }.getOrDefault(emptyList())
                     for (hit in hits) {
                         if (hit.streamUrl.isBlank()) continue
-                        val score = networkScore(hit.name, network)
+                        var score = networkScore(hit.name, network)
+                        if (score < 0) continue
+                        if (namesGame(hit.name, game)) score += 250
+                        if (placeholderChannel(hit.name)) score -= 60
                         if (score > bestScore) {
                             best = hit
                             bestScore = score
@@ -461,6 +464,24 @@ class HubActivity : AppCompatActivity() {
             .map { it.trim() }
             .filter { it.length >= 2 }
             .distinct()
+    }
+
+    private fun namesGame(name: String, game: SportsGame): Boolean {
+        val pairs = listOf(
+            game.away.short to game.home.short,
+            game.away.name to game.home.name
+        )
+        return pairs.any { (away, home) ->
+            away.length >= 3 && home.length >= 3 &&
+                name.contains(away, ignoreCase = true) &&
+                name.contains(home, ignoreCase = true)
+        }
+    }
+
+    private fun placeholderChannel(name: String): Boolean {
+        val tail = name.substringAfterLast(':').substringAfterLast('|').trim()
+        return com.olympus.iptv.data.NameStrip.isPlaceholderEvent(tail) ||
+            com.olympus.iptv.data.NameStrip.isPlaceholderEvent(name)
     }
 
     private fun networkScore(name: String, network: String): Int {

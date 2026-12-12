@@ -153,16 +153,10 @@ class EpgRepository(
         deferStore: Boolean = false
     ): GuideLoad {
         val key = cacheKey(playlist, channel)
-        if (channel.kind == ContentKind.LIVE &&
-            (com.olympus.iptv.data.NameStrip.isDummyEpgId(channel.epgChannelId) ||
-                DummyEpg.parseEventStartMillis(channel.name) != null)
-        ) {
-            return GuideLoad(DummyEpg.programs(channel.name).map { EpgTiming.dress(it, System.currentTimeMillis()) })
-        }
         cache[key]?.let { return GuideLoad(it) }
         val playlistId = playlist?.id
         val stored = if (playlistId.isNullOrBlank()) null else disk?.readEpg(playlistId, channel.epgChannelId ?: channel.id)
-        if (stored != null) {
+        if (stored != null && hasListing(stored.second)) {
             putCache(key, stored.second)
             val freshEnough = System.currentTimeMillis() - stored.first < STALE_MS
             if (!freshEnough) refreshScope?.launch { refresh(playlist, channel, key) }
@@ -172,7 +166,7 @@ class EpgRepository(
         val mutex = inflight.getOrPut(key) { Mutex() }
         return mutex.withLock {
             cache[key]?.let { return GuideLoad(it) }
-            val programs = fetchPrograms(playlist, channel)
+            val programs = choosePrograms(playlist, channel)
             putCache(key, programs)
             val storeId = channel.epgChannelId ?: channel.id
             val savedId = playlistId
@@ -183,10 +177,28 @@ class EpgRepository(
     }
 
     private suspend fun refresh(playlist: SavedPlaylist?, channel: Channel, key: String) {
-        val programs = runCatching { fetchPrograms(playlist, channel) }.getOrNull() ?: return
+        val programs = runCatching { choosePrograms(playlist, channel) }.getOrNull() ?: return
         putCache(key, programs)
         val playlistId = playlist?.id ?: return
         disk?.writeEpg(playlistId, channel.epgChannelId ?: channel.id, programs)
+    }
+
+    private suspend fun choosePrograms(playlist: SavedPlaylist?, channel: Channel): List<EpgProgram> {
+        val fetched = fetchPrograms(playlist, channel)
+        if (channel.kind != ContentKind.LIVE) return fetched
+        if (hasListing(fetched)) return fetched
+        val named = DummyEpg.programs(channel.name)
+        return if (hasListing(named)) named else fetched.ifEmpty { named }
+    }
+
+    private fun hasListing(programs: List<EpgProgram>): Boolean {
+        for (program in programs) {
+            val title = program.title.trim()
+            if (title.isEmpty()) continue
+            if (com.olympus.iptv.data.NameStrip.isPlaceholderEvent(title)) continue
+            return true
+        }
+        return false
     }
 
     private suspend fun fetchPrograms(playlist: SavedPlaylist?, channel: Channel): List<EpgProgram> {
@@ -195,16 +207,25 @@ class EpgRepository(
             ?: xmltv[channel.id]
             ?: xmltvFolded[epgId.lowercase()]
             ?: xmltvFolded[channel.id.lowercase()]
-        val loaded = when {
-            !fromGuide.isNullOrEmpty() -> fromGuide
-            playlist?.type == PlaylistType.XTREAM -> xtreamClient.getShortEpg(playlist, channel.id)
-            else -> emptyList()
+            ?: emptyList()
+        if (hasListing(fromGuide)) return fromGuide
+        val short = if (playlist?.type == PlaylistType.XTREAM) {
+            runCatching { xtreamClient.getShortEpg(playlist, channel.id) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
         }
+        if (hasListing(short)) return short
+        val named = if (nameEpg && channel.kind == ContentKind.LIVE) {
+            parsedNames[cacheKey(playlist, channel)]
+        } else {
+            null
+        }
+        if (named != null && hasListing(named)) return named
         return when {
-            loaded.isNotEmpty() -> loaded
-            nameEpg && channel.kind == ContentKind.LIVE ->
-                parsedNames[cacheKey(playlist, channel)] ?: DummyEpg.programs(channel.name)
-            else -> loaded
+            fromGuide.isNotEmpty() -> fromGuide
+            short.isNotEmpty() -> short
+            named != null -> named
+            else -> emptyList()
         }
     }
 
