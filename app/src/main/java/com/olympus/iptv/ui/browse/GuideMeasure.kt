@@ -62,14 +62,17 @@ internal fun BrowseActivity.applyGuideRowHeight(tall: Boolean) {
     val height = GuideMetrics.rowPx(dp, resources.displayMetrics.density)
     val programChanged = programAdapter.rowHeight != height
     val channelChanged = channelAdapter.guideRowHeight != height
-    if (!programChanged && !channelChanged) return
+    if (!programChanged && !channelChanged) {
+        if (binding.programPane.visibility == android.view.View.VISIBLE) lockGuideRows()
+        return
+    }
     programAdapter.rowHeight = height
     channelAdapter.guideRowHeight = height
     applyAttachedRowHeight(binding.programList, height)
     if (binding.programPane.visibility == android.view.View.VISIBLE) {
         applyAttachedRowHeight(binding.channelList, height)
         binding.programList.post {
-            alignGuide(binding.channelList, binding.programList)
+            lockGuideRows(force = true)
         }
     }
 }

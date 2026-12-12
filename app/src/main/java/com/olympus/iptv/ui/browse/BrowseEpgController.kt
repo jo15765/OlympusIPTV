@@ -151,7 +151,7 @@ class BrowseEpgController(
                     browse.buildProgramHeader()
                 }
                 browse.syncProgramRowHeight()
-                browse.alignGuide(binding.channelList, binding.programList)
+                browse.lockGuideRows(force = true)
                 positionNowLine(programAdapter.scrollX)
             }
         }
@@ -172,8 +172,7 @@ class BrowseEpgController(
         }
         if (snap.channelScroll > 0) {
             binding.channelList.post {
-                binding.channelList.scrollToPosition(snap.channelScroll)
-                (activity as? BrowseActivity)?.alignGuide(binding.channelList, binding.programList)
+                (activity as? BrowseActivity)?.scrollGuideTogether(snap.channelScroll)
             }
         }
         if (snap.programScrollX > 0) {

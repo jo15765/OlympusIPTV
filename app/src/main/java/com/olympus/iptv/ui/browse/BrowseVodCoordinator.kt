@@ -1170,14 +1170,6 @@ internal fun BrowseActivity.paintFreshCount() {
         binding.freshCount.visibility = android.view.View.GONE
     }
 
-internal fun BrowseActivity.maybeShowBackupTip() {
-        if (!touchPrimary) return
-        val prefs = getSharedPreferences("olympus_tips", android.content.Context.MODE_PRIVATE)
-        if (prefs.getBoolean("backup_tip_shown", false)) return
-        prefs.edit().putBoolean("backup_tip_shown", true).apply()
-        Toast.makeText(this, R.string.backup_tip, Toast.LENGTH_LONG).show()
-    }
-
 internal fun BrowseActivity.showVpnStatus(state: TunnelState) {
         val detail = when (state) {
             is TunnelState.Off -> getString(R.string.admin_vpn_detail)
@@ -1986,7 +1978,7 @@ internal fun BrowseActivity.publishChannels(channels: List<Channel>, scrollTop: 
             groupLabel(selectedCategoryId),
             sequentialNumbers = selectedCategoryId == PlaylistLoader.FAVORITES_ID
         )
-        if (scrollTop) binding.channelList.scrollToPosition(0)
+        if (scrollTop) scrollGuideTogether(0)
         finishChannelPane(channels)
         syncProgramGuide()
         markChannelsReady()
@@ -2183,9 +2175,9 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
                 }
                 val remembered = groupScrollOffset[categoryId] ?: 0
                 when {
-                    restoreRow >= 0 -> binding.channelList.scrollToPosition(restoreRow)
-                    remembered in named.indices -> binding.channelList.scrollToPosition(remembered)
-                    else -> binding.channelList.scrollToPosition(0)
+                    restoreRow >= 0 -> scrollGuideTogether(restoreRow)
+                    remembered in named.indices -> scrollGuideTogether(remembered)
+                    else -> scrollGuideTogether(0)
                 }
                 finishChannelPane(named)
                 markChannelsReady()
@@ -2195,7 +2187,7 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
                     visibleChannels.addAll(named)
                     showChannelSkeleton(false)
                     channelAdapter.submit(named, groupLabel(categoryId), sequentialNumbers = false)
-                    binding.channelList.scrollToPosition(0)
+                    scrollGuideTogether(0)
                     finishChannelPane(named)
                     markChannelsReady()
                 } else {
@@ -2565,17 +2557,16 @@ internal fun BrowseActivity.focusReturnChannel(row: Int) {
             focusChannelPane()
             return
         }
-        val layout = binding.channelList.layoutManager as? LinearLayoutManager
-        if (layout != null) {
-            layout.scrollToPositionWithOffset(row, (12 * resources.displayMetrics.density).toInt())
-        } else {
-            binding.channelList.scrollToPosition(row)
-        }
+        val nudge = (12 * resources.displayMetrics.density).toInt()
+        scrollGuideTogether(row, nudge)
         binding.channelList.post {
             if (isDestroyed) return@post
             focusRowAt(binding.channelList, row, R.id.playTarget)
             binding.channelList.post {
-                if (!isDestroyed) focusRowAt(binding.channelList, row, R.id.playTarget)
+                if (!isDestroyed) {
+                    lockGuideRows(force = true)
+                    focusRowAt(binding.channelList, row, R.id.playTarget)
+                }
             }
         }
     }

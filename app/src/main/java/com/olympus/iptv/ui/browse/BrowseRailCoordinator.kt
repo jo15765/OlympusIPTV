@@ -462,7 +462,6 @@ internal fun BrowseActivity.paintAdminParentalSummary() {
             }
             paintParentalChip(locked)
             paintLastGroupChip()
-            maybeShowBackupTip()
         }
     }
 
@@ -1147,6 +1146,7 @@ internal fun BrowseActivity.focusProgram(row: Int, column: Int, attempts: Int = 
         binding.channelList.scrollToPosition(safeRow)
         binding.programList.post {
             guideScrollSync = false
+            lockGuideRows(force = true)
             val track = binding.programList.findViewHolderForAdapterPosition(safeRow)
                 ?.itemView as? ProgramRowView
             if (track == null || track.columnCount == 0) {
@@ -1170,10 +1170,14 @@ internal fun BrowseActivity.focusProgram(row: Int, column: Int, attempts: Int = 
 
 internal fun BrowseActivity.focusRowAt(list: androidx.recyclerview.widget.RecyclerView, index: Int, focusId: Int) {
         if (index < 0) return
-        list.scrollToPosition(index)
+        if (list === binding.channelList || list === binding.programList) {
+            scrollGuideTogether(index)
+        } else {
+            list.scrollToPosition(index)
+        }
         list.post {
-            if (list === binding.channelList) alignGuide(binding.channelList, binding.programList)
-            if (list === binding.programList) alignGuide(binding.programList, binding.channelList)
+            if (list === binding.channelList) lockGuideRows(force = true)
+            if (list === binding.programList) lockGuideRows(force = true)
             val row = list.findViewHolderForAdapterPosition(index)?.itemView
             if (row == null) {
                 list.post { focusRow(list.findViewHolderForAdapterPosition(index)?.itemView, focusId) }

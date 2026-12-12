@@ -774,20 +774,6 @@
         </LinearLayout>
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/touchTip"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:background="@drawable/bg_panel"
-        android:elevation="12dp"
-        android:paddingHorizontal="20dp"
-        android:paddingVertical="14dp"
-        android:text="@string/player_touch_tip"
-        android:textColor="@color/text_primary"
-        android:textSize="15sp"
-        android:visibility="gone" />
-
     <LinearLayout
         android:id="@+id/subtitlePanel"
         android:layout_width="420dp"

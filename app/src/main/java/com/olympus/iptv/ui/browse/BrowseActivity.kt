@@ -422,6 +422,8 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
 
     internal var guideRealignPosted = false
 
+    internal var guideAlignRetry = 0
+
     internal val halfHourMs = 30L * 60L * 1000L
 
     internal var guideHeaderHalfHour = -1L

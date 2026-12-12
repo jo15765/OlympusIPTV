@@ -261,9 +261,6 @@ class PlayerActivity : AppCompatActivity() {
             hud.setVisible(com.olympus.iptv.data.ProFeatureStore.playback(this).statsOverlayEnabled)
         }
         applySubtitleAppearance()
-        binding.root.post {
-            com.olympus.iptv.ui.RemoteTip.show(this, getString(R.string.remote_tip_player), binding.root as? android.view.ViewGroup)
-        }
         miniGuide = PlayerMiniGuide(
             binding.miniGuide,
             binding.miniGuideList,
@@ -473,7 +470,6 @@ class PlayerActivity : AppCompatActivity() {
         if (!touchPrimary) {
             binding.btnMenuBack.visibility = View.GONE
             binding.phoneDock.visibility = View.GONE
-            binding.touchTip.visibility = View.GONE
             return
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -519,7 +515,6 @@ class PlayerActivity : AppCompatActivity() {
                 exo.seekTo((duration * progress) / 1000L)
             }
         })
-        showTouchTipOnce()
         layoutPhonePortraitDock()
         menuBaseBottom = binding.playbackMenu.paddingBottom
         overlayBaseTop = binding.overlay.paddingTop
@@ -2428,17 +2423,6 @@ class PlayerActivity : AppCompatActivity() {
         if (!touchPrimary || !::binding.isInitialized) return
         val playing = player?.playWhenReady == true
         binding.btnPhonePlay.setText(if (playing) R.string.player_pause else R.string.player_play)
-    }
-
-    private fun showTouchTipOnce() {
-        if (!touchPrimary) return
-        val prefs = playerPrefs()
-        if (prefs.getBoolean("touch_tip_seen", false)) return
-        binding.touchTip.visibility = View.VISIBLE
-        binding.touchTip.postDelayed({
-            if (!isDestroyed && ::binding.isInitialized) binding.touchTip.visibility = View.GONE
-            prefs.edit().putBoolean("touch_tip_seen", true).apply()
-        }, 4_500L)
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {

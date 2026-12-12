@@ -2232,10 +2232,12 @@ internal fun BrowseActivity.ensureProgramGuide() {
             binding.programList.childCount > 0
         if (rowsReady) {
             positionNowLine(programAdapter.scrollX)
+            lockGuideRows()
         } else {
             binding.programList.post {
                 syncProgramRowHeight()
                 positionNowLine(programAdapter.scrollX)
+                lockGuideRows(force = true)
             }
         }
     }
@@ -2412,6 +2414,37 @@ internal fun BrowseActivity.scheduleGuideAlign(
         source.postOnAnimation(alignGuideRunnable)
     }
 
+internal fun BrowseActivity.lockGuideRows(force: Boolean = false) {
+        if (!viewReady() || !guideReady()) return
+        if (section != GuideSection.TV || binding.programPane.visibility != View.VISIBLE) {
+            guideAlignRetry = 0
+            return
+        }
+        if (force) guideScrollSync = false
+        if (guideScrollSync) return
+        alignGuide(binding.channelList, binding.programList)
+    }
+
+internal fun BrowseActivity.scrollGuideTogether(row: Int, offset: Int = 0) {
+        if (row < 0) return
+        val channels = binding.channelList.layoutManager as? LinearLayoutManager
+        val programs = binding.programList.layoutManager as? LinearLayoutManager
+        guideScrollSync = true
+        guideAlignRetry = 0
+        if (channels != null) channels.scrollToPositionWithOffset(row, offset) else binding.channelList.scrollToPosition(row)
+        if (section == GuideSection.TV && binding.programPane.visibility == View.VISIBLE && programs != null) {
+            programs.scrollToPositionWithOffset(row, offset)
+        }
+        binding.channelList.post {
+            if (isDestroyed) {
+                guideScrollSync = false
+                return@post
+            }
+            guideScrollSync = false
+            lockGuideRows(force = true)
+        }
+    }
+
 internal fun BrowseActivity.scheduleGuideRealign() {
         if (binding.programPane.visibility != View.VISIBLE) return
         val idle = androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE
@@ -2422,7 +2455,7 @@ internal fun BrowseActivity.scheduleGuideRealign() {
             guideRealignPosted = false
             if (binding.programPane.visibility != View.VISIBLE) return@post
             if (binding.channelList.scrollState != idle || binding.programList.scrollState != idle) return@post
-            alignGuide(binding.channelList, binding.programList)
+            lockGuideRows(force = true)
         }
     }
 
@@ -2470,17 +2503,27 @@ internal fun BrowseActivity.alignGuide(
         source: androidx.recyclerview.widget.RecyclerView,
         target: androidx.recyclerview.widget.RecyclerView
     ) {
-        if (guideScrollSync || binding.programPane.visibility != View.VISIBLE) return
+        if (binding.programPane.visibility != View.VISIBLE) {
+            guideAlignRetry = 0
+            return
+        }
+        if (guideScrollSync) return
         val from = source.layoutManager as? LinearLayoutManager ?: return
         val to = target.layoutManager as? LinearLayoutManager ?: return
+        if (from.itemCount == 0 || to.itemCount == 0) return
         val index = from.findFirstVisibleItemPosition()
         if (index == androidx.recyclerview.widget.RecyclerView.NO_POSITION) return
-        val child = from.findViewByPosition(index) ?: return
-        val offset = child.top - source.paddingTop
+        val child = from.findViewByPosition(index)
+        val offset = if (child != null) {
+            child.top - source.paddingTop
+        } else {
+            0
+        }
         val shown = to.findViewByPosition(index)
-        if (shown != null && (shown.top - target.paddingTop) == offset) {
+        if (child != null && shown != null && (shown.top - target.paddingTop) == offset) {
             lastAlignIndex = index
             lastAlignTop = offset
+            guideAlignRetry = 0
             return
         }
         guideScrollSync = true
@@ -2488,13 +2531,22 @@ internal fun BrowseActivity.alignGuide(
         lastAlignTop = offset
         to.scrollToPositionWithOffset(index, offset)
         target.post {
+            if (isDestroyed || binding.programPane.visibility != View.VISIBLE) {
+                guideScrollSync = false
+                guideAlignRetry = 0
+                return@post
+            }
             val followIndex = from.findFirstVisibleItemPosition()
             val followChild = if (followIndex == androidx.recyclerview.widget.RecyclerView.NO_POSITION) {
                 null
             } else {
                 from.findViewByPosition(followIndex)
             }
-            val followShown = if (followChild == null) null else to.findViewByPosition(followIndex)
+            val followShown = if (followIndex == androidx.recyclerview.widget.RecyclerView.NO_POSITION) {
+                null
+            } else {
+                to.findViewByPosition(followIndex)
+            }
             if (followChild != null && followShown != null) {
                 val want = followChild.top - source.paddingTop
                 val got = followShown.top - target.paddingTop
@@ -2507,8 +2559,17 @@ internal fun BrowseActivity.alignGuide(
                 }
                 lastAlignIndex = followIndex
                 lastAlignTop = followChild.top - source.paddingTop
+                guideAlignRetry = 0
+                guideScrollSync = false
+                return@post
             }
             guideScrollSync = false
+            if (guideAlignRetry < 6) {
+                guideAlignRetry += 1
+                target.post { lockGuideRows(force = true) }
+            } else {
+                guideAlignRetry = 0
+            }
         }
     }
 

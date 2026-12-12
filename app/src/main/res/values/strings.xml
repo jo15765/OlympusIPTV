@@ -36,7 +36,7 @@
     <string name="refreshing_playlist">Refreshing playlist…</string>
     <string name="refresh_added">Added %1$d</string>
     <string name="refresh_current">Playlist is up to date</string>
-    <string name="refresh_options_hint">New channels and groups are added in the background. Channels already on this TV are left as they are.</string>
+    <string name="refresh_options_hint">New channels and groups are added in the background. Live channels whose names changed are updated.</string>
     <string name="refresh_now">Refresh now</string>
     <string name="refresh_now_body">Checks the provider, saves new channels and groups, and updates live channels whose names changed.</string>
     <string name="refresh_interval">Refresh interval</string>
@@ -724,7 +724,6 @@
     <string name="group_pin_clear">Remove lock</string>
     <string name="mobile_back">Back</string>
     <string name="mobile_menu">Menu</string>
-    <string name="player_touch_tip">Tap the video for controls. Back closes the menu.</string>
     <string name="player_pause">Pause</string>
     <string name="player_play">Play</string>
     <string name="player_menu">Menu</string>
@@ -740,12 +739,6 @@
     <string name="playback_check_account">Check account status</string>
     <string name="playback_backup">Channel server isn\'t responding. Trying a backup feed…</string>
     <string name="playback_switch_backup">Switch to backup</string>
-    <string name="coach_count">%1$d of %2$d</string>
-    <string name="coach_next">Got it</string>
-    <string name="coach_done">Got it</string>
-    <string name="coach_1">Press OK to preview. Press OK again for full screen.</string>
-    <string name="coach_2">Hold OK on any channel to favorite, record, or hide it.</string>
-    <string name="coach_3">Scan the QR code in Admin to organize channels from your phone.</string>
     <string name="pack_news">Local News &amp; Networks</string>
     <string name="pack_sports">Live Sports</string>
     <string name="pack_movies">Movies &amp; Entertainment</string>
@@ -758,8 +751,6 @@
     <string name="now_playing_live_badge">LIVE • Return to Fullscreen</string>
     <string name="now_playing_fullscreen">Fullscreen</string>
     <string name="preview_live_return">LIVE • %1$s — Return to Fullscreen</string>
-    <string name="remote_tip_browse">OK: Watch • Hold OK: Favorite / Record • Menu: Quick Guide</string>
-    <string name="remote_tip_player">CH±: Zap • OK: Pause • Hold OK: Favorite • Menu: Options</string>
     <string name="playlist_sync_now">Sync Now</string>
     <string name="playlist_counts">%1$d live · %2$d movies · %3$d shows</string>
     <string name="playlist_synced">Synced %1$s</string>
@@ -776,7 +767,6 @@
     <string name="parental_clear_bad_pin">That PIN does not match a selected lock</string>
     <string name="parental_clear_none_locked">Select a locked group first</string>
     <string name="pin_cleared_ok">Lock removed</string>
-    <string name="backup_tip">Tip: on the Web-UI, use Backup export so this lineup can move to another device.</string>
     <string name="admin_backup">Backup export</string>
     <string name="admin_backup_detail">Open Web-UI and export a lineup backup for another device.</string>
     <string name="admin_quiet_toggle">Quiet hours</string>
