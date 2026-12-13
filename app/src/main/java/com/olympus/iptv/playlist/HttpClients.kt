@@ -115,8 +115,8 @@ object HttpClients {
             .callTimeout(0, TimeUnit.MILLISECONDS)
             .connectionPool(ConnectionPool(poolSize, 2, TimeUnit.MINUTES))
             .dispatcher(Dispatcher().apply {
-                maxRequests = 16
-                maxRequestsPerHost = 8
+                maxRequests = 8
+                maxRequestsPerHost = 2
             })
             .protocols(listOf(Protocol.HTTP_1_1))
             .retryOnConnectionFailure(true)

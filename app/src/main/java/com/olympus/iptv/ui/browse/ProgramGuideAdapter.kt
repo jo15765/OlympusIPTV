@@ -313,8 +313,14 @@ class ProgramGuideAdapter(
             if (end > start) clipped.add(program.copy(startMillis = start, endMillis = end))
         }
         clipped.sortBy { it.startMillis }
-        val segments = if (clipped.isEmpty() || clipped.all { isChannelFiller(it.title, name) }) {
-            hourSlices(name, windowStart, windowEnd)
+        val eventSlot = com.olympus.iptv.data.NameStrip.inspect(
+            channel.name,
+            channel.groupTitle,
+            channel.epgChannelId
+        ).isEventSlot
+        val fillerOnly = clipped.isEmpty() || clipped.all { isChannelFiller(it.title, name) }
+        val segments = if (fillerOnly) {
+            if (eventSlot) hourSlices(name, windowStart, windowEnd) else emptyList()
         } else {
             val out = ArrayList<EpgProgram>()
             var cursor = windowStart

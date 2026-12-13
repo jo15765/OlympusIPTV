@@ -86,6 +86,50 @@ class NameStripEventSlotTest {
     }
 
     @Test
+    fun channelNameListingsAreDetectedWithoutTreatingRealShowsAsFillers() {
+        assertTrue(
+            NameStrip.isChannelNameListing("ABC 2 WSB (Atlanta, GA)", "ABC 2 WSB (Atlanta, GA)")
+        )
+        assertTrue(
+            NameStrip.isChannelNameListing("ABC 2 WSB", "GA | Atlanta | ABC 2 WSB")
+        )
+        assertFalse(
+            NameStrip.isChannelNameListing("New York Knicks at Miami Heat", "ABC 2 WSB (Atlanta, GA)")
+        )
+        assertFalse(
+            NameStrip.isChannelNameListing("Dateline NBC", "NBC 11 WXIA (Atlanta, GA)")
+        )
+    }
+
+    @Test
+    fun eventSlotDummyTitlesStillCountAsAiringListings() {
+        val event = Channel(
+            id = "dazn-2",
+            name = "DAZN 2: Lara vs. Tszyu @ Dec 12 7:00PM ET",
+            streamUrl = "http://example.test/live"
+        )
+        val linear = Channel(
+            id = "abc",
+            name = "ABC 2 WSB (Atlanta, GA)",
+            streamUrl = "http://example.test/live"
+        )
+        val eventPrograms = listOf(
+            com.olympus.iptv.data.EpgProgram("Lara vs. Tszyu", 1L, 2L)
+        )
+        val namePrograms = listOf(
+            com.olympus.iptv.data.EpgProgram("ABC 2 WSB (Atlanta, GA)", 1L, 2L)
+        )
+        assertTrue(NameStrip.hasAiringListing(event, eventPrograms))
+        assertFalse(NameStrip.hasAiringListing(linear, namePrograms))
+        assertTrue(
+            NameStrip.hasAiringListing(
+                linear,
+                listOf(EpgProgram("New York Knicks at Miami Heat", 1L, 2L))
+            )
+        )
+    }
+
+    @Test
     fun notLivePlaceholderChannelsAreAlwaysHidden() {
         val now = System.currentTimeMillis()
         val offAir = listOf(

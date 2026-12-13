@@ -28,6 +28,7 @@ object NameStrip {
 
     private val LEADING_REGION_PREFIX = Regex("^(?:[A-Z]{2,3}|INTL|LATAM|EURO|ENG|ESP|FRE|GER)\\s*[|:]\\s+", RegexOption.IGNORE_CASE)
     private val noEventPhrase = Regex("(?i)\\bno\\s+event\\b")
+    private val listingBreaks = Regex("[^a-z0-9]+")
 
     private fun stripLeadingRegionPrefix(text: String): String {
         val m = LEADING_REGION_PREFIX.find(text) ?: return text
@@ -168,6 +169,40 @@ object NameStrip {
         val tail = trimmed.substringAfterLast(':').substringAfterLast('|').trim()
         if (tail.isNotEmpty() && !tail.equals(trimmed, ignoreCase = true) && isPlaceholderEvent(tail)) return true
         return trimmed.length <= 96 && noEventPhrase.containsMatchIn(trimmed)
+    }
+
+    fun isChannelNameListing(title: String?, channelName: String, groupTitle: String? = null): Boolean {
+        if (title.isNullOrBlank() || isBlankListing(title)) return true
+        val trimmed = title.trim()
+        val raw = channelName.trim()
+        if (trimmed.equals(raw, ignoreCase = true)) return true
+        val shownName = shown(channelName, groupTitle).trim()
+        if (shownName.isNotEmpty() && trimmed.equals(shownName, ignoreCase = true)) return true
+        val clean = inspect(channelName, groupTitle).cleanChannel.trim()
+        if (clean.isNotEmpty() && trimmed.equals(clean, ignoreCase = true)) return true
+        val programWords = listingWords(trimmed)
+        val channelWords = listingWords(shownName.ifBlank { raw })
+        if (programWords.isEmpty()) return true
+        if (channelWords.isEmpty()) return false
+        return programWords.all { it in channelWords }
+    }
+
+    fun hasAiringListing(channel: Channel, programs: List<EpgProgram>): Boolean {
+        if (programs.isEmpty()) return false
+        val status = inspect(channel.name, channel.groupTitle, channel.epgChannelId)
+        for (program in programs) {
+            val title = program.title.trim()
+            if (title.isEmpty() || isBlankListing(title)) continue
+            if (status.isEventSlot) return true
+            if (!isChannelNameListing(title, channel.name, channel.groupTitle)) return true
+        }
+        return false
+    }
+
+    private fun listingWords(value: String): Set<String> {
+        val normalized = value.lowercase(java.util.Locale.US).replace(listingBreaks, " ").trim()
+        if (normalized.isEmpty()) return emptySet()
+        return normalized.split(' ').filter { it.length > 1 }.toHashSet()
     }
 
     fun inspect(

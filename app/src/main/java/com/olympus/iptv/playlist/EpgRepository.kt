@@ -34,7 +34,7 @@ class EpgRepository(
     private var disk: CatalogDb? = null
     private var refreshScope: kotlinx.coroutines.CoroutineScope? = null
     @Volatile private var nameEpg = false
-    @Volatile private var xmltvAttempted = false
+    @Volatile private var xmltvTries = 0
 
     fun attach(db: CatalogDb, scope: kotlinx.coroutines.CoroutineScope) {
         disk = db
@@ -42,6 +42,7 @@ class EpgRepository(
     }
 
     fun useXmltv(map: Map<String, List<EpgProgram>>) {
+        if (map.isEmpty()) return
         xmltv = map
         xmltvFolded = foldXmltv(map)
     }
@@ -139,10 +140,14 @@ class EpgRepository(
 
     private suspend fun ensureXtreamGuide(playlist: SavedPlaylist) {
         if (playlist.type != PlaylistType.XTREAM) return
-        if (xmltv.isNotEmpty() || xmltvAttempted) return
-        xmltvAttempted = true
-        val map = xtreamClient.fetchXmltv(playlist)
-        if (map.isNotEmpty()) useXmltv(map)
+        if (xmltv.isNotEmpty() || xmltvTries >= XMLTV_TRIES) return
+        xmltvTries += 1
+        val map = runCatching { xtreamClient.fetchXmltv(playlist) }.getOrDefault(emptyMap())
+        if (map.isNotEmpty()) {
+            useXmltv(map)
+        } else {
+            com.olympus.iptv.AppLog.info("Guide", "XMLTV guide was empty (try $xmltvTries)")
+        }
     }
 
     private class GuideLoad(
@@ -164,7 +169,7 @@ class EpgRepository(
             disk?.readEpg(playlistId, channel.id)
                 ?: channel.epgChannelId?.takeIf { it != channel.id }?.let { disk?.readEpg(playlistId, it) }
         }
-        if (stored != null && hasListing(stored.second)) {
+        if (stored != null && hasListing(channel, stored.second)) {
             putCache(key, stored.second)
             val freshEnough = System.currentTimeMillis() - stored.first < STALE_MS
             if (!freshEnough) refreshScope?.launch { refresh(playlist, channel, key) }
@@ -175,10 +180,10 @@ class EpgRepository(
         return mutex.withLock {
             cache[key]?.let { return GuideLoad(it) }
             val programs = choosePrograms(playlist, channel)
-            putCache(key, programs)
+            if (hasListing(channel, programs)) putCache(key, programs)
             val storeId = channel.id
             val savedId = playlistId
-            val pending = if (savedId.isNullOrBlank() || !hasListing(programs)) null else storeId to programs
+            val pending = if (savedId.isNullOrBlank() || !hasListing(channel, programs)) null else storeId to programs
             if (pending != null && !deferStore && savedId != null) disk?.writeEpg(savedId, storeId, programs)
             GuideLoad(programs, if (deferStore) pending else null)
         }
@@ -186,8 +191,8 @@ class EpgRepository(
 
     private suspend fun refresh(playlist: SavedPlaylist?, channel: Channel, key: String) {
         val programs = runCatching { choosePrograms(playlist, channel) }.getOrNull() ?: return
+        if (!hasListing(channel, programs)) return
         putCache(key, programs)
-        if (!hasListing(programs)) return
         val playlistId = playlist?.id ?: return
         disk?.writeEpg(playlistId, channel.id, programs)
     }
@@ -195,20 +200,13 @@ class EpgRepository(
     private suspend fun choosePrograms(playlist: SavedPlaylist?, channel: Channel): List<EpgProgram> {
         val fetched = fetchPrograms(playlist, channel)
         if (channel.kind != ContentKind.LIVE) return fetched
-        if (hasListing(fetched)) return fetched
+        if (hasListing(channel, fetched)) return fetched
         val named = DummyEpg.programs(channel.name)
-        return if (hasListing(named)) named else fetched.ifEmpty { named }
+        return if (hasListing(channel, named)) named else emptyList()
     }
 
-    private fun hasListing(programs: List<EpgProgram>): Boolean {
-        for (program in programs) {
-            val title = program.title.trim()
-            if (title.isEmpty()) continue
-            if (com.olympus.iptv.data.NameStrip.isBlankListing(title)) continue
-            return true
-        }
-        return false
-    }
+    private fun hasListing(channel: Channel, programs: List<EpgProgram>): Boolean =
+        com.olympus.iptv.data.NameStrip.hasAiringListing(channel, programs)
 
     private suspend fun fetchPrograms(playlist: SavedPlaylist?, channel: Channel): List<EpgProgram> {
         val epgId = channel.epgChannelId ?: channel.id
@@ -217,7 +215,7 @@ class EpgRepository(
             ?: xmltvFolded[epgId.lowercase()]
             ?: xmltvFolded[channel.id.lowercase()]
             ?: emptyList())
-        if (fromGuide.isNotEmpty()) return fromGuide
+        if (hasListing(channel, fromGuide)) return fromGuide
         val short = if (playlist?.type == PlaylistType.XTREAM) {
             programmesFor(channel, shortEpgGate.withPermit {
                 runCatching { xtreamClient.getShortEpg(playlist, channel.id) }.getOrDefault(emptyList())
@@ -225,13 +223,13 @@ class EpgRepository(
         } else {
             emptyList()
         }
-        if (short.isNotEmpty()) return short
+        if (hasListing(channel, short)) return short
         val named = if (nameEpg && channel.kind == ContentKind.LIVE) {
             parsedNames[cacheKey(playlist, channel)]
         } else {
             null
         }
-        if (named != null && hasListing(named)) return named
+        if (named != null && hasListing(channel, named)) return named
         return named ?: emptyList()
     }
 
@@ -317,5 +315,6 @@ class EpgRepository(
         private const val STALE_MS = 30L * 60L * 1000L
         private const val CACHE_CAP = 256
         private const val PARSED_NAMES_CAP = 2_000
+        private const val XMLTV_TRIES = 3
     }
 }

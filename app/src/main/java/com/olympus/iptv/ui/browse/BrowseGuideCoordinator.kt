@@ -2057,7 +2057,6 @@ internal fun BrowseActivity.applyGuideColumns() {
             if (binding.previewCard.visibility != View.VISIBLE) {
                 binding.previewCard.visibility = View.VISIBLE
             }
-            if (previewReady()) maybeShowGuidePip()
         } else if (binding.previewCard.visibility != View.GONE) {
             binding.previewCard.visibility = View.GONE
             if (previewReady()) previewCtl.pause()
@@ -2118,6 +2117,12 @@ internal fun BrowseActivity.waitingOnGuide(): Boolean {
 
 internal fun BrowseActivity.queuePreview(channel: Channel) {
         if (guideReturnChannel != null) return
+        if (section == GuideSection.TV &&
+            guideJob?.isActive == true &&
+            programAdapter.programsFor(channel.id) == null
+        ) {
+            return
+        }
         previewCtl.queue(channel, liveSection = section == GuideSection.TV)
     }
 
@@ -2293,6 +2298,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                 lastLabelShiftScroll = programAdapter.scrollX
                 applyGuideRowHeight(programAdapter.refreshLabelShift(binding.programList))
             }
+            if (previewReady()) maybeShowGuidePip()
             return
         }
         val saved = playlist ?: run {
@@ -2330,8 +2336,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                         continue
                     }
                     val upcoming = list.filter { it.endMillis > now }.sortedBy { it.startMillis }.take(96)
-                    val real = upcoming.any { !com.olympus.iptv.data.NameStrip.isBlankListing(it.title) }
-                    if (!real) {
+                    if (!com.olympus.iptv.data.NameStrip.hasAiringListing(channel, upcoming)) {
                         still.add(channel)
                         continue
                     }
@@ -2351,6 +2356,9 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                     guideEpgBusy.remove(channel.id)
                 }
                 fetchGuidePrograms(saved, still.take(24))
+                if (generation == guideEpgStamp && !isDestroyed && previewReady()) {
+                    maybeShowGuidePip()
+                }
                 if (generation == guideEpgStamp && !isDestroyed) {
                     fetchGuidePrograms(saved, still.drop(24))
                 }
@@ -2737,7 +2745,7 @@ private fun BrowseActivity.prefetchPhoneEpg(saved: SavedPlaylist, channels: List
                     continue
                 }
                 val upcoming = list.filter { it.endMillis > now }.sortedBy { it.startMillis }
-                if (upcoming.none { !com.olympus.iptv.data.NameStrip.isBlankListing(it.title) }) {
+                if (!com.olympus.iptv.data.NameStrip.hasAiringListing(channel, upcoming)) {
                     still.add(channel)
                     continue
                 }

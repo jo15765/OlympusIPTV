@@ -10,9 +10,9 @@ object PlayerBuffers {
     const val MAX_MS = 30_000
     const val PLAYBACK_MS = 1_000
     const val REBUFFER_MS = 2_000
-    const val LIVE_TARGET_OFFSET_MS = 3_500L
-    const val LIVE_MIN_OFFSET_MS = 1_200L
-    const val LIVE_MAX_OFFSET_MS = 12_000L
+    const val LIVE_TARGET_OFFSET_MS = 1_000L
+    const val LIVE_MIN_OFFSET_MS = 700L
+    const val LIVE_MAX_OFFSET_MS = 8_000L
 
     fun live(lowRam: Boolean = false, highEndTv: Boolean = false, timeshiftMinutes: Int = 0): DefaultLoadControl {
         val min = if (lowRam) 6_000 else MIN_MS
