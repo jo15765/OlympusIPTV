@@ -22,7 +22,8 @@ object XmltvParser {
     fun parse(
         input: InputStream,
         windowStart: Long = window().first,
-        windowEnd: Long = window().second
+        windowEnd: Long = window().second,
+        keepChannels: Set<String>? = null
     ): Map<String, List<EpgProgram>> {
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
@@ -56,7 +57,10 @@ object XmltvParser {
                 val channelId = parser.getAttributeValue(null, "channel").orEmpty()
                 val start = EpgUtils.parseTimeToMillis(parser.getAttributeValue(null, "start"))
                 val stop = EpgUtils.parseTimeToMillis(parser.getAttributeValue(null, "stop"))
-                if (!keep(start, stop, windowStart, windowEnd)) {
+                val wanted = keepChannels == null ||
+                    channelId in keepChannels ||
+                    XmltvIndex.foldKey(channelId) in keepChannels
+                if (!wanted || !keep(start, stop, windowStart, windowEnd)) {
                     skip(parser)
                     event = parser.next()
                     continue

@@ -2601,10 +2601,7 @@ internal fun BrowseActivity.playCatchup(channel: Channel, program: EpgProgram) {
                 db.readChannel(saved.id, CatalogDb.LIVE, channel.id) ?: channel
             }
             val url = CatchupUrls.url(saved, hydrated, program)
-            if (url.isNullOrBlank()) {
-                Toast.makeText(screen(), R.string.catchup_unavailable, Toast.LENGTH_SHORT).show()
-                return@launch
-            }
+            if (url.isNullOrBlank()) return@launch
             returnMenu = guideMenu
             returnChannelId = channel.id
             returnOnProgram = true

@@ -154,10 +154,13 @@ object XmltvIndex {
         companion object {
             val EMPTY = Guide(emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyList())
 
-            fun from(map: Map<String, List<EpgProgram>>): Guide {
+            fun from(map: Map<String, List<EpgProgram>>, indexNames: Boolean = true): Guide {
                 if (map.isEmpty()) return EMPTY
                 val folded = HashMap<String, List<EpgProgram>>(map.size)
                 for ((key, programs) in map) folded.putIfAbsent(key.lowercase(), programs)
+                if (!indexNames) {
+                    return Guide(map, folded, emptyMap(), emptyMap(), emptyList())
+                }
                 return Guide(
                     programmes = map,
                     folded = folded,

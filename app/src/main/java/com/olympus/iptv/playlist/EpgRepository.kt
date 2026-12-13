@@ -211,8 +211,32 @@ class EpgRepository(
             val started = System.currentTimeMillis()
             if (started < retryAt) return@withLock null
             if (started - guideStamp(playlist.id) < GUIDE_REFRESH_MS) return@withLock null
+            val db = disk
+            if (db != null) {
+                rememberEpgIds(playlist.id)
+                if (liveEpgIds.isEmpty()) {
+                    val ids = xtreamClient.fetchLiveEpgIds(playlist)
+                    if (ids.isNotEmpty()) {
+                        liveEpgIds.putAll(ids)
+                        db.patchLiveEpgChannelIds(playlist.id, ids)
+                    }
+                }
+            }
+            if (liveEpgIds.isEmpty()) {
+                com.olympus.iptv.AppLog.info(
+                    "Guide",
+                    "No guide ids yet; visible channels use the short guide"
+                )
+                return@withLock null
+            }
+            val keep = HashSet<String>(liveEpgIds.size * 2)
+            for (epgId in liveEpgIds.values) {
+                if (epgId.isBlank()) continue
+                keep.add(epgId)
+                keep.add(XmltvIndex.foldKey(epgId))
+            }
             val fetched = try {
-                xtreamClient.fetchXmltv(playlist)
+                xtreamClient.fetchXmltv(playlist, keep)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -226,19 +250,8 @@ class EpgRepository(
             failures = 0
             retryAt = 0L
             downUntil = 0L
-            val index = XmltvIndex.Guide.from(fetched)
+            val index = XmltvIndex.Guide.from(fetched, indexNames = false)
             val now = System.currentTimeMillis()
-            val db = disk
-            if (db != null) {
-                rememberEpgIds(playlist.id)
-                if (liveEpgIds.isEmpty()) {
-                    val ids = xtreamClient.fetchLiveEpgIds(playlist)
-                    if (ids.isNotEmpty()) {
-                        liveEpgIds.putAll(ids)
-                        db.patchLiveEpgChannelIds(playlist.id, ids)
-                    }
-                }
-            }
             guide = index
             guideStamps[playlist.id] = now
             guideChanged()
@@ -348,7 +361,6 @@ class EpgRepository(
 
     private fun askProvider(playlist: SavedPlaylist?): Boolean {
         if (playlist?.type != PlaylistType.XTREAM) return false
-        if (guideLock.isLocked) return false
         return System.currentTimeMillis() >= downUntil
     }
 

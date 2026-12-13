@@ -765,7 +765,10 @@ class XtreamClient(
         }
     }
 
-    suspend fun fetchXmltv(playlist: SavedPlaylist): Map<String, List<EpgProgram>> = withContext(Dispatchers.IO) {
+    suspend fun fetchXmltv(
+        playlist: SavedPlaylist,
+        keepChannels: Set<String>? = null
+    ): Map<String, List<EpgProgram>> = withContext(Dispatchers.IO) {
         val host = normalizeHost(playlist.xtreamHost.orEmpty())
         val url = "$host/xmltv.php".toHttpUrlOrNull()?.newBuilder()
             ?.addQueryParameter("username", playlist.xtreamUsername ?: playlist.username.orEmpty())
@@ -778,7 +781,7 @@ class XtreamClient(
                     com.olympus.iptv.AppLog.error("Guide", "XMLTV HTTP ${response.code}")
                     return@use emptyMap()
                 }
-                val parsed = response.body.byteStream().use { XmltvParser.parse(it) }
+                val parsed = response.body.byteStream().use { XmltvParser.parse(it, keepChannels = keepChannels) }
                 com.olympus.iptv.AppLog.info("Guide", "XMLTV channels=${parsed.size}")
                 parsed
             }

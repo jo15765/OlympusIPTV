@@ -2942,9 +2942,8 @@ internal fun BrowseActivity.maybeShowGuidePip() {
 
 internal fun BrowseActivity.playFromGuide(channel: Channel, program: EpgProgram?) {
         val now = System.currentTimeMillis()
-        if (program != null && program.endMillis <= now) {
-            if (channel.supportsCatchup()) playCatchup(channel, program)
-            else Toast.makeText(this, R.string.catchup_unavailable, Toast.LENGTH_SHORT).show()
+        if (program != null && program.endMillis <= now && channel.supportsCatchup()) {
+            playCatchup(channel, program)
             return
         }
         play(channel)
