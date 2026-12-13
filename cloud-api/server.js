@@ -943,7 +943,8 @@ app.get("/api/catalog/sync", requireDeviceAuth, async (req, res) => {
               `SELECT c.id, c.name, c.stream_url AS "streamUrl", c.logo_url AS "logoUrl",
                       COALESCE(NULLIF(c.group_title, ''), cat.name) AS "groupTitle",
                       c.category_id AS "categoryId", c.kind, c.series_id AS "seriesId", c.season,
-                      c.tv_archive AS "tvArchive", c.tv_archive_duration AS "tvArchiveDuration"
+                      c.tv_archive AS "tvArchive", c.tv_archive_duration AS "tvArchiveDuration",
+                      c.epg_channel_id AS "epgChannelId"
                FROM cloud_channels c
                LEFT JOIN cloud_categories cat
                  ON cat.account_id = c.account_id AND cat.device_code = c.device_code AND cat.kind = c.kind AND cat.id = c.category_id
@@ -987,7 +988,8 @@ app.get("/api/catalog/sync", requireDeviceAuth, async (req, res) => {
                 `SELECT c.id, c.name, c.stream_url AS "streamUrl", c.logo_url AS "logoUrl",
                         COALESCE(NULLIF(c.group_title, ''), cat.name) AS "groupTitle",
                         c.category_id AS "categoryId", c.kind, c.series_id AS "seriesId", c.season,
-                        c.tv_archive AS "tvArchive", c.tv_archive_duration AS "tvArchiveDuration"
+                        c.tv_archive AS "tvArchive", c.tv_archive_duration AS "tvArchiveDuration",
+                        c.epg_channel_id AS "epgChannelId"
                  FROM cloud_channels c
                  LEFT JOIN cloud_categories cat
                    ON cat.account_id = c.account_id

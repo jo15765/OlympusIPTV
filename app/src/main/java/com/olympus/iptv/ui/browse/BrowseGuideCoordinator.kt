@@ -2115,14 +2115,22 @@ internal fun BrowseActivity.waitingOnGuide(): Boolean {
         return slot.row == 0 && focusIsIn(binding.programPane)
     }
 
+internal fun BrowseActivity.previewWaitingOnGuide(channel: Channel): Boolean {
+        if (section != GuideSection.TV) return false
+        if (com.olympus.iptv.data.NameStrip.hasAiringListing(
+                channel,
+                programAdapter.programsFor(channel.id).orEmpty()
+            )
+        ) {
+            return false
+        }
+        if (guideJob?.isActive == true) return true
+        return programAdapter.programsFor(channel.id) == null
+    }
+
 internal fun BrowseActivity.queuePreview(channel: Channel) {
         if (guideReturnChannel != null) return
-        if (section == GuideSection.TV &&
-            guideJob?.isActive == true &&
-            programAdapter.programsFor(channel.id) == null
-        ) {
-            return
-        }
+        if (previewWaitingOnGuide(channel)) return
         previewCtl.queue(channel, liveSection = section == GuideSection.TV)
     }
 
@@ -2229,7 +2237,11 @@ internal fun BrowseActivity.ensureProgramGuide() {
         }
         val listW = binding.programList.width.takeIf { it > 0 }
             ?: (resources.displayMetrics.widthPixels - (binding.contentColumn.layoutParams.width.takeIf { it > 0 } ?: (280 * resources.displayMetrics.density).toInt()))
-        if (programAdapter.setViewportWidth(listW) || binding.programHeader.childCount == 0) {
+        val resized = programAdapter.setViewportWidth(listW)
+        val drawn = browseModel.state.value
+        val stale = drawn.epgWindowStart != programAdapter.windowStart ||
+            drawn.epgWindowEnd != programAdapter.windowEnd
+        if (resized || stale || binding.programHeader.childCount == 0) {
             buildProgramHeader()
         }
         syncProgramRowHeight()
@@ -2262,7 +2274,8 @@ internal fun BrowseActivity.loadVisibleGuidePrograms() {
         if (section != GuideSection.TV || binding.programPane.visibility != View.VISIBLE) return
         val channels = visibleChannels
         if (channels.isEmpty()) return
-        val stamp = "${selectedCategoryId}|${channels.size}|${channels.first().id}|${channels.last().id}"
+        val stamp = "${selectedCategoryId}|${channels.size}|${channels.first().id}|${channels.last().id}|" +
+            epgRepo.guideEpoch.value
         val covered = stamp == guideEpgStamp &&
             (guideJob?.isActive == true || channels.none {
                 it.kind == ContentKind.LIVE && programAdapter.programsFor(it.id) == null
@@ -2290,7 +2303,7 @@ internal fun BrowseActivity.nameOnlyGuideGroup(): Boolean {
 internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
         guideEpgBusy.clear()
         val missing = channels.filter { channel ->
-            channel.kind == ContentKind.LIVE && programAdapter.programsFor(channel.id) == null
+            channel.kind == ContentKind.LIVE && programAdapter.programsFor(channel.id).isNullOrEmpty()
         }
         missing.forEach { guideEpgBusy.add(it.id) }
         if (missing.isEmpty()) {
@@ -2310,6 +2323,9 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
         guideJob?.cancel()
         guideJob = lifecycleScope.launch {
             try {
+                if (epgRepo.guideInMemory()) {
+                    fetchGuidePrograms(saved, missing)
+                } else {
                 val ids = ArrayList<String>(missing.size * 2)
                 for (channel in missing) {
                     ids.add(channel.id)
@@ -2330,7 +2346,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                 val still = ArrayList<Channel>()
                 val ready = ArrayList<Pair<Channel, List<com.olympus.iptv.data.EpgProgram>>>()
                 for (channel in missing) {
-                    val list = cached[channel.epgChannelId ?: channel.id] ?: cached[channel.id]
+                    val list = cached[channel.id] ?: channel.epgChannelId?.let { cached[it] }
                     if (list == null) {
                         still.add(channel)
                         continue
@@ -2342,6 +2358,8 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                     }
                     ready.add(channel to upcoming)
                 }
+                com.olympus.iptv.AppLog.info("Guide", "Guide on device ${ready.size}/${missing.size}")
+                epgRepo.warmupXtreamGuide(saved)
                 val displays = withContext(Dispatchers.IO) {
                     com.olympus.iptv.playlist.ShowGuide.decorate(
                         (application as OlympusIptvApp).catalogDb,
@@ -2361,6 +2379,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                 }
                 if (generation == guideEpgStamp && !isDestroyed) {
                     fetchGuidePrograms(saved, still.drop(24))
+                }
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -2739,7 +2758,7 @@ private fun BrowseActivity.prefetchPhoneEpg(saved: SavedPlaylist, channels: List
             val still = ArrayList<Channel>()
             val now = com.olympus.iptv.playlist.EpgUtils.now()
             for (channel in pending) {
-                val list = cached[channel.epgChannelId ?: channel.id] ?: cached[channel.id]
+                val list = cached[channel.id] ?: channel.epgChannelId?.let { cached[it] }
                 if (list == null) {
                     still.add(channel)
                     continue
@@ -2915,6 +2934,7 @@ internal fun BrowseActivity.maybeShowGuidePip() {
             it.kind == ContentKind.LIVE && it.seriesId.isNullOrBlank() && it.streamUrl.isNotBlank()
         } ?: return
         if (app.lastPlayedPlaylistId != playlist?.id) return
+        if (previewWaitingOnGuide(channel)) return
         previewCtl.showGuidePip(channel) { play(it) }
         if (epgReady()) binding.guideRow.post { epgCtl.syncChannelOffset() }
         paintNowPlayingBar()

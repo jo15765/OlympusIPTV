@@ -318,25 +318,28 @@ class ProgramGuideAdapter(
             channel.groupTitle,
             channel.epgChannelId
         ).isEventSlot
-        val fillerOnly = clipped.isEmpty() || clipped.all { isChannelFiller(it.title, name) }
+        val binge = com.olympus.iptv.playlist.TwentyFourSeven.is247(channel.name, channel.groupTitle)
+        val fillerOnly = clipped.isEmpty() || clipped.all { binge.not() && isChannelFiller(it.title, name) }
         val segments = if (fillerOnly) {
             if (eventSlot) hourSlices(name, windowStart, windowEnd) else emptyList()
         } else {
             val out = ArrayList<EpgProgram>()
             var cursor = windowStart
             for (program in clipped) {
-                if (program.startMillis > cursor) out.addAll(hourSlices(name, cursor, program.startMillis))
+                if (program.startMillis > cursor) {
+                    out.addAll(gapSlices(eventSlot, name, cursor, program.startMillis))
+                }
                 val start = program.startMillis.coerceAtLeast(cursor)
                 if (program.endMillis > start) {
-                    if (isChannelFiller(program.title, name)) {
-                        out.addAll(hourSlices(name, start, program.endMillis))
+                    if (!binge && isChannelFiller(program.title, name)) {
+                        out.addAll(gapSlices(eventSlot, name, start, program.endMillis))
                     } else {
                         out.add(program.copy(startMillis = start))
                     }
                     cursor = maxOf(cursor, program.endMillis)
                 }
             }
-            if (cursor < windowEnd) out.addAll(hourSlices(name, cursor, windowEnd))
+            if (cursor < windowEnd) out.addAll(gapSlices(eventSlot, name, cursor, windowEnd))
             out
         }
         val gap = dp(6)
@@ -345,6 +348,12 @@ class ProgramGuideAdapter(
             val right = pxFor(program.endMillis)
             Block(program, left, (right - left - gap).coerceAtLeast(1))
         }
+    }
+
+    private fun gapSlices(eventSlot: Boolean, channelName: String, from: Long, to: Long): List<EpgProgram> {
+        if (to <= from) return emptyList()
+        val title = if (eventSlot) channelName else appContext.getString(R.string.epg_none)
+        return hourSlices(title, from, to)
     }
 
     private fun hourSlices(title: String, from: Long, to: Long): List<EpgProgram> {

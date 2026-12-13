@@ -90,10 +90,11 @@ object HttpClients {
 
     val xtream: OkHttpClient by lazy {
         shared.newBuilder()
-            .connectTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(180, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
             .followRedirects(true)
+            .protocols(listOf(Protocol.HTTP_1_1))
             .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
             .build()
     }

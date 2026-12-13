@@ -1425,7 +1425,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             val updateExisting = db.compileStatement(
                 """
                 UPDATE channels SET name=?, stream_url=?, logo_url=?,
-                    epg_channel_id=?, catchup_type=?, catchup_source=?, catchup_days=?,
+                    epg_channel_id=COALESCE(?, epg_channel_id), catchup_type=?, catchup_source=?, catchup_days=?,
                     tv_archive=?, tv_archive_duration=?,
                     is_event_slot=?, event_start_ms=?, event_end_ms=?, is_247=?, sort_247=?
                 WHERE playlist_id=? AND bucket=? AND id=?
@@ -2046,7 +2046,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
 
     fun maintainAfterRefresh() {
         val db = writableDatabase
-        val cutoff = System.currentTimeMillis() - 6L * 3_600_000L
+        val cutoff = System.currentTimeMillis() - EPG_KEEP_MS
         runCatching { db.delete("epg_cache", "fetched_at < ?", arrayOf(cutoff.toString())) }.let { }
         runCatching { db.rawQuery("PRAGMA optimize", null).use { } }.let { }
         runCatching { db.execSQL("PRAGMA incremental_vacuum(200)") }.let { }
@@ -2539,6 +2539,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             """.trimIndent(),
             arrayOf(playlistId, LIVE, preWindow.toString(), postGraceCutoff.toString())
         ).use { cursor ->
+            try {
             while (cursor.moveToNext()) {
                 val id = cursor.getString(0) ?: continue
                 if (id in hiddenSet) continue
@@ -2573,6 +2574,9 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 if (AdultGroup.isAdultGroup(groupTitle)) {
                     countAdult += 1
                 }
+            }
+            } catch (error: IllegalStateException) {
+                com.olympus.iptv.AppLog.error("Guide", "Category counts stopped on a large cursor", error)
             }
         }
         map[PlaylistLoader.ALL_ID] = totalActive
@@ -3415,7 +3419,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         if (playlistId.isBlank() || ids.isEmpty()) return@read emptyMap()
         val out = HashMap<String, List<com.olympus.iptv.data.EpgProgram>>()
         val db = readableDatabase
-        val freshAfter = System.currentTimeMillis() - 6L * 3_600_000L
+        val freshAfter = System.currentTimeMillis() - EPG_KEEP_MS
         for (chunk in ids.asSequence().filter { it.isNotBlank() }.distinct().chunked(200)) {
             val loaded = runCatching { readEpgChunk(db, playlistId, chunk, freshAfter, fromMs, toMs) }
                 .getOrElse {
@@ -3488,6 +3492,123 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         }
     }
 
+    class LiveGuideRow(
+        val id: String,
+        val name: String,
+        val groupTitle: String?,
+        val epgId: String?
+    )
+
+    fun liveGuideRows(playlistId: String, afterId: String, limit: Int): List<LiveGuideRow> = read {
+        if (playlistId.isBlank() || limit <= 0) return@read emptyList()
+        val out = ArrayList<LiveGuideRow>(limit)
+        readableDatabase.rawQuery(
+            "SELECT id, name, group_title, epg_channel_id FROM channels " +
+                "WHERE playlist_id=? AND bucket=? AND id > ? ORDER BY id LIMIT $limit",
+            arrayOf(playlistId, LIVE, afterId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0) ?: continue
+                out.add(LiveGuideRow(id, cursor.getString(1).orEmpty(), cursor.getString(2), cursor.getString(3)))
+            }
+        }
+        out
+    }
+
+    fun liveEpgIds(playlistId: String): Map<String, String> = read {
+        if (playlistId.isBlank()) return@read emptyMap()
+        val out = HashMap<String, String>()
+        runCatching {
+            readableDatabase.rawQuery(
+                "SELECT id, epg_channel_id FROM channels " +
+                    "WHERE playlist_id=? AND bucket=? AND IFNULL(epg_channel_id,'') != ''",
+                arrayOf(playlistId, LIVE)
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0) ?: continue
+                    val epgId = cursor.getString(1) ?: continue
+                    if (id.isNotBlank() && epgId.isNotBlank()) out[id] = epgId
+                }
+            }
+        }
+        out
+    }
+
+    fun liveEpgIdCount(playlistId: String): Int = read {
+        if (playlistId.isBlank()) return@read 0
+        runCatching {
+            readableDatabase.rawQuery(
+                "SELECT COUNT(*) FROM channels WHERE playlist_id=? AND bucket=? AND IFNULL(epg_channel_id,'') != ''",
+                arrayOf(playlistId, LIVE)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+        }.getOrDefault(0)
+    }
+
+    fun writeGuideRows(
+        playlistId: String,
+        rows: List<Pair<String, List<com.olympus.iptv.data.EpgProgram>>>
+    ) = write {
+        if (playlistId.isBlank() || rows.isEmpty()) return@write
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        val stmt = db.compileStatement(
+            "INSERT OR REPLACE INTO epg_cache (playlist_id, channel_id, fetched_at, payload) VALUES (?, ?, ?, ?)"
+        )
+        db.beginTransaction()
+        try {
+            for ((channelId, programs) in rows) {
+                if (channelId.isBlank() || programs.isEmpty()) continue
+                stmt.clearBindings()
+                stmt.bindString(1, playlistId)
+                stmt.bindString(2, channelId)
+                stmt.bindLong(3, now)
+                stmt.bindString(4, encodeEpg(programs))
+                stmt.executeInsert()
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+            stmt.close()
+        }
+    }
+
+    fun guideStamp(playlistId: String): Long {
+        if (playlistId.isBlank()) return 0L
+        return runCatching {
+            val lines = File(filesDir, GUIDE_STAMP_FILE).readLines()
+            if (lines.getOrNull(0) == playlistId) lines.getOrNull(1)?.trim()?.toLongOrNull() ?: 0L else 0L
+        }.getOrDefault(0L)
+    }
+
+    fun saveGuideStamp(playlistId: String, at: Long) {
+        if (playlistId.isBlank()) return
+        runCatching { File(filesDir, GUIDE_STAMP_FILE).writeText("$playlistId\n$at") }.let { }
+    }
+
+    fun patchLiveEpgChannelIds(playlistId: String, ids: Map<String, String>) = write {
+        if (playlistId.isBlank() || ids.isEmpty()) return@write
+        val db = writableDatabase
+        val stmt = db.compileStatement(
+            "UPDATE channels SET epg_channel_id=? WHERE playlist_id=? AND bucket=? AND id=?"
+        )
+        db.beginTransaction()
+        try {
+            for ((id, epgId) in ids) {
+                if (id.isBlank() || epgId.isBlank()) continue
+                stmt.clearBindings()
+                stmt.bindString(1, epgId)
+                stmt.bindString(2, playlistId)
+                stmt.bindString(3, LIVE)
+                stmt.bindString(4, id)
+                stmt.executeUpdateDelete()
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+            stmt.close()
+        }
+    }
+
     fun writeEpg(playlistId: String, channelId: String, programs: List<com.olympus.iptv.data.EpgProgram>) = write {
         val db = writableDatabase
         db.beginTransaction()
@@ -3553,7 +3674,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         val day = System.currentTimeMillis() / 86_400_000L
         val last = runCatching { stamp.readText().trim().toLong() }.getOrDefault(-1L)
         if (last == day) return@write
-        val cutoff = System.currentTimeMillis() - 86_400_000L
+        val cutoff = System.currentTimeMillis() - EPG_KEEP_MS
         val db = writableDatabase
         db.delete("epg_cache", "fetched_at < ?", arrayOf(cutoff.toString()))
 
@@ -3885,6 +4006,8 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         private const val LIVE_GUIDE_CAP = 25_000
         const val META_MISS_TTL_MS = 7L * 24L * 60L * 60L * 1000L
         const val LIVE = "live"
+        const val EPG_KEEP_MS = 36L * 3_600_000L
+        private const val GUIDE_STAMP_FILE = "guide-xmltv.stamp"
         const val VOD = "vod"
         private val favoriteNames = arrayOf("favorites", "favourites", "_favorites", "_favourites")
         const val SERIES = "series"

@@ -214,7 +214,8 @@ class XtreamClient(
                     categoryId = fields["category_id"],
                     kind = ContentKind.LIVE,
                     number = fields["num"]?.toIntOrNull(),
-                    epgChannelId = fields["epg_channel_id"]?.takeIf { it.isNotBlank() },
+                    epgChannelId = (fields["epg_channel_id"] ?: fields["epg_id"] ?: fields["tvg_id"])
+                        ?.takeIf { it.isNotBlank() },
                     tvArchive = archive,
                     tvArchiveDuration = fields["tv_archive_duration"]?.toIntOrNull()
                 ),
@@ -773,26 +774,92 @@ class XtreamClient(
         val request = Request.Builder().url(url).get().build()
         runCatching {
             http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use emptyMap()
-                val body = response.body
-                body.byteStream().use { XmltvParser.parse(it) }
+                if (!response.isSuccessful) {
+                    com.olympus.iptv.AppLog.error("Guide", "XMLTV HTTP ${response.code}")
+                    return@use emptyMap()
+                }
+                val parsed = response.body.byteStream().use { XmltvParser.parse(it) }
+                com.olympus.iptv.AppLog.info("Guide", "XMLTV channels=${parsed.size}")
+                parsed
             }
-        }.getOrDefault(emptyMap())
+        }.getOrElse { error ->
+            if (error !is kotlinx.coroutines.CancellationException) {
+                com.olympus.iptv.AppLog.error("Guide", "XMLTV fetch failed (${error.javaClass.simpleName})")
+            }
+            throw error
+        }
+    }
+
+    suspend fun fetchLiveEpgIds(playlist: SavedPlaylist): Map<String, String> = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(buildApiUrl(playlist, "get_live_streams"))
+            .get()
+            .build()
+        runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    com.olympus.iptv.AppLog.info("Guide", "Live EPG ids unavailable (HTTP ${response.code})")
+                    return@use emptyMap()
+                }
+                JsonReader(InputStreamReader(response.body.byteStream(), Charsets.UTF_8)).use { reader ->
+                    if (reader.peek() != JsonToken.BEGIN_ARRAY) {
+                        com.olympus.iptv.AppLog.info("Guide", "Live EPG ids unavailable (no stream list)")
+                        return@use emptyMap()
+                    }
+                    val out = HashMap<String, String>()
+                    reader.beginArray()
+                    while (reader.hasNext()) {
+                        if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                            reader.skipValue()
+                            continue
+                        }
+                        reader.beginObject()
+                        var streamId: String? = null
+                        var epgId: String? = null
+                        while (reader.hasNext()) {
+                            when (reader.nextName()) {
+                                "stream_id" -> streamId = reader.nextText()
+                                "epg_channel_id", "epg_id", "tvg_id" -> {
+                                    val value = reader.nextText()?.trim()
+                                    if (!value.isNullOrEmpty()) epgId = value
+                                }
+                                else -> reader.skipValue()
+                            }
+                        }
+                        reader.endObject()
+                        val id = streamId?.trim().orEmpty()
+                        val epg = epgId?.trim().orEmpty()
+                        if (id.isNotEmpty() && epg.isNotEmpty()) out[id] = epg
+                    }
+                    reader.endArray()
+                    com.olympus.iptv.AppLog.info("Guide", "Live EPG ids=${out.size}")
+                    out
+                }
+            }
+        }.getOrElse { error ->
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            com.olympus.iptv.AppLog.error("Guide", "Live EPG ids failed (${error.javaClass.simpleName})")
+            emptyMap()
+        }
     }
 
     suspend fun getShortEpg(
         playlist: SavedPlaylist,
         streamId: String,
         limit: Int = 48
+    ): List<EpgProgram> = readStreamEpg(playlist, "get_short_epg", streamId, limit)
+
+    private suspend fun readStreamEpg(
+        playlist: SavedPlaylist,
+        action: String,
+        streamId: String,
+        limit: Int
     ): List<EpgProgram> = withContext(Dispatchers.IO) {
+        val extra = HashMap<String, String>()
+        extra["stream_id"] = streamId
+        if (limit > 0) extra["limit"] = limit.toString()
         val request = Request.Builder()
-            .url(
-                buildApiUrl(
-                    playlist,
-                    action = "get_short_epg",
-                    extra = mapOf("stream_id" to streamId, "limit" to limit.toString())
-                )
-            )
+            .url(buildApiUrl(playlist, action, extra))
             .get()
             .build()
         http.newCall(request).execute().use { response ->
@@ -1296,7 +1363,8 @@ class XtreamClient(
                 categoryId = obj.string("category_id"),
                 kind = ContentKind.LIVE,
                 number = obj.int("num"),
-                epgChannelId = obj.string("epg_channel_id")?.takeIf { it.isNotBlank() },
+                epgChannelId = (obj.string("epg_channel_id") ?: obj.string("epg_id") ?: obj.string("tvg_id"))
+                    ?.takeIf { it.isNotBlank() },
                 tvArchive = archive,
                 tvArchiveDuration = obj.int("tv_archive_duration")
             )
@@ -1373,7 +1441,12 @@ class XtreamClient(
             "category_name",
             "category_id",
             "container_extension",
-            "num"
+            "num",
+            "epg_channel_id",
+            "epg_id",
+            "tvg_id",
+            "tv_archive",
+            "tv_archive_duration"
         )
 
         fun normalizeHost(raw: String): String {

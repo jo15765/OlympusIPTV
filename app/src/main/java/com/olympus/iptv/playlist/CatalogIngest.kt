@@ -204,6 +204,20 @@ object CatalogIngest {
             db.pruneMissingLiveChannels(playlist.id, cloud.channels.mapTo(HashSet(cloud.channels.size)) { it.id })
         }
         cache.writeHashes(playlist.id, bucket, hashes)
+        if (bucket == CatalogDb.LIVE) {
+            val epgIds = HashMap<String, String>()
+            for (channel in cloud.channels) {
+                val epgId = channel.epgChannelId?.trim().orEmpty()
+                if (epgId.isNotEmpty()) epgIds[channel.id] = epgId
+            }
+            val idsKey = "${playlist.id}:epgIds"
+            val idsMark = epgIds.hashCode()
+            if (epgIds.isNotEmpty() && stampPrefs.getInt(idsKey, 0) != idsMark) {
+                db.patchLiveEpgChannelIds(playlist.id, epgIds)
+                stampPrefs.edit().putInt(idsKey, idsMark).apply()
+                com.olympus.iptv.AppLog.info("Catalog", "Cloud live catalog carried ${epgIds.size} guide ids")
+            }
+        }
         if (cloud.stamp > 0L) {
             stampPrefs.edit().putLong(stampKey, cloud.stamp).apply()
         }

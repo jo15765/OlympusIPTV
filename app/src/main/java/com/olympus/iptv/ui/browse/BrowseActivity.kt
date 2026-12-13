@@ -514,6 +514,17 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
                 }
             }
         }
+        lifecycleScope.launch {
+            var seen = epgRepo.guideEpoch.value
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                epgRepo.guideEpoch.collect { epoch ->
+                    if (epoch == seen) return@collect
+                    seen = epoch
+                    if (isDestroyed || !viewReady() || !guideReady()) return@collect
+                    loadVisibleGuidePrograms()
+                }
+            }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {

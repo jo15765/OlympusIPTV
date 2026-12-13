@@ -194,6 +194,7 @@ object NameStrip {
             val title = program.title.trim()
             if (title.isEmpty() || isBlankListing(title)) continue
             if (status.isEventSlot) return true
+            if (com.olympus.iptv.playlist.TwentyFourSeven.is247(channel.name, channel.groupTitle)) return true
             if (!isChannelNameListing(title, channel.name, channel.groupTitle)) return true
         }
         return false

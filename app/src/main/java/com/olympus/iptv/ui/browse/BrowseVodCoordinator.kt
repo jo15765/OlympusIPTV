@@ -953,6 +953,7 @@ internal fun BrowseActivity.showCatalog(fetched: LoadedPlaylist, config: LineupC
             }
         }
         epgRepo.useXmltv(fetched.xmltvByChannel.orEmpty())
+        playlist?.let { epgRepo.warmupXtreamGuide(it) }
         renderedSection = null
         val stayOnHome = !openGuide ||
             panes.isDeviceVisible() ||

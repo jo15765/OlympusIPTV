@@ -519,6 +519,7 @@ class LineupClient(
         var groupTitle: String? = null
         var categoryId: String? = null
         var kind = ""
+        var epgChannelId: String? = null
         var seriesId: String? = null
         var season: Int? = null
         var tvArchive: Boolean? = null
@@ -533,6 +534,7 @@ class LineupClient(
                 "groupTitle" -> groupTitle = reader.nextStringOrNull()
                 "categoryId" -> categoryId = reader.nextStringOrNull()
                 "kind" -> kind = reader.nextStringOrEmpty()
+                "epgChannelId", "epg_channel_id" -> epgChannelId = reader.nextStringOrNull() ?: epgChannelId
                 "seriesId" -> seriesId = reader.nextStringOrNull()
                 "season" -> {
                     if (reader.peek() == JsonToken.NULL) {
@@ -567,6 +569,7 @@ class LineupClient(
             groupTitle = groupTitle,
             categoryId = categoryId,
             kind = contentKind(kind),
+            epgChannelId = epgChannelId,
             seriesId = seriesId,
             season = season,
             tvArchive = tvArchive,

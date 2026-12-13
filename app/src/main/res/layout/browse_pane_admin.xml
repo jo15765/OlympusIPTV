@@ -13,12 +13,22 @@
     android:paddingBottom="14dp"
     android:visibility="gone">
 
-    <LinearLayout
+    <ScrollView
         android:id="@+id/adminCards"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:orientation="vertical">
+        android:clipToPadding="false"
+        android:fillViewport="true"
+        android:focusable="false"
+        android:overScrollMode="ifContentScrolls"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="18dp">
 
         <TextView
             android:layout_width="match_parent"
@@ -49,26 +59,26 @@
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
+            android:layout_height="wrap_content"
             android:orientation="horizontal">
 
             <LinearLayout
                 android:id="@+id/cardAdminRefresh"
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="120dp"
                 android:layout_marginEnd="10dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_focusable"
                 android:clickable="true"
                 android:focusable="true"
-                android:gravity="center"
+                android:gravity="center_horizontal"
                 android:nextFocusDown="@id/cardAdminFavorites"
                 android:nextFocusLeft="@id/btnAdmin"
                 android:nextFocusRight="@id/cardAdminEpg"
                 android:orientation="vertical"
-                android:paddingHorizontal="14dp"
-                android:paddingVertical="10dp">
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="12dp">
 
                 <ImageView
                     android:layout_width="28dp"
@@ -83,10 +93,11 @@
                     android:layout_marginTop="8dp"
                     android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="1"
+                    android:includeFontPadding="false"
+                    android:maxLines="2"
                     android:text="@string/refresh_playlist"
                     android:textColor="@color/text_primary"
-                    android:textSize="16sp"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -95,7 +106,8 @@
                     android:layout_marginTop="4dp"
                     android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="2"
+                    android:includeFontPadding="false"
+                    android:maxLines="4"
                     android:text="@string/admin_refresh_detail"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
@@ -104,19 +116,20 @@
             <LinearLayout
                 android:id="@+id/cardAdminEpg"
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="120dp"
                 android:layout_marginHorizontal="5dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_focusable"
                 android:clickable="true"
                 android:focusable="true"
-                android:gravity="center"
+                android:gravity="center_horizontal"
                 android:nextFocusDown="@id/cardAdminParental"
                 android:nextFocusLeft="@id/cardAdminRefresh"
                 android:nextFocusRight="@id/cardAdminEpg"
                 android:orientation="vertical"
-                android:paddingHorizontal="14dp"
-                android:paddingVertical="10dp">
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="12dp">
 
                 <ImageView
                     android:layout_width="28dp"
@@ -131,10 +144,11 @@
                     android:layout_marginTop="8dp"
                     android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="1"
+                    android:includeFontPadding="false"
+                    android:maxLines="2"
                     android:text="@string/epg_edits"
                     android:textColor="@color/text_primary"
-                    android:textSize="16sp"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -143,7 +157,8 @@
                     android:layout_marginTop="4dp"
                     android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="2"
+                    android:includeFontPadding="false"
+                    android:maxLines="4"
                     android:text="@string/admin_epg_detail"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
@@ -163,27 +178,27 @@
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
+            android:layout_height="wrap_content"
             android:orientation="horizontal">
 
             <LinearLayout
                 android:id="@+id/cardAdminFavorites"
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="120dp"
                 android:layout_marginEnd="10dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_focusable"
                 android:clickable="true"
                 android:focusable="true"
-                android:gravity="center"
+                android:gravity="center_horizontal"
                 android:nextFocusDown="@id/cardAdminWeb"
                 android:nextFocusLeft="@id/btnAdmin"
                 android:nextFocusRight="@id/cardAdminParental"
                 android:nextFocusUp="@id/cardAdminRefresh"
                 android:orientation="vertical"
-                android:paddingHorizontal="14dp"
-                android:paddingVertical="10dp">
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="12dp">
 
                 <ImageView
                     android:layout_width="28dp"
@@ -198,10 +213,11 @@
                     android:layout_marginTop="8dp"
                     android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="1"
+                    android:includeFontPadding="false"
+                    android:maxLines="2"
                     android:text="@string/favorites_setup_again"
                     android:textColor="@color/text_primary"
-                    android:textSize="16sp"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -210,7 +226,8 @@
                     android:layout_marginTop="4dp"
                     android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="2"
+                    android:includeFontPadding="false"
+                    android:maxLines="4"
                     android:text="@string/admin_favorites_detail"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
@@ -219,19 +236,20 @@
             <LinearLayout
                 android:id="@+id/cardAdminParental"
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="120dp"
                 android:layout_marginStart="10dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_focusable"
                 android:clickable="true"
                 android:focusable="true"
-                android:gravity="center"
+                android:gravity="center_horizontal"
                 android:nextFocusDown="@id/cardAdminVpn"
                 android:nextFocusLeft="@id/cardAdminFavorites"
                 android:nextFocusUp="@id/cardAdminEpg"
                 android:orientation="vertical"
-                android:paddingHorizontal="14dp"
-                android:paddingVertical="10dp">
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="12dp">
 
                 <ImageView
                     android:layout_width="28dp"
@@ -246,10 +264,11 @@
                     android:layout_marginTop="8dp"
                     android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="1"
+                    android:includeFontPadding="false"
+                    android:maxLines="2"
                     android:text="@string/parental_chip"
                     android:textColor="@color/text_primary"
-                    android:textSize="16sp"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -258,7 +277,8 @@
                     android:layout_marginTop="4dp"
                     android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="2"
+                    android:includeFontPadding="false"
+                    android:maxLines="4"
                     android:text="@string/admin_parental_detail"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
@@ -278,27 +298,27 @@
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
+            android:layout_height="wrap_content"
             android:orientation="horizontal">
 
             <LinearLayout
                 android:id="@+id/cardAdminWeb"
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="120dp"
                 android:layout_marginEnd="10dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_focusable"
                 android:clickable="true"
                 android:focusable="true"
-                android:gravity="center"
+                android:gravity="center_horizontal"
                 android:nextFocusDown="@id/cardAdminSetup"
                 android:nextFocusLeft="@id/btnAdmin"
                 android:nextFocusRight="@id/cardAdminVpn"
                 android:nextFocusUp="@id/cardAdminFavorites"
                 android:orientation="vertical"
-                android:paddingHorizontal="14dp"
-                android:paddingVertical="10dp">
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="12dp">
 
                 <ImageView
                     android:layout_width="28dp"
@@ -313,10 +333,11 @@
                     android:layout_marginTop="8dp"
                     android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="1"
+                    android:includeFontPadding="false"
+                    android:maxLines="2"
                     android:text="@string/nav_device"
                     android:textColor="@color/text_primary"
-                    android:textSize="16sp"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -325,7 +346,8 @@
                     android:layout_marginTop="4dp"
                     android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="2"
+                    android:includeFontPadding="false"
+                    android:maxLines="4"
                     android:text="@string/admin_web_detail"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
@@ -334,20 +356,21 @@
             <LinearLayout
                 android:id="@+id/cardAdminVpn"
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="120dp"
                 android:layout_marginHorizontal="5dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_focusable"
                 android:clickable="true"
                 android:focusable="true"
-                android:gravity="center"
+                android:gravity="center_horizontal"
                 android:nextFocusDown="@id/cardAdminSetup"
                 android:nextFocusLeft="@id/cardAdminWeb"
                 android:nextFocusRight="@id/cardAdminAbout"
                 android:nextFocusUp="@id/cardAdminParental"
                 android:orientation="vertical"
-                android:paddingHorizontal="14dp"
-                android:paddingVertical="10dp">
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="12dp">
 
                 <ImageView
                     android:layout_width="28dp"
@@ -362,10 +385,11 @@
                     android:layout_marginTop="8dp"
                     android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="1"
+                    android:includeFontPadding="false"
+                    android:maxLines="2"
                     android:text="@string/vpn_card"
                     android:textColor="@color/text_primary"
-                    android:textSize="16sp"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -375,7 +399,8 @@
                     android:layout_marginTop="4dp"
                     android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="2"
+                    android:includeFontPadding="false"
+                    android:maxLines="4"
                     android:text="@string/admin_vpn_detail"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
@@ -384,19 +409,20 @@
             <LinearLayout
                 android:id="@+id/cardAdminAbout"
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="120dp"
                 android:layout_marginStart="10dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_focusable"
                 android:clickable="true"
                 android:focusable="true"
-                android:gravity="center"
+                android:gravity="center_horizontal"
                 android:nextFocusDown="@id/cardAdminSetup"
                 android:nextFocusLeft="@id/cardAdminVpn"
                 android:nextFocusUp="@id/cardAdminParental"
                 android:orientation="vertical"
-                android:paddingHorizontal="14dp"
-                android:paddingVertical="10dp">
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="12dp">
 
                 <ImageView
                     android:layout_width="28dp"
@@ -411,10 +437,11 @@
                     android:layout_marginTop="8dp"
                     android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="1"
+                    android:includeFontPadding="false"
+                    android:maxLines="2"
                     android:text="@string/nav_about"
                     android:textColor="@color/text_primary"
-                    android:textSize="16sp"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -423,7 +450,8 @@
                     android:layout_marginTop="4dp"
                     android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="2"
+                    android:includeFontPadding="false"
+                    android:maxLines="4"
                     android:text="@string/admin_about_detail"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
@@ -475,7 +503,7 @@
                     android:layout_height="wrap_content"
                     android:text="@string/admin_setup"
                     android:textColor="@color/text_primary"
-                    android:textSize="16sp"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -487,7 +515,8 @@
                     android:textSize="12sp" />
             </LinearLayout>
         </LinearLayout>
-    </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
 
     <ScrollView
         android:id="@+id/adminTools"
