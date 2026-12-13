@@ -25,6 +25,15 @@ class BrowseEpgController(
         private set
     var synopsisProgram: EpgProgram? = null
         private set
+    private var spacerTries = 0
+
+    init {
+        binding.previewCard.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top == oldBottom - oldTop) return@addOnLayoutChangeListener
+            if (binding.programPane.visibility != View.VISIBLE) return@addOnLayoutChangeListener
+            syncChannelOffset()
+        }
+    }
 
     fun buildHeader() {
         val header = binding.programHeader
@@ -114,7 +123,6 @@ class BrowseEpgController(
     }
 
     fun syncChannelOffset(allowRetry: Boolean = true) {
-
         if (binding.programPane.visibility == View.VISIBLE) {
             binding.groupClock.visibility = View.GONE
         }
@@ -124,26 +132,33 @@ class BrowseEpgController(
         binding.channelList.setPadding(0, 0, 0, binding.channelList.paddingBottom)
         binding.programList.setPadding(0, 0, 0, binding.programList.paddingBottom)
         if (!guideOpen) {
+            spacerTries = 0
             setSpacer(0)
             return
         }
         binding.guideRow.post {
-            if (binding.programPane.visibility != View.VISIBLE) return@post
-            val spacerAt = IntArray(2)
-            val channelAt = IntArray(2)
-            val programAt = IntArray(2)
-            binding.channelGuideSpacer.getLocationInWindow(spacerAt)
-            binding.channelList.getLocationInWindow(channelAt)
-            binding.programList.getLocationInWindow(programAt)
-            val laidOut = binding.channelGuideSpacer.height
-            val asked = binding.channelGuideSpacer.layoutParams?.height ?: laidOut
-            if (laidOut != asked) {
-                if (allowRetry) binding.channelList.post { syncChannelOffset(allowRetry = false) }
+            if (binding.programPane.visibility != View.VISIBLE) {
+                spacerTries = 0
                 return@post
             }
-            val gap = channelAt[1] - spacerAt[1] - laidOut
-            val next = (programAt[1] - spacerAt[1] - gap).coerceAtLeast(0)
-            if (kotlin.math.abs(next - asked) > 1) setSpacer(next)
+            val wanted = desiredSpacer()
+            if (wanted < 0) {
+                retrySpacer(allowRetry)
+                return@post
+            }
+            val laidOut = binding.channelGuideSpacer.height
+            val asked = binding.channelGuideSpacer.layoutParams?.height ?: laidOut
+            val applied = kotlin.math.abs(wanted - asked) <= 1 && kotlin.math.abs(wanted - laidOut) <= 1
+            if (!applied) {
+                setSpacer(wanted)
+                retrySpacer(allowRetry)
+                return@post
+            }
+            if (!listsShareTop() && allowRetry && spacerTries < 8) {
+                retrySpacer(true)
+                return@post
+            }
+            spacerTries = 0
             val browse = activity as? BrowseActivity ?: return@post
             binding.programList.post {
                 if (binding.programPane.visibility != View.VISIBLE) return@post
@@ -155,6 +170,51 @@ class BrowseEpgController(
                 positionNowLine(programAdapter.scrollX)
             }
         }
+    }
+
+    private fun desiredSpacer(): Int {
+        val preview = binding.previewCard
+        val previewH = if (preview.visibility == View.VISIBLE) {
+            val lp = preview.layoutParams as? ViewGroup.MarginLayoutParams
+            val height = preview.height.takeIf { it > 0 } ?: preview.measuredHeight
+            if (height <= 0) return -1
+            height + (lp?.topMargin ?: 0) + (lp?.bottomMargin ?: 0)
+        } else {
+            0
+        }
+        val channelHeaderH = binding.channelHeader.height.takeIf { it > 0 }
+            ?: binding.channelHeader.layoutParams?.height?.takeIf { it > 0 }
+            ?: 0
+        val headerRow = binding.programHeaderScroll.parent as? View ?: binding.programHeaderScroll
+        val programHeaderH = headerRow.height.takeIf { it > 0 }
+            ?: binding.programHeaderScroll.height.takeIf { it > 0 }
+            ?: binding.programHeaderScroll.layoutParams?.height?.takeIf { it > 0 }
+            ?: 0
+        return (
+            binding.programPane.paddingTop + previewH + programHeaderH -
+                binding.contentColumn.paddingTop - channelHeaderH
+            ).coerceAtLeast(0)
+    }
+
+    private fun listsShareTop(): Boolean {
+        if (binding.previewCard.visibility != View.VISIBLE) return true
+        val channelAt = IntArray(2)
+        val programAt = IntArray(2)
+        binding.channelList.getLocationInWindow(channelAt)
+        binding.programList.getLocationInWindow(programAt)
+        if (channelAt[1] <= 0 || programAt[1] <= 0) return false
+        return kotlin.math.abs(channelAt[1] - programAt[1]) <= 2
+    }
+
+    private fun retrySpacer(allowRetry: Boolean) {
+        if (!allowRetry || spacerTries >= 8) {
+            spacerTries = 0
+            val browse = activity as? BrowseActivity ?: return
+            browse.lockGuideRows(force = true)
+            return
+        }
+        spacerTries += 1
+        binding.guideRow.post { syncChannelOffset(allowRetry = true) }
     }
 
     private fun setSpacer(height: Int) {

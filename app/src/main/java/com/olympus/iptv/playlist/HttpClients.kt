@@ -80,8 +80,10 @@ object HttpClients {
         dnsCache.clear()
         runCatching { shared.dispatcher.cancelAll() }.let { }
         runCatching { xtream.dispatcher.cancelAll() }.let { }
+        runCatching { stream.dispatcher.cancelAll() }.let { }
         runCatching { shared.connectionPool.evictAll() }.let { }
         runCatching { xtream.connectionPool.evictAll() }.let { }
+        runCatching { stream.connectionPool.evictAll() }.let { }
     }
 
     val shared: OkHttpClient by lazy { buildShared() }
@@ -104,9 +106,20 @@ object HttpClients {
     }
 
     val stream: OkHttpClient by lazy {
-        shared.newBuilder()
-            .callTimeout(0, TimeUnit.MILLISECONDS)
+        val poolSize = if (lowRamDevice) 4 else 8
+        OkHttpClient.Builder()
+            .dns(fastDns)
+            .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
+            .writeTimeout(0, TimeUnit.MILLISECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .connectionPool(ConnectionPool(poolSize, 2, TimeUnit.MINUTES))
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 16
+                maxRequestsPerHost = 8
+            })
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .retryOnConnectionFailure(true)
             .cache(null)
             .build()
     }

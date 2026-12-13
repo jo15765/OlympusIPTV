@@ -2043,7 +2043,7 @@ internal fun BrowseActivity.applyGuideColumns() {
                 binding.programPane.layoutParams = programs
             }
         }
-        if (immersiveGuide) {
+        if (showPrograms && !phoneChrome) {
             val preview = binding.previewCard.layoutParams as LinearLayout.LayoutParams
             if (preview.width != LinearLayout.LayoutParams.MATCH_PARENT ||
                 preview.height != LinearLayout.LayoutParams.WRAP_CONTENT ||
@@ -2054,7 +2054,10 @@ internal fun BrowseActivity.applyGuideColumns() {
                 preview.weight = 0f
                 binding.previewCard.layoutParams = preview
             }
-            binding.previewCard.visibility = View.VISIBLE
+            if (binding.previewCard.visibility != View.VISIBLE) {
+                binding.previewCard.visibility = View.VISIBLE
+            }
+            if (previewReady()) maybeShowGuidePip()
         } else if (binding.previewCard.visibility != View.GONE) {
             binding.previewCard.visibility = View.GONE
             if (previewReady()) previewCtl.pause()
@@ -2232,12 +2235,12 @@ internal fun BrowseActivity.ensureProgramGuide() {
             binding.programList.childCount > 0
         if (rowsReady) {
             positionNowLine(programAdapter.scrollX)
-            lockGuideRows()
+            if (epgReady()) epgCtl.syncChannelOffset() else lockGuideRows()
         } else {
             binding.programList.post {
                 syncProgramRowHeight()
                 positionNowLine(programAdapter.scrollX)
-                lockGuideRows(force = true)
+                if (epgReady()) epgCtl.syncChannelOffset() else lockGuideRows(force = true)
             }
         }
     }
@@ -2441,7 +2444,7 @@ internal fun BrowseActivity.scrollGuideTogether(row: Int, offset: Int = 0) {
                 return@post
             }
             guideScrollSync = false
-            lockGuideRows(force = true)
+            if (epgReady()) epgCtl.syncChannelOffset() else lockGuideRows(force = true)
         }
     }
 

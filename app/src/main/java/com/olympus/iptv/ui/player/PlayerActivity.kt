@@ -1041,13 +1041,7 @@ class PlayerActivity : AppCompatActivity() {
             )
         sidecar?.let { builder.setSubtitleConfigurations(listOf(it)) }
         if (channel.kind == ContentKind.LIVE) {
-
-            builder.setLiveConfiguration(
-                MediaItem.LiveConfiguration.Builder()
-                    .setMinPlaybackSpeed(0.98f)
-                    .setMaxPlaybackSpeed(1.00f)
-                    .build()
-            )
+            builder.setLiveConfiguration(PlayerBuffers.liveConfig())
         }
         return builder.build()
     }
@@ -1092,10 +1086,7 @@ class PlayerActivity : AppCompatActivity() {
             }
             setParameters(builder)
         }
-        val liveSpeedControl = androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl.Builder()
-            .setFallbackMinPlaybackSpeed(0.98f)
-            .setFallbackMaxPlaybackSpeed(1.00f)
-            .build()
+        val liveSpeedControl = PlayerBuffers.liveSpeedControl()
         return ExoPlayer.Builder(this)
             .setRenderersFactory(OffsetRenderersFactory(this, mode, audioDelay))
             .setTrackSelector(trackSelector)

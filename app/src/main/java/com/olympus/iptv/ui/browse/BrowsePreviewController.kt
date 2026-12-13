@@ -6,7 +6,6 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -115,11 +114,12 @@ class BrowsePreviewController(
         val player = previewPlayer ?: ExoPlayer.Builder(activity)
             .setTrackSelector(DefaultTrackSelector(activity))
             .setLoadControl(
-                DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(1_000, 8_000, 500, 1_000)
-                    .setPrioritizeTimeOverSizeThresholds(true)
-                    .build()
+                com.olympus.iptv.ui.player.PlayerBuffers.live(
+                    lowRam = com.olympus.iptv.ui.DeviceForm.isLowRam(activity),
+                    highEndTv = com.olympus.iptv.ui.DeviceForm.isHighEndTv(activity)
+                )
             )
+            .setLivePlaybackSpeedControl(com.olympus.iptv.ui.player.PlayerBuffers.liveSpeedControl())
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(activity).setDataSourceFactory(
                     com.olympus.iptv.playlist.StreamHeaders.httpFactory(
@@ -154,7 +154,15 @@ class BrowsePreviewController(
         previewChannelId = channel.id
         player.volume = 1f
         attachSurface()
-        player.setMediaItem(MediaItem.fromUri(channel.streamUrl))
+        val media = if (channel.kind == ContentKind.LIVE) {
+            MediaItem.Builder()
+                .setUri(channel.streamUrl)
+                .setLiveConfiguration(com.olympus.iptv.ui.player.PlayerBuffers.liveConfig())
+                .build()
+        } else {
+            MediaItem.fromUri(channel.streamUrl)
+        }
+        player.setMediaItem(media)
         player.prepare()
         player.playWhenReady = true
         StreamSessions.set("preview:${channel.id}", channel.name, "Guide preview")
