@@ -43,7 +43,7 @@ class EpgRepository(
     private var disk: CatalogDb? = null
     private var refreshScope: kotlinx.coroutines.CoroutineScope? = null
     private var awaitGuideIds: (suspend () -> Unit)? = null
-    private var cloudGuide: (suspend (String?) -> XmltvLoad)? = null
+    private var cloudGuide: (suspend (String?, List<String>) -> XmltvLoad)? = null
     @Volatile private var nameEpg = false
     @Volatile private var retryAt = 0L
     @Volatile private var downUntil = 0L
@@ -74,7 +74,7 @@ class EpgRepository(
         awaitGuideIds = awaitIds
     }
 
-    fun useCloudGuide(loader: suspend (String?) -> XmltvLoad) {
+    fun useCloudGuide(loader: suspend (String?, List<String>) -> XmltvLoad) {
         cloudGuide = loader
     }
 
@@ -357,12 +357,51 @@ class EpgRepository(
 
     fun warmupXtreamGuide(playlist: SavedPlaylist) {
         if (playlist.type != PlaylistType.XTREAM) return
-        if (guideLock.isLocked) return
-        val now = System.currentTimeMillis()
-        if (now < retryAt) return
-        val known = guideStamps[playlist.id]
-        if (known != null && now - known < GUIDE_REFRESH_MS) return
-        refreshScope?.launch(Dispatchers.IO) { ensureXtreamGuide(playlist) }
+    }
+
+    suspend fun fillVisible(playlist: SavedPlaylist, channels: List<Channel>) {
+        if (playlist.type != PlaylistType.XTREAM || channels.isEmpty()) return
+        val ids = LinkedHashSet<String>()
+        for (channel in channels) {
+            if (channel.kind != ContentKind.LIVE) continue
+            for (key in guideKeys(channel)) {
+                if (key.isNotBlank()) ids.add(key)
+            }
+            if (ids.size >= 40) break
+        }
+        if (ids.isEmpty()) return
+        val fetched = try {
+            cloudGuide?.invoke(null, ids.toList()) ?: return
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            com.olympus.iptv.AppLog.info("Guide", "Visible guide did not load: ${error.message ?: error.javaClass.simpleName}")
+            return
+        }
+        if (fetched.programs.isEmpty()) return
+        val index = XmltvIndex.Guide.from(fetched.programs, indexNames = false)
+        val pending = ArrayList<Pair<String, List<EpgProgram>>>()
+        val horizon = System.currentTimeMillis() + GUIDE_AHEAD_MS
+        for (channel in channels) {
+            var programs = emptyList<EpgProgram>()
+            for (id in guideKeys(channel)) {
+                val hit = index.byExact(id)
+                if (hit.isNotEmpty()) {
+                    programs = hit
+                    break
+                }
+            }
+            if (programs.isEmpty()) continue
+            val real = programmesFor(channel, programs).mapNotNull { program ->
+                if (program.startMillis >= horizon) return@mapNotNull null
+                program
+            }
+            if (real.isEmpty()) continue
+            pending.add(channel.id to real)
+            val epg = epgIdFor(channel)
+            if (!epg.isNullOrBlank() && epg != channel.id) pending.add(epg to real)
+        }
+        if (pending.isNotEmpty()) disk?.writeGuideRows(playlist.id, pending)
     }
 
     private fun rememberWindows(channelId: String, programs: List<EpgProgram>, now: Long) {
@@ -387,10 +426,14 @@ class EpgRepository(
         val published = guideLock.withLock {
             val started = System.currentTimeMillis()
             if (started < retryAt) return@withLock null
-            if (started - guideStamp(playlist.id) < GUIDE_REFRESH_MS) return@withLock null
             val db = disk
+            if (db?.guideSaved(playlist.id) == true &&
+                started - guideStamp(playlist.id) < GUIDE_REFRESH_MS
+            ) {
+                return@withLock null
+            }
             val fetched = try {
-                cloudGuide?.invoke(db?.guideEtag(playlist.id)) ?: XmltvLoad()
+                cloudGuide?.invoke(db?.guideEtag(playlist.id), emptyList()) ?: XmltvLoad()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -398,11 +441,14 @@ class EpgRepository(
                 return@withLock null
             }
             if (fetched.unchanged) {
-                val now = System.currentTimeMillis()
-                guideStamps[playlist.id] = now
-                db?.saveGuideStamp(playlist.id, now)
-                fetched.etag?.let { db?.saveGuideEtag(playlist.id, it) }
-                com.olympus.iptv.AppLog.info("Guide", "Guide file unchanged; kept the saved listings")
+                if (db?.guideSaved(playlist.id) == true) {
+                    val now = System.currentTimeMillis()
+                    guideStamps[playlist.id] = now
+                    db.saveGuideStamp(playlist.id, now)
+                    com.olympus.iptv.AppLog.info("Guide", "Guide file unchanged; kept the saved listings")
+                } else {
+                    com.olympus.iptv.AppLog.info("Guide", "Guide file unchanged, but the device save was not finished")
+                }
                 return@withLock null
             }
             if (fetched.programs.isEmpty()) {
@@ -424,12 +470,10 @@ class EpgRepository(
             val index = XmltvIndex.Guide.from(fetched.programs, indexNames = false)
             val now = System.currentTimeMillis()
             guide = index
-            guideStamps[playlist.id] = now
-            fetched.etag?.let { db?.saveGuideEtag(playlist.id, it) }
             guideChanged()
-            now to index
+            Triple(now, index, fetched.etag)
         } ?: return
-        val (now, index) = published
+        val (now, index, etag) = published
         val db = disk ?: return
         val result = runCatching {
             withContext(storeDispatcher) { storeGuide(db, playlist.id, index) }
@@ -438,10 +482,13 @@ class EpgRepository(
             com.olympus.iptv.AppLog.error("Guide", "Saving the guide on the device failed", error)
         }.getOrNull()
         if (result == null || result.stored == 0) {
+            guideStamps.remove(playlist.id)
             com.olympus.iptv.AppLog.info("Guide", "Guide kept in memory; nothing was saved on the device")
             return
         }
         db.saveGuideStamp(playlist.id, now)
+        db.markGuideSaved(playlist.id, etag)
+        guideStamps[playlist.id] = now
         guide = XmltvIndex.Guide.EMPTY
         val secs = (System.currentTimeMillis() - now) / 1000L
         com.olympus.iptv.AppLog.info(

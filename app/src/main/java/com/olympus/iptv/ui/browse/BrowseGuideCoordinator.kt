@@ -321,6 +321,10 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
         binding.channelList.itemAnimator = null
         binding.categoryList.setHasFixedSize(true)
         binding.channelList.setHasFixedSize(true)
+        binding.categoryList.setItemViewCacheSize(16)
+        binding.channelList.setItemViewCacheSize(12)
+        binding.categoryList.setHasFixedSize(true)
+        binding.channelList.setHasFixedSize(true)
         binding.categoryList.setItemViewCacheSize(if (lowRam) 6 else if (touchPrimary) 8 else 12)
         binding.channelList.setItemViewCacheSize(if (lowRam) 8 else if (touchPrimary) 12 else 20)
         (binding.categoryList.layoutManager as androidx.recyclerview.widget.GridLayoutManager)
@@ -2408,26 +2412,16 @@ internal fun BrowseActivity.syncProgramGuide() {
 
 internal fun BrowseActivity.loadVisibleGuidePrograms() {
         if (section != GuideSection.TV || binding.programPane.visibility != View.VISIBLE) return
-        val channels = visibleChannels
+        val channels = onScreenChannels()
         if (channels.isEmpty()) return
-        val stamp = "${selectedCategoryId}|${channels.size}|${channels.first().id}|${channels.last().id}|" +
-            epgRepo.guideEpoch.value
+        val stamp = channels.joinToString(",") { it.id }
         val covered = stamp == guideEpgStamp &&
             (guideJob?.isActive == true || channels.none {
                 it.kind == ContentKind.LIVE && programAdapter.programsFor(it.id) == null
             })
         if (covered) return
         guideEpgStamp = stamp
-        val layout = binding.programList.layoutManager as? LinearLayoutManager
-        val first = layout?.findFirstVisibleItemPosition()?.coerceAtLeast(0) ?: 0
-        val ordered = ArrayList<Channel>(channels.size)
-        if (first in channels.indices) {
-            ordered.addAll(channels.subList(first, channels.size))
-            if (first > 0) ordered.addAll(channels.subList(0, first))
-        } else {
-            ordered.addAll(channels)
-        }
-        loadGuidePrograms(ordered)
+        loadGuidePrograms(channels)
     }
 
 internal fun BrowseActivity.nameOnlyGuideGroup(): Boolean {
@@ -2493,24 +2487,6 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                     ready.add(channel to upcoming)
                 }
                 com.olympus.iptv.AppLog.info("Guide", "Guide on device ${ready.size}/${missing.size}")
-                withContext(Dispatchers.IO) {
-                    for (channel in still) {
-                        val savedRow = epgRepo.guideKeys(channel).firstNotNullOfOrNull { key ->
-                            cached[key]
-                        }
-                        val upcoming = savedRow?.filter { it.endMillis > now }
-                        val shown = when {
-                            savedRow == null -> null
-                            upcoming.isNullOrEmpty() -> emptyList()
-                            else -> upcoming
-                        }
-                        com.olympus.iptv.AppLog.info(
-                            "Guide",
-                            epgRepo.explainGuide(saved.id, channel, shown)
-                        )
-                    }
-                }
-                epgRepo.warmupXtreamGuide(saved)
                 val displays = withContext(Dispatchers.IO) {
                     com.olympus.iptv.playlist.ShowGuide.decorate(
                         (application as OlympusIptvApp).catalogDb,
@@ -2525,12 +2501,12 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                     guideEpgBusy.remove(channel.id)
                 }
                 programAdapter.redrawOpenGroup()
-                fetchGuidePrograms(saved, still.take(24))
+                if (still.isNotEmpty() && generation == guideEpgStamp && !isDestroyed) {
+                    withContext(Dispatchers.IO) { epgRepo.fillVisible(saved, still) }
+                    fetchGuidePrograms(saved, still)
+                }
                 if (generation == guideEpgStamp && !isDestroyed && previewReady()) {
                     maybeShowGuidePip()
-                }
-                if (generation == guideEpgStamp && !isDestroyed) {
-                    fetchGuidePrograms(saved, still.drop(24))
                 }
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {

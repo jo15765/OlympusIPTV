@@ -2639,6 +2639,108 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         }
     }
 
+    /**
+     * Group sizes from the channel table only. The guide is not opened here, so the
+     * left rail and the open group can paint before any listings are read.
+     */
+    fun liveGroupCounts(
+        playlistId: String,
+        hiddenChannels: Set<String>,
+        now: Long = System.currentTimeMillis(),
+        hiddenCountries: Set<String> = emptySet(),
+        includeInternational: Boolean? = true
+    ): Map<String, Int> = read {
+        val db = readableDatabase
+        val preWindow = now + NameStrip.PRE_EVENT_WINDOW_MS
+        val postGraceCutoff = now - NameStrip.POST_EVENT_GRACE_MS
+        val ids = hiddenChannels.filter { it.isNotBlank() }.take(400)
+        val hideSql = if (ids.isEmpty()) "" else " AND id NOT IN (${ids.joinToString(",") { "?" }})"
+        val args = ArrayList<String>(4 + ids.size)
+        args.add(playlistId)
+        args.add(LIVE)
+        args.add(preWindow.toString())
+        args.add(postGraceCutoff.toString())
+        args.addAll(ids)
+        val windowSql = """
+            (
+              ${liveEventWindowSql()}
+              OR LOWER(IFNULL(group_title, '')) LIKE 'catch-up%'
+              OR LOWER(IFNULL(group_title, '')) LIKE 'catch up%'
+              OR LOWER(IFNULL(group_title, '')) LIKE 'catchup%'
+              OR LOWER(IFNULL(category_id, '')) LIKE 'catch-up%'
+              OR LOWER(IFNULL(category_id, '')) LIKE 'catch up%'
+              OR LOWER(IFNULL(category_id, '')) LIKE 'catchup%'
+            )
+        """.trimIndent()
+        val map = HashMap<String, Int>()
+        var total = 0
+        db.rawQuery(
+            """
+            SELECT COALESCE(NULLIF(category_id, ''), NULLIF(group_title, '')) AS grp, COUNT(*)
+            FROM channels
+            WHERE playlist_id=? AND bucket=?
+              AND $windowSql
+              $hideSql
+            GROUP BY grp
+            """.trimIndent(),
+            args.toTypedArray()
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val key = cursor.getString(0)?.takeIf { it.isNotBlank() } ?: continue
+                val count = cursor.getInt(1)
+                map[key] = (map[key] ?: 0) + count
+                total += count
+            }
+        }
+        map[PlaylistLoader.ALL_ID] = total
+        val hiddenSet = hiddenChannels.filterTo(HashSet()) { it.isNotBlank() }
+        var count247 = 0
+        db.rawQuery(
+            """
+            SELECT id, name, group_title, country_id
+            FROM channels
+            WHERE playlist_id=? AND bucket=? AND ${TwentyFourSeven.SQL_MATCH}
+            """.trimIndent(),
+            arrayOf(playlistId, LIVE)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0) ?: continue
+                if (id in hiddenSet) continue
+                val name = cursor.getString(1) ?: ""
+                val groupTitle = cursor.getString(2)
+                if (!TwentyFourSeven.mergesChannel(name, groupTitle)) continue
+                if (!LineupApplier.countryOpen(
+                        name,
+                        groupTitle,
+                        cursor.getString(3),
+                        ContentKind.LIVE,
+                        hiddenCountries,
+                        includeInternational
+                    )
+                ) {
+                    continue
+                }
+                count247 += 1
+            }
+        }
+        if (count247 > 0) map[TwentyFourSeven.GROUP_ID] = count247
+        var countAdult = 0
+        db.rawQuery(
+            """
+            SELECT COUNT(*) FROM channels
+            WHERE playlist_id=? AND bucket=?
+              AND $windowSql
+              AND ${AdultGroup.SQL_MATCH}
+              $hideSql
+            """.trimIndent(),
+            args.toTypedArray()
+        ).use { cursor ->
+            if (cursor.moveToFirst()) countAdult = cursor.getInt(0)
+        }
+        if (countAdult > 0) map[AdultGroup.GROUP_ID] = countAdult
+        map
+    }
+
     fun activeLiveCategoryCounts(
         playlistId: String,
         hiddenChannels: Set<String>,
@@ -3756,17 +3858,39 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
 
     fun guideEtag(playlistId: String): String? {
         if (playlistId.isBlank()) return null
-        return runCatching {
+        val etag = runCatching {
             val lines = File(filesDir, GUIDE_ETAG_FILE).readLines()
             if (lines.getOrNull(0) != playlistId) return@runCatching null
             lines.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
-        }.getOrNull()
+        }.getOrNull() ?: return null
+        val finished = runCatching {
+            val lines = File(filesDir, GUIDE_DONE_FILE).readLines()
+            lines.getOrNull(0) == playlistId && lines.getOrNull(1)?.trim() == etag
+        }.getOrDefault(false)
+        return if (finished) etag else null
     }
 
     fun saveGuideEtag(playlistId: String, etag: String) {
         if (playlistId.isBlank() || etag.isBlank()) return
         runCatching {
             File(filesDir, GUIDE_ETAG_FILE).writeText("$playlistId\n$etag")
+        }.let { }
+    }
+
+    fun guideSaved(playlistId: String): Boolean {
+        if (playlistId.isBlank()) return false
+        val etag = guideEtag(playlistId) ?: return false
+        return runCatching {
+            val lines = File(filesDir, GUIDE_DONE_FILE).readLines()
+            lines.getOrNull(0) == playlistId && lines.getOrNull(1)?.trim() == etag
+        }.getOrDefault(false)
+    }
+
+    fun markGuideSaved(playlistId: String, etag: String?) {
+        if (playlistId.isBlank() || etag.isNullOrBlank()) return
+        saveGuideEtag(playlistId, etag)
+        runCatching {
+            File(filesDir, GUIDE_DONE_FILE).writeText("$playlistId\n$etag")
         }.let { }
     }
 
@@ -4194,6 +4318,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         const val EPG_KEEP_MS = 36L * 3_600_000L
         private const val GUIDE_STAMP_FILE = "guide-xmltv.stamp"
         private const val GUIDE_ETAG_FILE = "guide-xmltv.etag"
+        private const val GUIDE_DONE_FILE = "guide-xmltv.done"
         private const val GUIDE_STAMP_VERSION = "9"
 
         private fun streamKey(url: String?): String? {

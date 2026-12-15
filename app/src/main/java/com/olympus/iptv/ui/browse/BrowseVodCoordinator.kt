@@ -1676,9 +1676,17 @@ internal fun BrowseActivity.refreshGroupCounts() {
                 }
                 return@launch
             }
+            // The open group's channel page uses the same database. Let that page
+            // paint before counting, the same way the list appears before the guide.
+            var waited = 0
+            while (pageLoading && waited < 40 && token == groupCountToken && !isDestroyed) {
+                delay(25)
+                waited += 1
+            }
+            if (token != groupCountToken || isDestroyed) return@launch
             val counts = withContext(Dispatchers.IO) {
                 if (bucket == CatalogDb.LIVE) {
-                    app.catalogDb.activeLiveCategoryCounts(
+                    app.catalogDb.liveGroupCounts(
                         saved.id,
                         hiddenChannels,
                         now,

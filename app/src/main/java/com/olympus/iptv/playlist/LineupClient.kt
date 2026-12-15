@@ -466,13 +466,30 @@ class LineupClient(
         }.getOrNull()
     }
 
-    fun fetchCloudGuide(email: String, deviceId: String, etag: String? = null): XmltvLoad {
+    fun fetchCloudGuide(
+        email: String,
+        deviceId: String,
+        etag: String? = null,
+        channelIds: List<String> = emptyList()
+    ): XmltvLoad {
         val token = ensureDeviceToken(email, deviceId)
+        val ids = channelIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(40)
+        val url = buildString {
+            append(baseUrl())
+            append("/api/catalog/epg?email=")
+            append(enc(email))
+            append("&deviceId=")
+            append(enc(deviceId))
+            if (ids.isNotEmpty()) {
+                append("&ids=")
+                append(enc(ids.joinToString(",")))
+            }
+        }
         val builder = Request.Builder()
-            .url("${baseUrl()}/api/catalog/epg?email=${enc(email)}&deviceId=${enc(deviceId)}")
+            .url(url)
             .header("X-Device-Id", deviceId)
         if (!token.isNullOrBlank()) builder.header("X-Device-Token", token)
-        if (!etag.isNullOrBlank()) builder.header("If-None-Match", etag)
+        if (ids.isEmpty() && !etag.isNullOrBlank()) builder.header("If-None-Match", etag)
         return runCatching {
             catalogHttp.newCall(builder.get().build()).execute().use { resp ->
                 val returned = resp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() } ?: etag
