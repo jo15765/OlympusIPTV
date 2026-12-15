@@ -1700,7 +1700,13 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         val kind = if (bucket == LIVE) ContentKind.LIVE else ContentKind.VOD
         val categories = ArrayList<Category>()
         val seenIds = HashSet<String>()
+        val seenNames = HashSet<String>()
         var has247 = false
+        fun unseenName(label: String): Boolean {
+            val key = label.trim().lowercase(java.util.Locale.US).replace(Regex("\\s+"), " ")
+            if (key.isEmpty()) return true
+            return seenNames.add(key)
+        }
         db.query(
             "categories",
             arrayOf("id", "name"),
@@ -1723,6 +1729,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 if (bucket == LIVE && AdultGroup.isAdultGroup(label)) {
                     continue
                 }
+                if (!unseenName(label)) continue
                 categories.add(Category(id = id, name = label, kind = kind))
             }
         }
@@ -1738,6 +1745,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 return
             }
             if (bucket == LIVE && AdultGroup.isAdultGroup(title)) return
+            if (!unseenName(title)) return
             categories.add(Category(id = groupId, name = title, kind = kind))
             addedAny = true
         }
@@ -1963,11 +1971,8 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 j >= right.size -> true
                 else -> compareChannelPageOrder(left[i], right[j]) <= 0
             }
-            if (pickLeft) {
-                out.add(left[i++])
-            } else {
-                out.add(right[j++])
-            }
+            val next = if (pickLeft) left[i++] else right[j++]
+            if (out.none { it.id == next.id }) out.add(next)
         }
         return out
     }

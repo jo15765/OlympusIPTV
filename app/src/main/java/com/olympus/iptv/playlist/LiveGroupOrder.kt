@@ -47,6 +47,17 @@ object LiveGroupOrder {
         return false
     }
 
+    fun distinctNames(groups: List<Category>): List<Category> {
+        if (groups.size < 2) return groups
+        val seen = HashSet<String>(groups.size)
+        val out = ArrayList<Category>(groups.size)
+        for (group in groups) {
+            val key = fold(group.name)
+            if (key.isEmpty() || seen.add(key)) out.add(group)
+        }
+        return out
+    }
+
     fun arrange(groups: List<Category>): List<Category> {
         if (groups.size < 2) return groups
         val named = ArrayList<Pair<Int, Category>>()

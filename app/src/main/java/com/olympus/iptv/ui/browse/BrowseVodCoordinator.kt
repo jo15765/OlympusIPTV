@@ -1748,7 +1748,7 @@ internal fun BrowseActivity.render(restoreFocus: Boolean = false, reloadChannels
                     .filter { it.id != PlaylistLoader.ALL_ID && !it.name.equals("All channels", ignoreCase = true) }
                     .filter { it.id == com.olympus.iptv.playlist.TwentyFourSeven.GROUP_ID || !com.olympus.iptv.playlist.TwentyFourSeven.mergesCategory(it.name) }
                 if (data.liveCategories.isNotEmpty()) heldLiveCategories = listed
-                val visible = withoutEmptyGroups(visibleGroups(listed, config))
+                val visible = LiveGroupOrder.distinctNames(withoutEmptyGroups(visibleGroups(listed, config)))
                 val base = if (LiveGroupOrder.matches(config.groupOrder, visible)) {
                     visible
                 } else {
@@ -2070,20 +2070,30 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
                         keepEnded
                     )
 
-                    if (opened.channels.isEmpty() &&
-                        cursor == null &&
-                        groupName.isNotBlank() &&
-                        !groupName.equals(pageCategory, ignoreCase = true)
-                    ) {
-                        opened = db.readGroupPage(
+                    if (groupName.isNotBlank() && !groupName.equals(pageCategory, ignoreCase = true)) {
+                        val named = db.readGroupPage(
                             saved.id,
                             pageBucket,
                             groupName,
                             pageLimit,
-                            null,
+                            cursor,
                             hiddenChannels,
                             keepEnded = keepEnded
                         )
+                        if (named.channels.isNotEmpty()) {
+                            val seen = HashSet<String>(opened.channels.size + named.channels.size)
+                            val merged = ArrayList<com.olympus.iptv.data.Channel>(opened.channels.size + named.channels.size)
+                            for (channel in opened.channels) {
+                                if (seen.add(channel.id)) merged.add(channel)
+                            }
+                            for (channel in named.channels) {
+                                if (seen.add(channel.id)) merged.add(channel)
+                            }
+                            opened = opened.copy(
+                                channels = merged,
+                                exhausted = opened.exhausted && named.exhausted
+                            )
+                        }
                     }
                     opened
                 } else {

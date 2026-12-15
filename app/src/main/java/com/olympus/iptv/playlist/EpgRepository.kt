@@ -523,6 +523,7 @@ class EpgRepository(
     }
 
     private fun refreshGuideLinks(playlistId: String, force: Boolean) {
+        if (force) streamLinksPlaylist = null
         val db = disk ?: return
         val count = db.liveEpgIdCount(playlistId)
         if (!force &&
@@ -553,8 +554,15 @@ class EpgRepository(
         guideLinks.value = guideLinkEpochValue
     }
 
+    @Volatile private var streamLinksPlaylist: String? = null
+
     internal fun refreshVisibleGuideIds(playlistId: String, channels: List<Channel>) {
         rememberEpgIds(playlistId)
+        val db = disk
+        if (db != null && streamLinksPlaylist != playlistId) {
+            linkGuideIdsByStreamKey(db, playlistId)
+            streamLinksPlaylist = playlistId
+        }
         val epoch = guideLinkEpochValue
         val need = ArrayList<String>()
         for (channel in channels) {
@@ -598,6 +606,7 @@ class EpgRepository(
         for ((id, epg) in liveEpgIds) {
             if (epg.isNotBlank() && !com.olympus.iptv.data.NameStrip.isDummyEpgId(epg)) byKey[id] = epg
         }
+        val byName = HashMap<String, MutableList<CatalogDb.LiveGuideRow>>()
         val need = ArrayList<Pair<String, String>>()
         var after = ""
         while (true) {
@@ -610,6 +619,10 @@ class EpgRepository(
                 } ?: liveEpgIds[row.id]?.takeIf {
                     it.isNotBlank() && !com.olympus.iptv.data.NameStrip.isDummyEpgId(it)
                 }
+                val nameKey = row.name.trim().lowercase(java.util.Locale.US)
+                if (nameKey.length >= 4) {
+                    byName.getOrPut(nameKey) { ArrayList(2) }.add(row)
+                }
                 val key = row.streamKey
                 if (known != null) {
                     if (key != null) byKey.putIfAbsent(key, known)
@@ -620,13 +633,50 @@ class EpgRepository(
             }
         }
         val patch = HashMap<String, String>()
+        val checkedKeys = HashSet<String>()
         for ((id, key) in need) {
-            val epg = byKey[key] ?: continue
+            var epg = byKey[key]
+            if (epg == null && checkedKeys.add(key)) {
+                val stored = db.readEpg(playlistId, key)?.second
+                if (!stored.isNullOrEmpty()) {
+                    byKey[key] = key
+                    epg = key
+                }
+            }
+            if (epg == null) continue
             if (liveEpgIds[id] == epg) continue
             liveEpgIds[id] = epg
             patch[id] = epg
             val saved = db.readEpg(playlistId, key)?.second
             if (!saved.isNullOrEmpty()) db.writeEpg(playlistId, id, saved)
+        }
+        for ((_, named) in byName) {
+            if (named.size < 2) continue
+            var donorId: String? = null
+            var donorEpg: String? = null
+            var conflict = false
+            for (row in named) {
+                val epg = row.epgId?.takeIf {
+                    it.isNotBlank() && !com.olympus.iptv.data.NameStrip.isDummyEpgId(it)
+                } ?: liveEpgIds[row.id]?.takeIf {
+                    it.isNotBlank() && !com.olympus.iptv.data.NameStrip.isDummyEpgId(it)
+                } ?: continue
+                if (donorEpg == null) {
+                    donorEpg = epg
+                    donorId = row.id
+                } else if (donorEpg != epg) {
+                    conflict = true
+                    break
+                }
+            }
+            if (conflict || donorEpg == null || donorId == null) continue
+            val saved = db.readEpg(playlistId, donorId)?.second ?: db.readEpg(playlistId, donorEpg)?.second
+            for (row in named) {
+                if (!liveEpgIds[row.id].isNullOrBlank()) continue
+                liveEpgIds[row.id] = donorEpg
+                patch[row.id] = donorEpg
+                if (!saved.isNullOrEmpty()) db.writeEpg(playlistId, row.id, saved)
+            }
         }
         if (patch.isEmpty()) return
         db.patchLiveEpgChannelIds(playlistId, patch)

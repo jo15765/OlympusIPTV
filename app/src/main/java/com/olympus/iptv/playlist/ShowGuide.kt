@@ -46,6 +46,51 @@ object ShowGuide {
         return if (rest.isBlank()) code else "$code  $rest"
     }
 
+    /** A 24/7 feed's current listing is the episode in its name, not another channel's schedule. */
+    fun alignBinge(name: String, programs: List<EpgProgram>, now: Long = System.currentTimeMillis()): List<EpgProgram> {
+        val own = airingEpisode(name)
+            ?: bingeShowName(name)
+            ?: com.olympus.iptv.data.NameStrip.shown(name).trim().ifBlank { return programs }
+        val current = programs.firstOrNull { now >= it.startMillis && now < it.endMillis }
+        if (current != null && sameListing(current, own)) return programs
+        if (current != null && airingEpisode(name) == null && !com.olympus.iptv.data.NameStrip.isChannelNameListing(current.title, name)) {
+            return programs
+        }
+        val start = current?.startMillis ?: now
+        val end = current?.endMillis?.takeIf { it > start } ?: (start + 3_600_000L)
+        val slot = EpgProgram(own, start, end)
+        if (programs.isEmpty()) return listOf(slot)
+        val out = ArrayList<EpgProgram>(programs.size)
+        var placed = false
+        for (program in programs) {
+            if (program.endMillis <= start) {
+                out.add(program)
+            } else if (!placed && program.startMillis < end) {
+                out.add(slot)
+                placed = true
+            } else if (program.startMillis >= end) {
+                out.add(program)
+            }
+        }
+        if (!placed) out.add(slot)
+        return out
+    }
+
+    private fun sameListing(program: EpgProgram, own: String): Boolean {
+        val shown = program.guideTitle.ifBlank { program.title }
+        if (shown.equals(own, ignoreCase = true)) return true
+        val ownCode = episodeCode(own) ?: return false
+        val shownCode = episodeCode(shown) ?: return false
+        return ownCode == shownCode
+    }
+
+    private fun episodeCode(text: String): String? {
+        val match = episodeAt.find(text) ?: return null
+        val season = (match.groupValues[1].ifEmpty { match.groupValues[3] }.ifEmpty { match.groupValues[5] }).toIntOrNull() ?: return null
+        val number = (match.groupValues[2].ifEmpty { match.groupValues[4] }.ifEmpty { match.groupValues[6] }).toIntOrNull() ?: return null
+        return "S${season.toString().padStart(2, '0')}E${number.toString().padStart(2, '0')}"
+    }
+
     private fun bingeBody(name: String): String? {
         val trimmed = name.trim()
         val mark = marker.find(trimmed) ?: return null
@@ -66,9 +111,14 @@ object ShowGuide {
         val result = ArrayList<Pair<Channel, List<EpgProgram>>>(rows.size)
         val pending = ArrayList<Int>()
         val shows = LinkedHashMap<String, String>()
+        val now = System.currentTimeMillis()
         for ((channel, own) in rows) {
             val at = result.size
             result.add(channel to own)
+            if (TwentyFourSeven.is247(channel.name, channel.groupTitle)) {
+                result[at] = channel to alignBinge(channel.name, own, now)
+                continue
+            }
             if (own.any { isEpisode(it.title) || isEpisode(it.guideTitle) }) continue
             if (airingEpisode(channel.name) != null) continue
             val show = bingeShowName(channel.name) ?: continue
