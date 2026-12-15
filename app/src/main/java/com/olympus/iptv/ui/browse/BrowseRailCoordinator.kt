@@ -12,6 +12,7 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.first
 import com.olympus.iptv.ui.browse.BrowseActivity.GuideMenu
 import com.olympus.iptv.ui.browse.BrowseActivity.GuideSection
 import com.olympus.iptv.ui.browse.BrowseActivity.Companion.CARD_SPAN
@@ -239,7 +240,17 @@ internal fun BrowseActivity.openFresh(sectionNow: GuideSection) {
         startActivity(LibraryActivity.intent(this, saved.id, tab = 1, bucket = bucket))
     }
 
+internal fun BrowseActivity.localDbBusy(): Boolean =
+        localDbHold || localDbPull?.isActive == true
+
+internal fun BrowseActivity.holdForLocalDb(): Boolean {
+        if (!localDbBusy()) return false
+        panes.adminOrNull?.localDbCancel?.requestFocus()
+        return true
+    }
+
 internal fun BrowseActivity.openSection(next: GuideSection, moveFocus: Boolean = true) {
+        if (holdForLocalDb()) return
         if (railBrowse()) {
             val showing = next == section &&
                 guideMenu == GuideMenu.CHANNELS &&
@@ -376,6 +387,7 @@ internal fun BrowseActivity.showAboutPane(fromAdmin: Boolean = false) {
         binding.blankPane.visibility = View.GONE
         panes.hideAllSettingPanes()
         panes.ensureAbout().root.visibility = View.VISIBLE
+        paintRunningBuild()
         hidePreviewChrome()
         updateGroupClock()
         paintBreadcrumb(getString(R.string.nav_about))
@@ -409,6 +421,7 @@ internal fun BrowseActivity.showAdminPane(focus: View = panes.cardAdminRefresh) 
         admin.root.visibility = View.VISIBLE
         hidePreviewChrome()
         updateGroupClock()
+        paintRunningBuild()
         paintAdminParentalSummary()
         paintProviderHealth()
         paintBreadcrumb(getString(R.string.nav_admin))
@@ -430,9 +443,17 @@ internal fun BrowseActivity.showAdminTools() {
         admin.root.visibility = View.VISIBLE
         admin.adminCards.visibility = View.GONE
         admin.adminTools.visibility = View.VISIBLE
+        paintRunningBuild()
         paintAdminParentalSummary()
         paintProviderHealth()
         admin.adminToolsBack.post { admin.adminToolsBack.requestFocus() }
+    }
+
+internal fun BrowseActivity.paintRunningBuild() {
+        val label = getString(R.string.admin_build, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+        panes.adminOrNull?.adminBuild?.text = label
+        panes.adminOrNull?.cardAdminAboutDetail?.text = getString(R.string.settings_about_detail, BuildConfig.VERSION_NAME)
+        panes.aboutOrNull?.aboutBuild?.text = label
     }
 
 internal fun BrowseActivity.paintAdminParentalSummary() {
@@ -493,6 +514,150 @@ internal fun BrowseActivity.paintProviderHealth() {
                 )
             }
             panes.adminOrNull?.adminHealth?.text = line
+            panes.adminOrNull?.cardAdminRefreshWhen?.text = getString(R.string.settings_last_synced, whenText)
+        }
+    }
+
+internal fun BrowseActivity.startLocalDbPull() {
+        val saved = playlist ?: return
+        if (localDbBusy()) return
+        val admin = panes.ensureAdmin()
+        localDbReturnId = admin.cardAdminForce.id
+        admin.localDbBlock.visibility = View.VISIBLE
+        admin.localDbTitle.setText(R.string.settings_force_title)
+        admin.localDbStatus.setText(R.string.settings_force_running)
+        admin.localDbCancel.post { admin.localDbCancel.requestFocus() }
+        val app = application as OlympusIptvApp
+        localDbPull = lifecycleScope.launch {
+            val ok = try {
+                val running = app.catalogRefresh
+                running?.cancel()
+                running?.join()
+                withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val prefs = app.getSharedPreferences("olympus_cloud_stamps", android.content.Context.MODE_PRIVATE)
+                    prefs.edit()
+                        .remove("${saved.id}:${com.olympus.iptv.playlist.CatalogDb.LIVE}")
+                        .remove("${saved.id}:${com.olympus.iptv.playlist.CatalogDb.VOD}")
+                        .remove("${saved.id}:${com.olympus.iptv.playlist.CatalogDb.SERIES}")
+                        .apply()
+                }
+                val loaded = com.olympus.iptv.playlist.CatalogIngest.start(app, saved).await()
+                app.epgRepository.forceGuide(saved)
+                loaded
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                false
+            }
+            if (!isActive || isDestroyed) return@launch
+            localDbPull = null
+            localDbHold = true
+            val dialog = android.app.AlertDialog.Builder(this@startLocalDbPull)
+                .setTitle(R.string.settings_force_done_title)
+                .setMessage(if (ok) R.string.settings_force_done_body else R.string.settings_force_failed)
+                .setCancelable(false)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    localDbHold = false
+                    panes.adminOrNull?.localDbBlock?.visibility = View.GONE
+                    showAdminPane(panes.ensureAdmin().cardAdminForce)
+                }
+                .create()
+            com.olympus.iptv.ui.DialogChrome.dress(dialog)
+            dialog.show()
+        }
+    }
+
+internal fun BrowseActivity.startFullCatalogRefresh() {
+        val saved = playlist ?: return
+        if (localDbBusy()) return
+        val admin = panes.ensureAdmin()
+        localDbReturnId = admin.cardAdminRefreshAll.id
+        admin.localDbBlock.visibility = View.VISIBLE
+        admin.localDbTitle.setText(R.string.settings_refresh_all_title)
+        admin.localDbStatus.setText(R.string.settings_refresh_all_running)
+        admin.localDbCancel.post { admin.localDbCancel.requestFocus() }
+        val app = application as OlympusIptvApp
+        localDbPull = lifecycleScope.launch {
+            val ok = try {
+                val running = app.catalogRefresh
+                running?.cancel()
+                running?.join()
+                val cloudError = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val email = app.playlistStore.session.first()?.email?.trim().orEmpty()
+                    val deviceId = app.playlistStore.deviceId()
+                    if (email.isBlank() || deviceId.isBlank()) {
+                        "This box is not signed in to the cloud catalog"
+                    } else {
+                        com.olympus.iptv.playlist.LineupClient(app).refreshCloudCatalog(email, deviceId)
+                    }
+                }
+                if (!cloudError.isNullOrBlank()) {
+                    com.olympus.iptv.AppLog.error("Catalog", "Cloud catalog refresh failed: $cloudError")
+                    false
+                } else {
+                    withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val prefs = app.getSharedPreferences("olympus_cloud_stamps", android.content.Context.MODE_PRIVATE)
+                        prefs.edit()
+                            .remove("${saved.id}:${com.olympus.iptv.playlist.CatalogDb.LIVE}")
+                            .remove("${saved.id}:${com.olympus.iptv.playlist.CatalogDb.VOD}")
+                            .remove("${saved.id}:${com.olympus.iptv.playlist.CatalogDb.SERIES}")
+                            .apply()
+                    }
+                    val loaded = com.olympus.iptv.playlist.CatalogIngest.start(app, saved).await()
+                    app.epgRepository.forceGuide(saved)
+                    loaded
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                com.olympus.iptv.AppLog.error("Catalog", "Update everything failed", error)
+                false
+            }
+            if (!isActive || isDestroyed) return@launch
+            if (ok) {
+                val categories = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    app.catalogDb.readCategoriesOnly(saved.id, com.olympus.iptv.playlist.CatalogDb.LIVE)
+                }
+                val lineup = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    app.playlistStore.lineup(saved.id)
+                }
+                showCatalog(
+                    com.olympus.iptv.playlist.LoadedPlaylist(liveCategories = categories, liveChannels = emptyList()),
+                    lineup,
+                    openGuide = false
+                )
+            }
+            localDbPull = null
+            localDbHold = true
+            val dialog = android.app.AlertDialog.Builder(this@startFullCatalogRefresh)
+                .setTitle(R.string.settings_force_done_title)
+                .setMessage(if (ok) R.string.settings_force_done_body else R.string.settings_force_failed)
+                .setCancelable(false)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    localDbHold = false
+                    panes.adminOrNull?.localDbBlock?.visibility = View.GONE
+                    showAdminPane(panes.ensureAdmin().cardAdminRefreshAll)
+                }
+                .create()
+            com.olympus.iptv.ui.DialogChrome.dress(dialog)
+            dialog.show()
+        }
+    }
+
+internal fun BrowseActivity.cancelLocalDbPull() {
+        if (localDbHold) return
+        localDbPull?.cancel()
+        localDbPull = null
+        (application as OlympusIptvApp).catalogRefresh?.cancel()
+        panes.adminOrNull?.localDbBlock?.visibility = View.GONE
+        if (panes.isAdminVisible()) {
+            val admin = panes.ensureAdmin()
+            val back = if (localDbReturnId == admin.cardAdminRefreshAll.id) {
+                admin.cardAdminRefreshAll
+            } else {
+                admin.cardAdminForce
+            }
+            back.requestFocus()
         }
     }
 

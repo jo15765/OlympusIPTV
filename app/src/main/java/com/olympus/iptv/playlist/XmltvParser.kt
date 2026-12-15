@@ -57,9 +57,11 @@ object XmltvParser {
                 val channelId = parser.getAttributeValue(null, "channel").orEmpty()
                 val start = EpgUtils.parseTimeToMillis(parser.getAttributeValue(null, "start"))
                 val stop = EpgUtils.parseTimeToMillis(parser.getAttributeValue(null, "stop"))
+                val streamKey = XmltvIndex.streamId(channelId)
                 val wanted = keepChannels == null ||
                     channelId in keepChannels ||
-                    XmltvIndex.foldKey(channelId) in keepChannels
+                    XmltvIndex.foldKey(channelId) in keepChannels ||
+                    (streamKey != null && streamKey in keepChannels)
                 if (!wanted || !keep(start, stop, windowStart, windowEnd)) {
                     skip(parser)
                     event = parser.next()
@@ -68,6 +70,8 @@ object XmltvParser {
                 var title = ""
                 var subtitle = ""
                 var description: String? = null
+                var onscreen = ""
+                var xmltvNs = ""
 
                 var inner = parser.next()
                 while (!(inner == XmlPullParser.END_TAG && parser.name.equals("programme", ignoreCase = true))) {
@@ -76,6 +80,14 @@ object XmltvParser {
                             "title" -> title = parser.nextText().orEmpty()
                             "sub-title" -> subtitle = parser.nextText().orEmpty()
                             "desc" -> description = parser.nextText()
+                            "episode-num" -> {
+                                val system = parser.getAttributeValue(null, "system").orEmpty()
+                                val text = parser.nextText().orEmpty().trim()
+                                when (system.lowercase()) {
+                                    "onscreen" -> if (onscreen.isEmpty()) onscreen = text
+                                    "xmltv_ns" -> if (xmltvNs.isEmpty()) xmltvNs = text
+                                }
+                            }
                             else -> skip(parser)
                         }
                     }
@@ -83,7 +95,7 @@ object XmltvParser {
                 }
 
                 val show = title.trim()
-                val episode = subtitle.trim()
+                val episode = episodeDetail(subtitle.trim(), onscreen, xmltvNs)
                 val programTitle = when {
                     show.isNotEmpty() && episode.isNotEmpty() &&
                         !episode.equals(show, ignoreCase = true) &&
@@ -110,6 +122,32 @@ object XmltvParser {
         val programmes = result.mapValues { (_, list) -> list.sortedBy { it.startMillis } }
         return XmltvIndex.expand(programmes, aliases)
     }
+
+    internal fun episodeDetail(subtitle: String, onscreen: String, xmltvNs: String): String {
+        val code = seasonCode(onscreen, xmltvNs)
+        if (code.isEmpty()) return subtitle
+        if (subtitle.isEmpty()) return code
+        if (subtitle.contains(code, ignoreCase = true)) return subtitle
+        return "$code $subtitle"
+    }
+
+    private val onscreenCode = Regex("""(?i)S\s*(\d{1,2})\s*E\s*(\d{1,3})""")
+
+    private fun seasonCode(onscreen: String, xmltvNs: String): String {
+        val shown = onscreenCode.find(onscreen.trim())
+        if (shown != null) {
+            return formatCode(shown.groupValues[1], shown.groupValues[2])
+        }
+        val parts = xmltvNs.trim().split('.')
+        if (parts.size < 2) return ""
+        val season = parts[0].toIntOrNull() ?: return ""
+        val episode = parts[1].toIntOrNull() ?: return ""
+        if (season < 0 || episode < 0) return ""
+        return formatCode((season + 1).toString(), (episode + 1).toString())
+    }
+
+    private fun formatCode(season: String, episode: String): String =
+        "S${season.padStart(2, '0')}E${episode.padStart(2, '0')}"
 
     private fun skip(parser: XmlPullParser) {
         if (parser.eventType != XmlPullParser.START_TAG) return

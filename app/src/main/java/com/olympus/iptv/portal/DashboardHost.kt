@@ -540,17 +540,7 @@ object DashboardHost {
             writeJson(socket, 200, mapOf("ok" to true, "running" to true, "message" to "Catalog sync is already running on the TV."))
             return
         }
-        app.appScope.launch {
-            runCatching {
-                val loader = com.olympus.iptv.playlist.PlaylistLoader()
-                val loaded = loader.load(playlist)
-                val db = app.catalogDb
-                db.insertMissing(playlist.id, com.olympus.iptv.playlist.CatalogDb.LIVE, loaded.liveCategories, loaded.liveChannels)
-                db.insertMissing(playlist.id, com.olympus.iptv.playlist.CatalogDb.VOD, loaded.vodCategories, loaded.vodChannels)
-                db.insertMissing(playlist.id, com.olympus.iptv.playlist.CatalogDb.SERIES, loaded.seriesCategories.orEmpty(), loaded.seriesChannels.orEmpty())
-                app.playlistStore.saveLastRefreshAt(playlist.id, System.currentTimeMillis())
-            }.let { }
-        }
+        com.olympus.iptv.playlist.CatalogIngest.start(app, playlist)
         writeJson(socket, 200, mapOf("ok" to true, "running" to true, "message" to "Started full catalog sync on the TV."))
     }
 
@@ -591,16 +581,27 @@ object DashboardHost {
             .connectTimeout(2500, java.util.concurrent.TimeUnit.MILLISECONDS)
             .readTimeout(2500, java.util.concurrent.TimeUnit.MILLISECONDS)
             .build()
-        val outcome = runCatching {
-            val req = okhttp3.Request.Builder().url(url).header("Range", "bytes=0-1023").get().build()
-            client.newCall(req).execute().use { resp ->
-                resp.code
-            }
+        fun statusFor(target: String): Int = runCatching {
+            val req = okhttp3.Request.Builder().url(target).header("Range", "bytes=0-1023").get().build()
+            client.newCall(req).execute().use { resp -> resp.code }
+        }.getOrDefault(0)
+        val code = statusFor(url)
+        val playlistStatus = if (url.substringBefore('?').endsWith(".ts", ignoreCase = true)) {
+            val stem = url.substringBefore('?').dropLast(3) + ".m3u8"
+            val query = if (url.contains('?')) "?" + url.substringAfter('?') else ""
+            statusFor(stem + query)
+        } else {
+            0
         }
         val latencyMs = android.os.SystemClock.elapsedRealtime() - started
-        val code = outcome.getOrNull() ?: 0
-        val ok = code in 200..399
-        writeJson(socket, 200, mapOf("ok" to ok, "status" to code, "latencyMs" to latencyMs))
+        val ok = code in 200..399 || playlistStatus in 200..399
+        writeJson(socket, 200, mapOf(
+            "ok" to ok,
+            "status" to code,
+            "playlist" to playlistStatus,
+            "latencyMs" to latencyMs,
+            "name" to channel?.name.orEmpty()
+        ))
     }
 
     @Volatile private var cachedWanIp: String = ""

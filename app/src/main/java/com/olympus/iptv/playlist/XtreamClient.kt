@@ -30,6 +30,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+data class XmltvLoad(
+    val programs: Map<String, List<EpgProgram>> = emptyMap(),
+    val unchanged: Boolean = false,
+    val etag: String? = null
+)
+
 class XtreamClient(
     private val http: OkHttpClient = sharedHttp
 ) {
@@ -136,7 +142,8 @@ class XtreamClient(
         playlist: SavedPlaylist,
         onBatch: ((List<Channel>) -> Unit)? = null,
         onPercent: (Int) -> Unit = {}
-    ): Catalog = withContext(Dispatchers.IO) {
+    ): Catalog = withContext(CatalogLanes.dispatcher(CatalogKind.LIVE)) {
+        CatalogLanes.mark(CatalogKind.LIVE)
         val host = normalizeHost(playlist.xtreamHost.orEmpty())
         val user = playlist.xtreamUsername ?: playlist.username.orEmpty()
         val pass = playlist.xtreamPassword ?: playlist.password.orEmpty()
@@ -148,7 +155,8 @@ class XtreamClient(
         onCount: (Int) -> Unit = {},
         onPercent: (Int) -> Unit = {},
         onBatch: ((List<Channel>) -> Unit)? = null
-    ): Library = withContext(Dispatchers.IO) {
+    ): Library = withContext(CatalogLanes.dispatcher(CatalogKind.MOVIES)) {
+        CatalogLanes.mark(CatalogKind.MOVIES)
         if (!playlist.includeVod) return@withContext emptyLibrary()
         val host = normalizeHost(playlist.xtreamHost.orEmpty())
         val user = playlist.xtreamUsername ?: playlist.username.orEmpty()
@@ -170,7 +178,8 @@ class XtreamClient(
         onCount: (Int) -> Unit = {},
         onPercent: (Int) -> Unit = {},
         onBatch: ((List<Channel>) -> Unit)? = null
-    ): Library = withContext(Dispatchers.IO) {
+    ): Library = withContext(CatalogLanes.dispatcher(CatalogKind.SHOWS)) {
+        CatalogLanes.mark(CatalogKind.SHOWS)
         if (!playlist.includeVod) return@withContext emptyLibrary()
         val result = runCatching { loadSeries(playlist, onCount, onPercent, onBatch) }
         Library(
@@ -239,8 +248,14 @@ class XtreamClient(
     private suspend fun fetchLibrary(playlist: SavedPlaylist, host: String, user: String, pass: String): Library {
         if (!playlist.includeVod) return emptyLibrary()
         return coroutineScope {
-            val vod = async(Dispatchers.IO) { runCatching { loadVod(playlist, host, user, pass) } }
-            val series = async(Dispatchers.IO) { runCatching { loadSeries(playlist) } }
+            val vod = async(CatalogLanes.dispatcher(CatalogKind.MOVIES)) {
+                CatalogLanes.mark(CatalogKind.MOVIES)
+                runCatching { loadVod(playlist, host, user, pass) }
+            }
+            val series = async(CatalogLanes.dispatcher(CatalogKind.SHOWS)) {
+                CatalogLanes.mark(CatalogKind.SHOWS)
+                runCatching { loadSeries(playlist) }
+            }
             val vodResult = vod.await()
             val seriesResult = series.await()
             Library(
@@ -453,11 +468,12 @@ class XtreamClient(
         onBatch: ((List<Channel>) -> Unit)?,
         map: (Map<String, String>) -> Channel?
     ): List<Channel> = coroutineScope {
-        val gate = Semaphore(4)
+        val gate = Semaphore(CatalogLanes.httpWorkers())
+        val lane = CatalogLanes.currentDispatcher()
         val done = AtomicInteger()
         val total = categories.size.coerceAtLeast(1)
         val pieces = categories.map { category ->
-            async(Dispatchers.IO) {
+            async(lane) {
                 gate.withPermit {
                     val rows = readChannels(
                         playlist,
@@ -767,23 +783,31 @@ class XtreamClient(
 
     suspend fun fetchXmltv(
         playlist: SavedPlaylist,
-        keepChannels: Set<String>? = null
-    ): Map<String, List<EpgProgram>> = withContext(Dispatchers.IO) {
+        keepChannels: Set<String>? = null,
+        previousEtag: String? = null
+    ): XmltvLoad = withContext(Dispatchers.IO) {
         val host = normalizeHost(playlist.xtreamHost.orEmpty())
         val url = "$host/xmltv.php".toHttpUrlOrNull()?.newBuilder()
             ?.addQueryParameter("username", playlist.xtreamUsername ?: playlist.username.orEmpty())
             ?.addQueryParameter("password", playlist.xtreamPassword ?: playlist.password.orEmpty())
-            ?.build() ?: return@withContext emptyMap()
-        val request = Request.Builder().url(url).get().build()
+            ?.build() ?: return@withContext XmltvLoad()
+        val builder = Request.Builder().url(url).get()
+        if (!previousEtag.isNullOrBlank()) builder.header("If-None-Match", previousEtag)
+        val request = builder.build()
         runCatching {
             http.newCall(request).execute().use { response ->
+                val etag = response.header("ETag")?.trim()?.takeIf { it.isNotEmpty() } ?: previousEtag
+                if (response.code == 304) {
+                    com.olympus.iptv.AppLog.info("Guide", "XMLTV unchanged")
+                    return@use XmltvLoad(unchanged = true, etag = etag)
+                }
                 if (!response.isSuccessful) {
                     com.olympus.iptv.AppLog.error("Guide", "XMLTV HTTP ${response.code}")
-                    return@use emptyMap()
+                    return@use XmltvLoad()
                 }
                 val parsed = response.body.byteStream().use { XmltvParser.parse(it, keepChannels = keepChannels) }
                 com.olympus.iptv.AppLog.info("Guide", "XMLTV channels=${parsed.size}")
-                parsed
+                XmltvLoad(programs = parsed, etag = etag)
             }
         }.getOrElse { error ->
             if (error !is kotlinx.coroutines.CancellationException) {
@@ -832,7 +856,11 @@ class XtreamClient(
                         reader.endObject()
                         val id = streamId?.trim().orEmpty()
                         val epg = epgId?.trim().orEmpty()
-                        if (id.isNotEmpty() && epg.isNotEmpty()) out[id] = epg
+                        if (id.isNotEmpty() && epg.isNotEmpty() &&
+                            !com.olympus.iptv.data.NameStrip.isDummyEpgId(epg)
+                        ) {
+                            out[id] = epg
+                        }
                     }
                     reader.endArray()
                     com.olympus.iptv.AppLog.info("Guide", "Live EPG ids=${out.size}")
@@ -995,9 +1023,13 @@ class XtreamClient(
         onBatch: ((List<Channel>) -> Unit)?,
         map: (Map<String, String>) -> Channel?
     ): List<Channel> {
-        val workers = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(2, 4)
+        val workers = CatalogLanes.parseWorkers()
+        val priority = CatalogLanes.parsePriority()
         val pool = Executors.newFixedThreadPool(workers) { runnable ->
-            Thread(runnable, "catalog-parse").apply { isDaemon = true }
+            Thread({
+                runCatching { android.os.Process.setThreadPriority(priority) }
+                runnable.run()
+            }, "catalog-parse").apply { isDaemon = true }
         }
         val slots = java.util.concurrent.Semaphore(workers)
         val pending = ArrayList<java.util.concurrent.Future<List<Channel>>>()

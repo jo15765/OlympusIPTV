@@ -107,6 +107,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -382,7 +383,7 @@ internal suspend fun <T> BrowseActivity.pipeBatches(
 internal fun BrowseActivity.refreshPlaylist(quiet: Boolean = false) {
         val saved = playlist ?: return
         val app = application as OlympusIptvApp
-        if (app.catalogRefresh?.isActive == true) {
+        if (!app.beginCatalogPull()) {
             if (touchPrimary && viewReady() && quiet) {
                 binding.groupsRefresh.isRefreshing = true
                 binding.channelRefresh.isRefreshing = true
@@ -401,7 +402,7 @@ internal fun BrowseActivity.refreshPlaylist(quiet: Boolean = false) {
         val moviePercentCb: (Int) -> Unit = if (quiet) ({}) else ::onMoviePercent
         val showCountCb: (Int) -> Unit = if (quiet) ({}) else ::onShowCount
         val showPercentCb: (Int) -> Unit = if (quiet) ({}) else ::onShowPercent
-        app.catalogRefresh = app.appScope.launch {
+        val pull = app.appScope.launch(start = CoroutineStart.LAZY) {
             val previous = Process.getThreadPriority(Process.myTid())
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
             var added = 0
@@ -429,156 +430,69 @@ internal fun BrowseActivity.refreshPlaylist(quiet: Boolean = false) {
                 coroutineScope {
                     var liveAdded = 0
                     val liveKnown = HashSet<String>()
-                    val liveJob = async {
-                        val prior = Process.getThreadPriority(Process.myTid())
-                        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-                        try {
-                            val book = LiveRenames(db.liveNames(saved.id), stripFront, stripBack)
-                            renames = book
-                            liveKnown.addAll(book.stored.keys)
-                            refreshResult {
-                                pipeBatches(
-                                    write = { batch ->
-                                        liveAdded += storeBatch(db, saved.id, CatalogDb.LIVE, batch, true, liveKnown, keepLive)
-                                        renameBatch(db, saved.id, batch, book)
-                                    }
-                                ) { send ->
-                                    loader.loadLive(liveScope) { batch -> send(batch) }
-                                }
+                    var liveFromCloud = false
+                    val liveJob = async(com.olympus.iptv.playlist.CatalogLanes.dispatcher(com.olympus.iptv.playlist.CatalogKind.LIVE)) {
+                        val cloud = com.olympus.iptv.playlist.CatalogIngest.syncBucket(app, saved, CatalogDb.LIVE)
+                        if (cloud.state != com.olympus.iptv.playlist.CatalogIngest.CloudSyncState.UNAVAILABLE) {
+                            liveFromCloud = true
+                            liveAdded += cloud.added
+                            if (quiet) newLive.addAll(cloud.categories)
+                            else if (cloud.categories.isNotEmpty()) {
+                                publishAdded(CatalogDb.Added(cloud.categories, emptyList()), CatalogDb.LIVE)
                             }
-                        } finally {
-                            Process.setThreadPriority(prior)
+                            return@async null
                         }
+                        com.olympus.iptv.AppLog.info("Catalog", "Cloud live catalog was not ready; kept the saved channels")
+                        return@async null
                     }
                     var showAdded = 0
                     val showKnown = HashSet<String>()
-                    val showJob = async {
-                        val prior = Process.getThreadPriority(Process.myTid())
-                        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-                        try {
-                            showKnown.addAll(db.knownChannelIds(saved.id, CatalogDb.SERIES))
-                            refreshResult {
-                                pipeBatches(
-                                    write = { batch ->
-                                        showAdded += storeBatch(db, saved.id, CatalogDb.SERIES, batch, false, showKnown, keepSeries)
-                                    }
-                                ) { send ->
-                                    loader.loadShows(saved, showCountCb, showPercentCb) { batch -> send(batch) }
-                                }
+                    var showFromCloud = false
+                    val showJob = async(com.olympus.iptv.playlist.CatalogLanes.dispatcher(com.olympus.iptv.playlist.CatalogKind.SHOWS)) {
+                        val cloud = com.olympus.iptv.playlist.CatalogIngest.syncBucket(app, saved, CatalogDb.SERIES)
+                        if (cloud.state != com.olympus.iptv.playlist.CatalogIngest.CloudSyncState.UNAVAILABLE) {
+                            showFromCloud = true
+                            showAdded += cloud.added
+                            if (quiet) newSeries.addAll(cloud.categories)
+                            else if (cloud.categories.isNotEmpty()) {
+                                publishAdded(CatalogDb.Added(cloud.categories, emptyList()), CatalogDb.SERIES)
                             }
-                        } finally {
-                            Process.setThreadPriority(prior)
+                            return@async null
                         }
+                        com.olympus.iptv.AppLog.info("Catalog", "Cloud shows catalog was not ready; kept the saved shows")
+                        return@async null
                     }
                     var movieAdded = 0
                     val movieKnown = HashSet<String>()
-                    val movieJob = async {
-                        val prior = Process.getThreadPriority(Process.myTid())
-                        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-                        try {
-                            movieKnown.addAll(db.knownChannelIds(saved.id, CatalogDb.VOD))
-                            refreshResult {
-                                pipeBatches(
-                                    write = { batch ->
-                                        movieAdded += storeBatch(db, saved.id, CatalogDb.VOD, batch, true, movieKnown, keepVod)
-                                    }
-                                ) { send ->
-                                    CountryIndex.annotate(
-                                        loader.loadMovies(saved, movieCountCb, moviePercentCb) { batch -> send(batch) }
-                                    )
-                                }
+                    var movieFromCloud = false
+                    val movieJob = async(com.olympus.iptv.playlist.CatalogLanes.dispatcher(com.olympus.iptv.playlist.CatalogKind.MOVIES)) {
+                        val cloud = com.olympus.iptv.playlist.CatalogIngest.syncBucket(app, saved, CatalogDb.VOD)
+                        if (cloud.state != com.olympus.iptv.playlist.CatalogIngest.CloudSyncState.UNAVAILABLE) {
+                            movieFromCloud = true
+                            movieAdded += cloud.added
+                            if (quiet) newVod.addAll(cloud.categories)
+                            else if (cloud.categories.isNotEmpty()) {
+                                publishAdded(CatalogDb.Added(cloud.categories, emptyList()), CatalogDb.VOD)
                             }
-                        } finally {
-                            Process.setThreadPriority(prior)
+                            return@async null
                         }
+                        com.olympus.iptv.AppLog.info("Catalog", "Cloud movie catalog was not ready; kept the saved movies")
+                        return@async null
                     }
-                    liveJob.await()?.let { live ->
-                        reached = true
-                        val categories = db.insertMissing(saved.id, CatalogDb.LIVE, live.liveCategories, emptyList())
-                        liveAdded += storeBatch(db, saved.id, CatalogDb.LIVE, live.liveChannels, true, liveKnown, keepLive)
-                        renames?.let { book -> renameBatch(db, saved.id, live.liveChannels, book) }
+                    liveJob.await()
+                    showJob.await()
+                    movieJob.await()
+                    if (liveFromCloud) {
                         added += liveAdded
-                        if (quiet) newLive.addAll(categories.categories) else {
-                            publishAdded(CatalogDb.Added(live.liveCategories, emptyList()), CatalogDb.LIVE)
-                        }
-                    }
-                    showJob.await()?.let { shows ->
                         reached = true
-                        if (!shows.seriesLoadFailed) {
-                            val categories = db.insertMissing(
-                                saved.id,
-                                CatalogDb.SERIES,
-                                shows.seriesCategories.orEmpty(),
-                                emptyList()
-                            )
-                            showAdded += storeBatch(
-                                db,
-                                saved.id,
-                                CatalogDb.SERIES,
-                                shows.seriesChannels.orEmpty(),
-                                false,
-                                showKnown,
-                                keepSeries
-                            )
-                            added += showAdded
-                            if (quiet) newSeries.addAll(categories.categories) else {
-                                publishAdded(
-                                    CatalogDb.Added(shows.seriesCategories.orEmpty(), emptyList()),
-                                    CatalogDb.SERIES
-                                )
-                            }
-                        } else if (!quiet && !isDestroyed) {
-                            showError = shows.seriesLoadError
-                        }
                     }
-                    var movies = movieJob.await()
-                    if (movies != null && movies.vodLoadFailed && movies.vodChannels.isEmpty() && movieAdded == 0) {
-                        if (!quiet) {
-                            movieAttempt = 2
-                            movieError = movies.vodLoadError
-                        }
-                        movieAdded = 0
-                        movies = refreshResult {
-                            pipeBatches(
-                                write = { batch ->
-                                    movieAdded += storeBatch(db, saved.id, CatalogDb.VOD, batch, true, movieKnown, keepVod)
-                                }
-                            ) { send ->
-                                CountryIndex.annotate(
-                                    loader.loadMovies(saved, movieCountCb, moviePercentCb) { batch -> send(batch) }
-                                )
-                            }
-                        }
-                    }
-                    movies?.let { loadedMovies ->
+                    if (showFromCloud) {
+                        added += showAdded
                         reached = true
-                        if (!loadedMovies.vodLoadFailed) {
-                            val categories = db.insertMissing(
-                                saved.id,
-                                CatalogDb.VOD,
-                                loadedMovies.vodCategories,
-                                emptyList()
-                            )
-                            movieAdded += storeBatch(
-                                db,
-                                saved.id,
-                                CatalogDb.VOD,
-                                loadedMovies.vodChannels,
-                                true,
-                                movieKnown,
-                                keepVod
-                            )
-                            added += movieAdded
-                            if (quiet) newVod.addAll(categories.categories) else {
-                                publishAdded(
-                                    CatalogDb.Added(loadedMovies.vodCategories, emptyList()),
-                                    CatalogDb.VOD
-                                )
-                            }
-                            if (!quiet) movieError = null
-                        } else if (!quiet && !isDestroyed) {
-                            movieError = loadedMovies.vodLoadError ?: "The movie list did not come back"
-                        }
+                    }
+                    if (movieFromCloud) {
+                        added += movieAdded
+                        reached = true
                     }
                 }
             } else {
@@ -662,8 +576,11 @@ internal fun BrowseActivity.refreshPlaylist(quiet: Boolean = false) {
                 }
             } finally {
                 Process.setThreadPriority(previous)
+                app.endCatalogPull(coroutineContext[kotlinx.coroutines.Job]!!)
             }
         }
+        app.holdCatalogPull(pull)
+        pull.start()
     }
 
 internal fun BrowseActivity.ensureRefreshLoop() {
@@ -1019,6 +936,7 @@ internal fun BrowseActivity.focusHomeContinue() {
 internal fun BrowseActivity.showDashboardUrl(url: String) {
         val clean = url.substringBefore('?')
         dashboardUrlText = clean
+        panes.adminOrNull?.cardAdminWebDetail?.text = clean
         val urlValue = panes.deviceOrNull?.deviceUrlValue ?: return
         urlValue.text = clean
         urlValue.setTextColor(getColor(R.color.accent))
@@ -1180,7 +1098,18 @@ internal fun BrowseActivity.showVpnStatus(state: TunnelState) {
             is TunnelState.Failed -> state.message
         }
         pendingVpnDetail = detail
-        panes.adminOrNull?.cardAdminVpnDetail?.text = detail
+        panes.adminOrNull?.let { admin ->
+            admin.cardAdminVpnDetail.text = if (state is TunnelState.Off) {
+                getString(R.string.settings_vpn_short)
+            } else {
+                detail
+            }
+            admin.cardAdminVpnStatus.text = if (state is TunnelState.Off || state is TunnelState.Failed) {
+                getString(R.string.settings_disabled)
+            } else {
+                getString(R.string.settings_active)
+            }
+        }
         val chip = when (state) {
             is TunnelState.On -> getString(R.string.vpn_chip, state.label)
             is TunnelState.Reconnecting -> getString(R.string.vpn_chip_retry)
@@ -1796,7 +1725,11 @@ internal fun BrowseActivity.render(restoreFocus: Boolean = false, reloadChannels
                     .filter { it.id == com.olympus.iptv.playlist.TwentyFourSeven.GROUP_ID || !com.olympus.iptv.playlist.TwentyFourSeven.mergesCategory(it.name) }
                 if (data.liveCategories.isNotEmpty()) heldLiveCategories = listed
                 val visible = withoutEmptyGroups(visibleGroups(listed, config))
-                val base = if (config.groupOrder.isNullOrEmpty()) LiveGroupOrder.arrange(visible) else visible
+                val base = if (LiveGroupOrder.matches(config.groupOrder, visible)) {
+                    visible
+                } else {
+                    LiveGroupOrder.arrange(visible)
+                }
                 val assembled = listOf(favorites) + base
                 val adultTail = assembled.filter { it.id == com.olympus.iptv.playlist.AdultGroup.GROUP_ID }
                 val ordered = if (adultTail.isEmpty()) assembled else assembled.filterNot { it.id == com.olympus.iptv.playlist.AdultGroup.GROUP_ID } + adultTail

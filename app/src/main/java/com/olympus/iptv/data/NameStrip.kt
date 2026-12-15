@@ -29,6 +29,11 @@ object NameStrip {
     private val LEADING_REGION_PREFIX = Regex("^(?:[A-Z]{2,3}|INTL|LATAM|EURO|ENG|ESP|FRE|GER)\\s*[|:]\\s+", RegexOption.IGNORE_CASE)
     private val noEventPhrase = Regex("(?i)\\bno\\s+event\\b")
     private val listingBreaks = Regex("[^a-z0-9]+")
+    private val networkWord = Regex("(?i)\\b(?:channel|network)\\b")
+    private val callSign = Regex("\\b[KWNC][A-Z]{2,4}(?:-[A-Z0-9]+)?\\b")
+    private val slotFeed = Regex(
+        "(?i)\\b(?:friendly|fa cup|spfl|uefa/?fifa|scottish (?:cup|championship))\\b"
+    )
 
     private fun stripLeadingRegionPrefix(text: String): String {
         val m = LEADING_REGION_PREFIX.find(text) ?: return text
@@ -196,7 +201,42 @@ object NameStrip {
             if (status.isEventSlot) return true
             if (com.olympus.iptv.playlist.TwentyFourSeven.is247(channel.name, channel.groupTitle)) return true
             if (!isChannelNameListing(title, channel.name, channel.groupTitle)) return true
+            if (isSeriesTitle(title, channel.name, channel.groupTitle)) return true
         }
+        return false
+    }
+
+    fun isSeriesTitle(title: String?, channelName: String, groupTitle: String? = null): Boolean {
+        if (title.isNullOrBlank() || isBlankListing(title)) return false
+        if (!isChannelNameListing(title, channelName, groupTitle)) return false
+        if (isAdultGroup(groupTitle)) return false
+        if (isFeedOrStation(title) || isFeedOrStation(channelName)) return false
+        val words = listingWords(title)
+        if (isSingleShowGroup(groupTitle)) {
+            return words.size >= 2 || title.any { it == '.' || it == '\'' }
+        }
+        return words.size >= 3
+    }
+
+    private fun isAdultGroup(groupTitle: String?): Boolean {
+        val group = groupTitle?.trim().orEmpty()
+        return group.contains("18+") || group.contains("adult", ignoreCase = true)
+    }
+
+    private fun isSingleShowGroup(groupTitle: String?): Boolean {
+        val group = groupTitle?.trim().orEmpty()
+        return group.contains("pluto", ignoreCase = true) ||
+            group.contains("plex", ignoreCase = true) ||
+            group.contains("amazon", ignoreCase = true) ||
+            group.contains("sirius", ignoreCase = true)
+    }
+
+    private fun isFeedOrStation(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.contains('|')) return true
+        if (networkWord.containsMatchIn(trimmed)) return true
+        if (callSign.containsMatchIn(trimmed)) return true
+        if (slotFeed.containsMatchIn(trimmed)) return true
         return false
     }
 

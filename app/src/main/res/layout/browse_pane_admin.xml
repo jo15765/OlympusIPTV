@@ -1,18 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout
+<FrameLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/adminPane"
     android:layout_width="0dp"
     android:layout_height="match_parent"
     android:layout_weight="1"
-    android:gravity="top"
-    android:orientation="vertical"
-    android:paddingStart="24dp"
-    android:paddingEnd="24dp"
-    android:paddingTop="14dp"
-    android:paddingBottom="14dp"
     android:visibility="gone">
 
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingTop="14dp"
+        android:paddingEnd="24dp"
+        android:paddingBottom="14dp">
     <ScrollView
         android:id="@+id/adminCards"
         android:layout_width="match_parent"
@@ -30,491 +32,512 @@
             android:orientation="vertical"
             android:paddingBottom="18dp">
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/nav_admin"
-            android:textColor="@color/text_primary"
-            android:textSize="22sp"
-            android:textStyle="bold" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:layout_marginBottom="10dp"
-            android:text="@string/admin_header_lead"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/nav_admin"
+                    android:textColor="@color/text_primary"
+                    android:textSize="28sp"
+                    android:textStyle="bold" />
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="6dp"
-            android:letterSpacing="0.08"
-            android:text="@string/admin_section_guide"
-            android:textColor="@color/accent"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/adminBuild"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
+            </LinearLayout>
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:layout_marginBottom="8dp"
+                android:letterSpacing="0.08"
+                android:text="@string/admin_section_guide"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
 
             <LinearLayout
                 android:id="@+id/cardAdminRefresh"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:minHeight="120dp"
-                android:layout_marginEnd="10dp"
+                android:layout_marginEnd="8dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_focusable"
                 android:clickable="true"
                 android:focusable="true"
-                android:gravity="center_horizontal"
+                android:minHeight="96dp"
+                android:nextFocusRight="@id/cardAdminEpg"
                 android:nextFocusDown="@id/cardAdminFavorites"
                 android:nextFocusLeft="@id/btnAdmin"
-                android:nextFocusRight="@id/cardAdminEpg"
                 android:orientation="vertical"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="12dp">
+                android:padding="16dp">
 
-                <ImageView
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_nav_refresh"
-                    android:tint="@color/accent" />
-
-                <TextView
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="2"
-                    android:text="@string/refresh_playlist"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/refresh_playlist"
+                        android:textColor="@color/text_primary"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/cardAdminRefreshStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_settings_chip"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="3dp"
+                        android:text="@string/settings_ready"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
 
                 <TextView
+                    android:id="@+id/cardAdminRefreshWhen"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="4"
-                    android:text="@string/admin_refresh_detail"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <LinearLayout
                 android:id="@+id/cardAdminEpg"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:minHeight="120dp"
-                android:layout_marginHorizontal="5dp"
+                android:layout_marginStart="8dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_focusable"
                 android:clickable="true"
                 android:focusable="true"
-                android:gravity="center_horizontal"
-                android:nextFocusDown="@id/cardAdminParental"
+                android:minHeight="96dp"
                 android:nextFocusLeft="@id/cardAdminRefresh"
-                android:nextFocusRight="@id/cardAdminEpg"
+                android:nextFocusDown="@id/cardAdminParental"
                 android:orientation="vertical"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="12dp">
-
-                <ImageView
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_nav_edit"
-                    android:tint="@color/accent" />
+                android:padding="16dp">
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="2"
                     android:text="@string/epg_edits"
                     android:textColor="@color/text_primary"
-                    android:textSize="15sp"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="4"
-                    android:text="@string/admin_epg_detail"
+                    android:text="@string/settings_epg_detail"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="13sp" />
             </LinearLayout>
-        </LinearLayout>
+            </LinearLayout>
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:layout_marginBottom="6dp"
-            android:letterSpacing="0.08"
-            android:text="@string/admin_section_controls"
-            android:textColor="@color/accent"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
+            
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:layout_marginBottom="8dp"
+                android:letterSpacing="0.08"
+                android:text="@string/admin_section_controls"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
 
             <LinearLayout
-                android:id="@+id/cardAdminFavorites"
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:minHeight="120dp"
-                android:layout_marginEnd="10dp"
-                android:layout_weight="1"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/cardAdminFavorites"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_focusable"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:minHeight="96dp"
+                    android:nextFocusUp="@id/cardAdminRefresh"
+                    android:nextFocusRight="@id/cardAdminParental"
+                    android:nextFocusDown="@id/cardAdminWeb"
+                    android:nextFocusLeft="@id/btnAdmin"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/favorites_setup_again"
+                        android:textColor="@color/text_primary"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="@string/settings_favorites_detail"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/cardAdminParental"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_focusable"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:minHeight="96dp"
+                    android:nextFocusUp="@id/cardAdminEpg"
+                    android:nextFocusLeft="@id/cardAdminFavorites"
+                    android:nextFocusDown="@id/cardAdminVpn"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/parental_chip"
+                            android:textColor="@color/text_primary"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/cardAdminParentalStatus"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_settings_chip"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="3dp"
+                            android:text="@string/settings_unlocked"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="@string/settings_parental_detail"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:layout_marginBottom="8dp"
+                android:letterSpacing="0.08"
+                android:text="@string/admin_section_device"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/cardAdminWeb"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_focusable"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:minHeight="96dp"
+                    android:nextFocusUp="@id/cardAdminFavorites"
+                    android:nextFocusRight="@id/cardAdminVpn"
+                    android:nextFocusDown="@id/cardAdminRefreshAll"
+                    android:nextFocusLeft="@id/btnAdmin"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/nav_device"
+                            android:textColor="@color/text_primary"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/cardAdminWebStatus"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_settings_chip"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="3dp"
+                            android:text="@string/settings_active"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/cardAdminWebDetail"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="@string/settings_web_waiting"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/cardAdminVpn"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_focusable"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:minHeight="96dp"
+                    android:nextFocusUp="@id/cardAdminParental"
+                    android:nextFocusLeft="@id/cardAdminWeb"
+                    android:nextFocusDown="@id/cardAdminRefreshAll"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/vpn_card"
+                            android:textColor="@color/text_primary"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/cardAdminVpnStatus"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_settings_chip"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="3dp"
+                            android:text="@string/settings_disabled"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/cardAdminVpnDetail"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="@string/settings_vpn_short"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:layout_marginBottom="8dp"
+                android:letterSpacing="0.08"
+                android:text="@string/admin_section_maintenance"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/cardAdminRefreshAll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:background="@drawable/bg_focusable"
                 android:clickable="true"
                 android:focusable="true"
-                android:gravity="center_horizontal"
-                android:nextFocusDown="@id/cardAdminWeb"
+                android:focusableInTouchMode="true"
+                android:nextFocusUp="@id/cardAdminWeb"
+                android:nextFocusDown="@id/cardAdminForce"
                 android:nextFocusLeft="@id/btnAdmin"
-                android:nextFocusRight="@id/cardAdminParental"
-                android:nextFocusUp="@id/cardAdminRefresh"
                 android:orientation="vertical"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="12dp">
-
-                <ImageView
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_star"
-                    android:tint="@color/accent" />
+                android:padding="16dp">
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="2"
-                    android:text="@string/favorites_setup_again"
+                    android:text="@string/settings_refresh_all_title"
                     android:textColor="@color/text_primary"
-                    android:textSize="15sp"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="4"
-                    android:text="@string/admin_favorites_detail"
+                    android:text="@string/settings_refresh_all_detail"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <LinearLayout
-                android:id="@+id/cardAdminParental"
-                android:layout_width="0dp"
+                android:id="@+id/cardAdminForce"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:minHeight="120dp"
-                android:layout_marginStart="10dp"
-                android:layout_weight="1"
+                android:layout_marginTop="12dp"
                 android:background="@drawable/bg_focusable"
                 android:clickable="true"
                 android:focusable="true"
-                android:gravity="center_horizontal"
-                android:nextFocusDown="@id/cardAdminVpn"
-                android:nextFocusLeft="@id/cardAdminFavorites"
-                android:nextFocusUp="@id/cardAdminEpg"
-                android:orientation="vertical"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="12dp">
-
-                <ImageView
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_lock"
-                    android:tint="@color/accent" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="2"
-                    android:text="@string/parental_chip"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="4"
-                    android:text="@string/admin_parental_detail"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:layout_marginBottom="6dp"
-            android:letterSpacing="0.08"
-            android:text="@string/admin_section_device"
-            android:textColor="@color/accent"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:id="@+id/cardAdminWeb"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:minHeight="120dp"
-                android:layout_marginEnd="10dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_focusable"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center_horizontal"
+                android:focusableInTouchMode="true"
+                android:nextFocusUp="@id/cardAdminRefreshAll"
                 android:nextFocusDown="@id/cardAdminSetup"
                 android:nextFocusLeft="@id/btnAdmin"
-                android:nextFocusRight="@id/cardAdminVpn"
-                android:nextFocusUp="@id/cardAdminFavorites"
                 android:orientation="vertical"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="12dp">
-
-                <ImageView
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_nav_web"
-                    android:tint="@color/accent" />
+                android:padding="16dp">
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="2"
-                    android:text="@string/nav_device"
+                    android:text="@string/settings_force_title"
                     android:textColor="@color/text_primary"
-                    android:textSize="15sp"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="4"
-                    android:text="@string/admin_web_detail"
+                    android:text="@string/settings_force_detail"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <LinearLayout
-                android:id="@+id/cardAdminVpn"
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:minHeight="120dp"
-                android:layout_marginHorizontal="5dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_focusable"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center_horizontal"
-                android:nextFocusDown="@id/cardAdminSetup"
-                android:nextFocusLeft="@id/cardAdminWeb"
-                android:nextFocusRight="@id/cardAdminAbout"
-                android:nextFocusUp="@id/cardAdminParental"
-                android:orientation="vertical"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="12dp">
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
 
-                <ImageView
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_vpn"
-                    android:tint="@color/accent" />
-
-                <TextView
-                    android:layout_width="match_parent"
+                <LinearLayout
+                    android:id="@+id/cardAdminSetup"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="2"
-                    android:text="@string/vpn_card"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_focusable"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:minHeight="96dp"
+                    android:nextFocusUp="@id/cardAdminForce"
+                    android:nextFocusRight="@id/cardAdminAbout"
+                    android:nextFocusLeft="@id/btnAdmin"
+                    android:orientation="vertical"
+                    android:padding="16dp">
 
-                <TextView
-                    android:id="@+id/cardAdminVpnDetail"
-                    android:layout_width="match_parent"
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/admin_setup"
+                        android:textColor="@color/text_primary"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="@string/admin_setup_detail"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/cardAdminAbout"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="4"
-                    android:text="@string/admin_vpn_detail"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_focusable"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:minHeight="96dp"
+                    android:nextFocusUp="@id/cardAdminForce"
+                    android:nextFocusLeft="@id/cardAdminSetup"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/nav_about"
+                        android:textColor="@color/text_primary"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/cardAdminAboutDetail"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
+                </LinearLayout>
             </LinearLayout>
 
-            <LinearLayout
-                android:id="@+id/cardAdminAbout"
-                android:layout_width="0dp"
+            <TextView
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:minHeight="120dp"
-                android:layout_marginStart="10dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_focusable"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center_horizontal"
-                android:nextFocusDown="@id/cardAdminSetup"
-                android:nextFocusLeft="@id/cardAdminVpn"
-                android:nextFocusUp="@id/cardAdminParental"
-                android:orientation="vertical"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="12dp">
+                android:layout_marginTop="14dp"
+                android:text="@string/settings_footer_refresh"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
 
-                <ImageView
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_nav_edit"
-                    android:tint="@color/accent" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="2"
-                    android:text="@string/nav_about"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="4"
-                    android:text="@string/admin_about_detail"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:layout_marginBottom="6dp"
-            android:letterSpacing="0.08"
-            android:text="@string/admin_section_maintenance"
-            android:textColor="@color/accent"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:id="@+id/cardAdminSetup"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="@drawable/bg_focusable"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:minHeight="68dp"
-            android:nextFocusLeft="@id/btnAdmin"
-            android:nextFocusUp="@id/cardAdminVpn"
-            android:orientation="horizontal"
-            android:paddingHorizontal="18dp"
-            android:paddingVertical="10dp">
-
-            <ImageView
-                android:layout_width="26dp"
-                android:layout_height="26dp"
-                android:contentDescription="@null"
-                android:src="@drawable/ic_settings"
-                android:tint="@color/accent" />
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="14dp"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/admin_setup"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="@string/admin_setup_detail"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </LinearLayout>
         </LinearLayout>
     </ScrollView>
 
@@ -531,7 +554,6 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_horizontal"
             android:orientation="vertical"
             android:paddingTop="8dp"
             android:paddingBottom="18dp">
@@ -556,41 +578,56 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:gravity="start"
                 android:text="@string/admin_setup"
                 android:textColor="@color/text_primary"
                 android:textSize="22sp"
                 android:textStyle="bold" />
 
-            <LinearLayout
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="16dp"
+                android:letterSpacing="0.08"
+                android:text="@string/admin_section_account"
+                android:textColor="@color/accent"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/adminHealth"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
                 android:background="@drawable/bg_focusable"
-                android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="16dp"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp" />
 
-                <TextView
-                    android:id="@+id/adminHealth"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp" />
+            <TextView
+                android:id="@+id/adminParentalSummary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_focusable"
+                android:padding="16dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
 
-                <TextView
-                    android:id="@+id/adminParentalSummary"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="13sp" />
-            </LinearLayout>
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:letterSpacing="0.08"
+                android:text="@string/admin_quiet_toggle"
+                android:textColor="@color/accent"
+                android:textSize="11sp"
+                android:textStyle="bold" />
 
             <LinearLayout
                 android:id="@+id/adminQuietRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="6dp"
                 android:background="@drawable/bg_focusable"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
@@ -628,66 +665,123 @@
                     android:textSize="14sp" />
             </LinearLayout>
 
-            <LinearLayout
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="16dp"
+                android:letterSpacing="0.08"
+                android:text="@string/admin_section_actions"
+                android:textColor="@color/accent"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/adminBackupLink"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="6dp"
                 android:background="@drawable/bg_focusable"
+                android:clickable="true"
+                android:focusable="true"
                 android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:padding="14dp">
+                android:nextFocusDown="@id/btnMagicCleanup"
+                android:nextFocusLeft="@id/btnAdmin"
+                android:nextFocusUp="@id/adminQuietSchedule"
+                android:paddingHorizontal="18dp"
+                android:text="@string/admin_backup"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp" />
 
-                <TextView
-                    android:id="@+id/adminBackupLink"
-                    android:layout_width="wrap_content"
-                    android:layout_height="44dp"
-                    android:background="@drawable/bg_button"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:nextFocusRight="@id/btnMagicCleanup"
-                    android:nextFocusDown="@id/btnMagicCleanup"
-                    android:nextFocusUp="@id/adminQuietSchedule"
-                    android:paddingHorizontal="18dp"
-                    android:text="@string/admin_backup"
-                    android:textColor="@color/bg"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
+            <TextView
+                android:id="@+id/btnMagicCleanup"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_focusable"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:nextFocusDown="@id/btnCopyConfigDevices"
+                android:nextFocusLeft="@id/btnAdmin"
+                android:nextFocusUp="@id/adminBackupLink"
+                android:paddingHorizontal="18dp"
+                android:text="@string/magic_cleanup"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp" />
 
-                <TextView
-                    android:id="@+id/btnMagicCleanup"
-                    android:layout_width="wrap_content"
-                    android:layout_height="44dp"
-                    android:layout_marginStart="12dp"
-                    android:background="@drawable/bg_nav"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:nextFocusLeft="@id/adminBackupLink"
-                    android:nextFocusRight="@id/btnCopyConfigDevices"
-                    android:nextFocusDown="@id/btnCopyConfigDevices"
-                    android:nextFocusUp="@id/adminBackupLink"
-                    android:paddingHorizontal="18dp"
-                    android:text="@string/magic_cleanup"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
-
-                <TextView
-                    android:id="@+id/btnCopyConfigDevices"
-                    android:layout_width="wrap_content"
-                    android:layout_height="44dp"
-                    android:layout_marginStart="12dp"
-                    android:background="@drawable/bg_nav"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:nextFocusLeft="@id/btnMagicCleanup"
-                    android:nextFocusUp="@id/adminQuietSchedule"
-                    android:paddingHorizontal="18dp"
-                    android:text="@string/copy_config_devices"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
-            </LinearLayout>
+            <TextView
+                android:id="@+id/btnCopyConfigDevices"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_focusable"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:nextFocusLeft="@id/btnAdmin"
+                android:nextFocusUp="@id/btnMagicCleanup"
+                android:paddingHorizontal="18dp"
+                android:text="@string/copy_config_devices"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp" />
         </LinearLayout>
     </ScrollView>
-</LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/localDbBlock"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F011100E"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="32dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/localDbTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_force_title"
+            android:textColor="@color/text_primary"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/localDbStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center"
+            android:text="@string/settings_force_running"
+            android:textColor="@color/text_secondary"
+            android:textSize="16sp" />
+
+        <ProgressBar
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:indeterminate="true" />
+
+        <TextView
+            android:id="@+id/localDbCancel"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_marginTop="22dp"
+            android:background="@drawable/bg_focusable"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:nextFocusLeft="@id/localDbCancel"
+            android:nextFocusRight="@id/localDbCancel"
+            android:nextFocusUp="@id/localDbCancel"
+            android:nextFocusDown="@id/localDbCancel"
+            android:paddingHorizontal="28dp"
+            android:text="@string/settings_force_cancel"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp" />
+    </LinearLayout>
+
+</FrameLayout>

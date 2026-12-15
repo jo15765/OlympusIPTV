@@ -193,13 +193,14 @@ class ProgramGuideAdapter(
 
     fun put(id: String, list: List<EpgProgram>) {
         programs[id] = list
-        val index = indexById[id] ?: return
+    }
+
+    /** Redraw every row in the open group once, after a batch of programme updates. */
+    fun redrawOpenGroup() {
+        if (channels.isEmpty()) return
         val listView = host
-        if (listView != null && listView.isComputingLayout) {
-            listView.post { if (indexById[id] == index) notifyItemChanged(index, PAYLOAD_EPG) }
-        } else {
-            notifyItemChanged(index, PAYLOAD_EPG)
-        }
+        val redraw = Runnable { notifyItemRangeChanged(0, channels.size, PAYLOAD_EPG) }
+        if (listView != null && listView.isComputingLayout) listView.post(redraw) else redraw.run()
     }
 
     fun columnAt(channel: Channel, time: Long): Int {
@@ -261,7 +262,7 @@ class ProgramGuideAdapter(
             return
         }
         val row = holder as? Holder ?: return
-        if (position in channels.indices) row.bind(channels[position], position)
+        if (position in channels.indices) row.bindPrograms(channels[position], position)
     }
 
     private fun dp(value: Int): Int = (value * density).toInt()
@@ -299,12 +300,19 @@ class ProgramGuideAdapter(
     }
 
     private fun guideBlocks(channel: Channel, loaded: List<EpgProgram>?, proEpgOffsetMinutes: Int = 0): List<Block> {
-        if (channel.kind != ContentKind.LIVE || loaded == null || windowEnd <= windowStart) return emptyList()
+        if (channel.kind != ContentKind.LIVE || windowEnd <= windowStart) return emptyList()
+        val eventNamed = com.olympus.iptv.data.NameStrip.inspect(
+            channel.name,
+            channel.groupTitle,
+            channel.epgChannelId
+        ).isEventSlot && !com.olympus.iptv.data.NameStrip.isBlankListing(channel.name)
+        if (loaded == null && !eventNamed) return emptyList()
+        val source = loaded.orEmpty()
         val name = com.olympus.iptv.data.NameStrip.shown(channel.name, channel.groupTitle).trim()
         if (name.isEmpty()) return emptyList()
         val shiftMs = proEpgOffsetMinutes * 60_000L
-        val clipped = ArrayList<EpgProgram>(loaded.size)
-        for (program in loaded) {
+        val clipped = ArrayList<EpgProgram>(source.size)
+        for (program in source) {
             val pStart = if (shiftMs == 0L) program.startMillis else program.startMillis + shiftMs
             val pEnd = if (shiftMs == 0L) program.endMillis else program.endMillis + shiftMs
             if (pEnd <= windowStart || pStart >= windowEnd) continue
@@ -319,7 +327,7 @@ class ProgramGuideAdapter(
             channel.epgChannelId
         ).isEventSlot
         val binge = com.olympus.iptv.playlist.TwentyFourSeven.is247(channel.name, channel.groupTitle)
-        val fillerOnly = clipped.isEmpty() || clipped.all { binge.not() && isChannelFiller(it.title, name) }
+        val fillerOnly = clipped.isEmpty() || clipped.all { binge.not() && isChannelFiller(it.title, channel) }
         val segments = if (fillerOnly) {
             if (eventSlot) hourSlices(name, windowStart, windowEnd) else emptyList()
         } else {
@@ -331,7 +339,7 @@ class ProgramGuideAdapter(
                 }
                 val start = program.startMillis.coerceAtLeast(cursor)
                 if (program.endMillis > start) {
-                    if (!binge && isChannelFiller(program.title, name)) {
+                    if (!binge && isChannelFiller(program.title, channel)) {
                         out.addAll(gapSlices(eventSlot, name, start, program.endMillis))
                     } else {
                         out.add(program.copy(startMillis = start))
@@ -369,8 +377,10 @@ class ProgramGuideAdapter(
         return out
     }
 
-    private fun isChannelFiller(title: String, channelName: String): Boolean {
+    private fun isChannelFiller(title: String, channel: Channel): Boolean {
+        val channelName = com.olympus.iptv.data.NameStrip.shown(channel.name, channel.groupTitle).trim()
         if (com.olympus.iptv.playlist.ShowGuide.isEpisode(title)) return false
+        if (com.olympus.iptv.data.NameStrip.isSeriesTitle(title, channel.name, channel.groupTitle)) return false
         if (com.olympus.iptv.data.NameStrip.isBlankListing(title)) return true
         val program = normalize(title)
         if (program.isEmpty() || program in emptyGuide) return true
@@ -453,7 +463,7 @@ class ProgramGuideAdapter(
             } else {
                 shown
             }
-            val filler = isChannelFiller(block.program.title, channelName)
+            val filler = isChannelFiller(block.program.title, channel)
             val kind = if (filler) EpgKind.OTHER else EpgProgramStyle.kind(block.program, channel)
             val catchup = block.program.endMillis < now && channel.supportsCatchup()
             val pill = EpgProgramStyle.pill(kind)
@@ -498,6 +508,20 @@ class ProgramGuideAdapter(
             row.tag = Slot(position, row.focusedColumn)
             if (row.scrollX != scrollX) row.scrollTo(scrollX, 0)
             row.invalidate()
+        }
+
+        fun bindPrograms(channel: Channel, position: Int) {
+            val cells = cellsFor(channel)
+            val kept = (row.tag as? Slot)?.takeIf { row.hasFocus() && it.row == position }?.column
+                ?: row.focusedColumn
+            val column = kept.coerceIn(0, cells.lastIndex)
+            val same = row.cells == cells && row.focusedColumn == column && row.rowIndex == position
+            row.rowIndex = position
+            row.cells = cells
+            row.focusedColumn = column
+            row.tag = Slot(position, column)
+            if (row.scrollX != scrollX) row.scrollTo(scrollX, 0)
+            if (!same) row.invalidate()
         }
     }
 

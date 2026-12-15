@@ -10,6 +10,13 @@ object DispatcharrGroups {
         while (name.startsWith("_") || name.startsWith("*")) name = name.drop(1).trim()
         return name == "favorites" || name == "favourites"
     }
+
+    /** Raw M3U folders such as "LIVE | MonoMAX". Dispatcharr hides these on a playlist. */
+    fun isHiddenFolder(title: String?): Boolean {
+        if (title.isNullOrBlank()) return false
+        val rest = title.trim().drop(4).trimStart()
+        return title.trim().startsWith("live", ignoreCase = true) && rest.startsWith("|")
+    }
 }
 
 object LiveGroupOrder {
@@ -31,6 +38,14 @@ object LiveGroupOrder {
         "disney+ events"
     )
     private val rank = pinned.withIndex().associate { it.value to it.index }
+
+    fun matches(order: List<String>?, groups: List<Category>): Boolean {
+        if (order.isNullOrEmpty() || groups.isEmpty()) return false
+        val ids = HashSet<String>(groups.size)
+        for (group in groups) ids.add(group.id)
+        for (id in order) if (id in ids) return true
+        return false
+    }
 
     fun arrange(groups: List<Category>): List<Category> {
         if (groups.size < 2) return groups

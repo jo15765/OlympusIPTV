@@ -172,6 +172,9 @@ internal fun BrowseActivity.wireLazyPanes() {
                 showTool(ParentalFragment.newInstance(saved.id))
             }
             admin.cardAdminSetup.setOnClickListener { showAdminTools() }
+            admin.cardAdminForce.setOnClickListener { startLocalDbPull() }
+            admin.cardAdminRefreshAll.setOnClickListener { startFullCatalogRefresh() }
+            admin.localDbCancel.setOnClickListener { cancelLocalDbPull() }
             admin.adminToolsBack.setOnClickListener { showAdminPane(admin.cardAdminSetup) }
             admin.btnMagicCleanup.setOnClickListener { runMagicCleanup() }
             admin.btnCopyConfigDevices.setOnClickListener { openCopyConfigToDevicesDialog() }
@@ -452,6 +455,7 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
                                                 programAdapter.put(ch.id, updated)
                                             }
                                         }
+                                        if (!isDestroyed) programAdapter.redrawOpenGroup()
                                     }
                                 }
                             }
@@ -474,12 +478,15 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
         binding.tabVod.setOnClickListener { openSection(GuideSection.MOVIES, moveFocus = true) }
         binding.tabShows.setOnClickListener { openSection(GuideSection.SHOWS, moveFocus = true) }
         binding.tabSports.setOnClickListener {
+            if (holdForLocalDb()) return@setOnClickListener
             startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_SPORTS, playlist?.id))
         }
         binding.tabMusic.setOnClickListener {
+            if (holdForLocalDb()) return@setOnClickListener
             startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_MUSIC, playlist?.id))
         }
         binding.btnSources.setOnClickListener {
+            if (holdForLocalDb()) return@setOnClickListener
             startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_SOURCES, playlist?.id))
         }
         binding.navQueue.setOnClickListener { binding.btnQueue.performClick() }
@@ -494,37 +501,48 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
             }
         }
         binding.btnQueue.setOnClickListener {
+            if (holdForLocalDb()) return@setOnClickListener
             val saved = playlist ?: return@setOnClickListener
             startActivity(LibraryActivity.intent(this, saved.id, tab = 0))
         }
         binding.btnFresh.setOnClickListener {
+            if (holdForLocalDb()) return@setOnClickListener
             val saved = playlist ?: return@setOnClickListener
             startActivity(LibraryActivity.intent(this, saved.id, tab = 1))
         }
         binding.btnLibrary.setOnClickListener {
+            if (holdForLocalDb()) return@setOnClickListener
             val saved = playlist ?: return@setOnClickListener
             startActivity(LibraryActivity.intent(this, saved.id))
         }
-        binding.btnSearch.setOnClickListener { openSearch() }
+        binding.btnSearch.setOnClickListener {
+            if (holdForLocalDb()) return@setOnClickListener
+            openSearch()
+        }
         binding.channelFinder.setOnClickListener { openSearch() }
         binding.btnRecord.setOnClickListener {
+            if (holdForLocalDb()) return@setOnClickListener
             val saved = playlist ?: return@setOnClickListener
             startActivity(RecordActivity.intent(this, saved.id))
         }
         binding.btnRemind.setOnClickListener {
+            if (holdForLocalDb()) return@setOnClickListener
             val saved = playlist ?: return@setOnClickListener
             startActivity(LibraryActivity.intent(this, saved.id, tab = 2))
         }
         binding.guideNow.setOnClickListener { jumpGuideToNow() }
         binding.btnParental.setOnClickListener {
+            if (holdForLocalDb()) return@setOnClickListener
             val saved = playlist ?: return@setOnClickListener
             showTool(ParentalFragment.newInstance(saved.id))
         }
         binding.btnAdmin.setOnClickListener {
+            if (holdForLocalDb()) return@setOnClickListener
             if (panes.isAdminVisible()) showBlank() else showAdminPane()
         }
         binding.btnLastGroup.setOnClickListener { openLastGroup() }
         binding.btnAbout.setOnClickListener {
+            if (holdForLocalDb()) return@setOnClickListener
             if (panes.isAboutVisible()) showBlank() else showAboutPane()
         }
         binding.btnFavoritesSetup.setOnClickListener { openFavoritesSetup() }
@@ -695,6 +713,7 @@ internal suspend fun BrowseActivity.bootstrap(savedIn: SavedPlaylist) {
         section = GuideSection.TV
         kind = ContentKind.LIVE
         selectedCategoryId = PlaylistLoader.FAVORITES_ID
+        if (railBrowse()) guideMenu = GuideMenu.CHANNELS
         showGuide()
         if (!welcomeHome()) {
             binding.tabLive.isSelected = true
@@ -1160,6 +1179,11 @@ internal fun BrowseActivity.settingsChildCard(): View? = when {
     }
 
 internal fun BrowseActivity.goBackOneScreen() {
+        if (localDbPull?.isActive == true) {
+            cancelLocalDbPull()
+            return
+        }
+        if (localDbHold) return
         if (browseToolHost.isToolVisible()) {
             when (val tool = supportFragmentManager.findFragmentById(R.id.toolHost)) {
                 is EpgEditsFragment -> tool.closeFromBrowseBack()
@@ -1180,10 +1204,14 @@ internal fun BrowseActivity.goBackOneScreen() {
             showAdminPane(child)
             return
         }
-        if (panes.isAdminVisible() ||
-            panes.isAboutVisible() ||
-            binding.blankPane.visibility == View.VISIBLE
+        if (binding.blankPane.visibility == View.VISIBLE &&
+            !panes.isAdminVisible() &&
+            !panes.isAboutVisible()
         ) {
+            finish()
+            return
+        }
+        if (panes.isAdminVisible() || panes.isAboutVisible()) {
             backFromOverlay()
             return
         }
@@ -1247,6 +1275,9 @@ internal fun BrowseActivity.paintParentalChip(locked: Int = activeConfig.groupPi
         } else {
             getString(R.string.parental_chip)
         }
+        panes.adminOrNull?.cardAdminParentalStatus?.text = getString(
+            if (locked > 0) R.string.settings_locked else R.string.settings_unlocked
+        )
     }
 
 internal fun BrowseActivity.hostOnStop() {
@@ -1390,6 +1421,8 @@ internal fun BrowseActivity.hostOnResume() {
         }
         if (loaded != null && currentFocus == null && binding.groupColumn.visibility == View.VISIBLE && !landOnOpened) {
             focusGroups()
+        } else if (binding.blankPane.visibility == View.VISIBLE && currentFocus == null) {
+            focusWelcomeRail()
         }
     }
 
@@ -1416,6 +1449,20 @@ internal fun BrowseActivity.hostDispatchKey(event: KeyEvent): Boolean {
         }
         if (onGroupPinKey(event)) return true
         if (onDialKey(event)) return true
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            binding.blankPane.visibility == View.VISIBLE &&
+            !focusIsIn(binding.navRail) &&
+            (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+                event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
+                event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER)
+        ) {
+            val target = sectionButton()
+            target.isFocusable = true
+            target.isFocusableInTouchMode = true
+            if (target.requestFocus() || target.requestFocusFromTouch()) return true
+        }
         if ((event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN || event.keyCode == KeyEvent.KEYCODE_DPAD_UP) &&
             focusIsIn(binding.channelList) &&
             visibleChannels.size > 40
@@ -1745,8 +1792,71 @@ internal fun BrowseActivity.hostDispatchKey(event: KeyEvent): Boolean {
             }
             return true
         }
+        if (event.action == KeyEvent.ACTION_DOWN && settingsMoveStays(event.keyCode)) {
+            return true
+        }
         return passKey(event)
     }
+
+internal fun BrowseActivity.settingsMoveStays(keyCode: Int): Boolean {
+        val focused = currentFocus ?: return false
+        val direction = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+            KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+            KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
+            else -> return false
+        }
+        val pane = listOfNotNull(
+            panes.adminRoot,
+            panes.aboutRoot,
+            panes.deviceRoot,
+            panes.vpnRoot,
+            panes.refreshRoot
+        ).firstOrNull { it is android.view.ViewGroup && it.isShown && containsView(it, focused) }
+            as? android.view.ViewGroup ?: return false
+        val blocking = panes.adminOrNull?.localDbBlock
+        if (blocking != null && blocking.isShown && containsView(blocking, focused)) return true
+        val focusRect = pane.descendantRect(focused)
+        return !pane.hasFocusableToward(focused, focusRect, direction)
+    }
+
+private fun android.view.ViewGroup.descendantRect(child: View): android.graphics.Rect {
+        val rect = android.graphics.Rect()
+        child.getDrawingRect(rect)
+        offsetDescendantRectToMyCoords(child, rect)
+        return rect
+    }
+
+private fun android.view.ViewGroup.hasFocusableToward(
+    focused: View,
+    focusRect: android.graphics.Rect,
+    direction: Int
+): Boolean {
+        fun walk(view: View): Boolean {
+            if (view === focused) return false
+            if (view !== this && view.isFocusable && view.isShown) {
+                val rect = android.graphics.Rect()
+                view.getDrawingRect(rect)
+                offsetDescendantRectToMyCoords(view, rect)
+                if (rect.width() > 0 && rect.height() > 0 && rect.isToward(focusRect, direction)) return true
+            }
+            if (view is android.view.ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    if (walk(view.getChildAt(index))) return true
+                }
+            }
+            return false
+        }
+        return walk(this)
+    }
+
+private fun android.graphics.Rect.isToward(focus: android.graphics.Rect, direction: Int): Boolean =
+        when (direction) {
+            View.FOCUS_DOWN -> top >= focus.bottom - 8
+            View.FOCUS_UP -> bottom <= focus.top + 8
+            View.FOCUS_RIGHT -> left >= focus.right - 8
+            else -> false
+        }
 
 internal fun BrowseActivity.containsView(root: View, child: View?): Boolean {
         var current = child
@@ -1828,6 +1938,7 @@ internal fun BrowseActivity.paintWelcomeClock() {
         val now = java.util.Date()
         binding.welcomeDate.text = welcomeDateFormat.format(now)
         binding.welcomeTime.text = welcomeTimeFormat.format(now)
+        if (!focusIsIn(binding.navRail)) focusWelcomeRail()
     }
 
 internal fun BrowseActivity.applyWelcomeHome() {
@@ -1849,6 +1960,31 @@ internal fun BrowseActivity.applyWelcomeHome() {
         focusHandler.removeCallbacks(welcomeClock)
         paintWelcomeClock()
         focusHandler.postDelayed(welcomeClock, 1_000L)
+        focusWelcomeRail()
+    }
+
+internal fun BrowseActivity.focusWelcomeRail() {
+        if (!viewReady() || isDestroyed || binding.blankPane.visibility != View.VISIBLE) return
+        if (binding.groupPin.visibility != View.VISIBLE &&
+            binding.groupPinWrong.visibility != View.VISIBLE &&
+            binding.guideShell.descendantFocusability == ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        ) {
+            binding.guideShell.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }
+        binding.navRail.isFocusable = false
+        binding.navRail.isFocusableInTouchMode = false
+        if (focusIsIn(binding.navRail)) return
+        val target = sectionButton()
+        target.isFocusable = true
+        target.isFocusableInTouchMode = true
+        val gained = target.requestFocus() || target.requestFocusFromTouch()
+        if (!gained && !welcomeFocusLogged) {
+            welcomeFocusLogged = true
+            com.olympus.iptv.AppLog.info(
+                "Guide",
+                "Welcome menu did not take focus touch=${target.isInTouchMode} block=${binding.guideShell.descendantFocusability}"
+            )
+        }
     }
 
 internal fun BrowseActivity.applyGuideColumns() {
@@ -2327,11 +2463,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                     fetchGuidePrograms(saved, missing)
                 } else {
                 val ids = ArrayList<String>(missing.size * 2)
-                for (channel in missing) {
-                    ids.add(channel.id)
-                    val epgId = channel.epgChannelId
-                    if (!epgId.isNullOrBlank() && epgId != channel.id) ids.add(epgId)
-                }
+                for (channel in missing) ids.addAll(epgRepo.guideKeys(channel))
                 val nowMs = System.currentTimeMillis()
                 val cached = withContext(Dispatchers.IO) {
                     (application as OlympusIptvApp).catalogDb.readEpgForChannels(
@@ -2346,7 +2478,9 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                 val still = ArrayList<Channel>()
                 val ready = ArrayList<Pair<Channel, List<com.olympus.iptv.data.EpgProgram>>>()
                 for (channel in missing) {
-                    val list = cached[channel.id] ?: channel.epgChannelId?.let { cached[it] }
+                    val list = epgRepo.guideKeys(channel).firstNotNullOfOrNull { key ->
+                        cached[key]?.takeIf { it.isNotEmpty() }
+                    }
                     if (list == null) {
                         still.add(channel)
                         continue
@@ -2359,6 +2493,23 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                     ready.add(channel to upcoming)
                 }
                 com.olympus.iptv.AppLog.info("Guide", "Guide on device ${ready.size}/${missing.size}")
+                withContext(Dispatchers.IO) {
+                    for (channel in still) {
+                        val savedRow = epgRepo.guideKeys(channel).firstNotNullOfOrNull { key ->
+                            cached[key]
+                        }
+                        val upcoming = savedRow?.filter { it.endMillis > now }
+                        val shown = when {
+                            savedRow == null -> null
+                            upcoming.isNullOrEmpty() -> emptyList()
+                            else -> upcoming
+                        }
+                        com.olympus.iptv.AppLog.info(
+                            "Guide",
+                            epgRepo.explainGuide(saved.id, channel, shown)
+                        )
+                    }
+                }
                 epgRepo.warmupXtreamGuide(saved)
                 val displays = withContext(Dispatchers.IO) {
                     com.olympus.iptv.playlist.ShowGuide.decorate(
@@ -2373,6 +2524,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                     programAdapter.put(channel.id, display)
                     guideEpgBusy.remove(channel.id)
                 }
+                programAdapter.redrawOpenGroup()
                 fetchGuidePrograms(saved, still.take(24))
                 if (generation == guideEpgStamp && !isDestroyed && previewReady()) {
                     maybeShowGuidePip()
@@ -2430,6 +2582,7 @@ internal suspend fun BrowseActivity.fetchGuidePrograms(saved: SavedPlaylist, cha
                     }
                 }
             }
+            programAdapter.redrawOpenGroup()
         }
     }
 
@@ -2740,11 +2893,7 @@ private fun BrowseActivity.prefetchPhoneEpg(saved: SavedPlaylist, channels: List
         val generation = channelQuery
         epgPrefetchJob = lifecycleScope.launch {
             val ids = ArrayList<String>(pending.size * 2)
-            for (channel in pending) {
-                ids.add(channel.id)
-                val epgId = channel.epgChannelId
-                if (!epgId.isNullOrBlank() && epgId != channel.id) ids.add(epgId)
-            }
+            for (channel in pending) ids.addAll(epgRepo.guideKeys(channel))
             val nowMs = System.currentTimeMillis()
             val cached = withContext(Dispatchers.IO) {
                 (application as OlympusIptvApp).catalogDb.readEpgForChannels(
@@ -2758,7 +2907,9 @@ private fun BrowseActivity.prefetchPhoneEpg(saved: SavedPlaylist, channels: List
             val still = ArrayList<Channel>()
             val now = com.olympus.iptv.playlist.EpgUtils.now()
             for (channel in pending) {
-                val list = cached[channel.id] ?: channel.epgChannelId?.let { cached[it] }
+                val list = epgRepo.guideKeys(channel).firstNotNullOfOrNull { key ->
+                    cached[key]?.takeIf { it.isNotEmpty() }
+                }
                 if (list == null) {
                     still.add(channel)
                     continue

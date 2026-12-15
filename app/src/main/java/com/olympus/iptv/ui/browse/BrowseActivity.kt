@@ -154,6 +154,9 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
     internal var lastShowPost = 0L
     internal val countFormat = NumberFormat.getIntegerInstance()
     internal var refreshLoop: Job? = null
+    internal var localDbPull: Job? = null
+    internal var localDbHold = false
+    internal var localDbReturnId: Int = 0
     internal var refreshMinutes = PlaylistStore.DEFAULT_REFRESH_MINUTES
     internal var groupsNeedRefresh = false
     internal val pendingLive = ArrayList<Channel>()
@@ -446,6 +449,8 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
             alignGuideToSystemClock()
         }
     }
+
+    internal var welcomeFocusLogged = false
 
     internal val welcomeClock: Runnable = object : Runnable {
         override fun run() {

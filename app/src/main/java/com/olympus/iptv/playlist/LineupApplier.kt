@@ -20,6 +20,7 @@ object LineupApplier {
 
         fun visible(channel: Channel): Boolean {
             if (channel.id in hiddenChannels) return false
+            if (DispatcharrGroups.isHiddenFolder(channel.groupTitle)) return false
             val groupId = channel.categoryId ?: channel.groupTitle
             if (groupId != null && groupId in hiddenGroups) return false
             return !countryBlocked(channel, hiddenCountries, config.includeInternational)
@@ -95,6 +96,7 @@ object LineupApplier {
                 category.id != PlaylistLoader.ALL_ID &&
                     category.id != PlaylistLoader.FAVORITES_ID &&
                     !DispatcharrGroups.isFavorites(category.name) &&
+                    !DispatcharrGroups.isHiddenFolder(category.name) &&
                     category.id !in hiddenGroups &&
                     (category.id == TwentyFourSeven.GROUP_ID || !TwentyFourSeven.mergesCategory(category.name)) &&
                     (category.id == TwentyFourSeven.GROUP_ID ||
@@ -170,6 +172,7 @@ object LineupApplier {
         includeInternational: Boolean?
     ): Boolean {
         if (channel.id in hiddenChannels) return false
+        if (DispatcharrGroups.isHiddenFolder(channel.groupTitle)) return false
         val groupId = channel.categoryId ?: channel.groupTitle
         if (groupId != null && groupId in hiddenGroups) return false
         return !countryBlocked(channel, hiddenCountries, includeInternational)

@@ -99,6 +99,19 @@ class NameStripEventSlotTest {
         assertFalse(
             NameStrip.isChannelNameListing("Dateline NBC", "NBC 11 WXIA (Atlanta, GA)")
         )
+        assertTrue(
+            NameStrip.isSeriesTitle(
+                "Little House on the Prairie",
+                "US: Little House on the Prairie",
+                "Pluto TV"
+            )
+        )
+        assertFalse(
+            NameStrip.isSeriesTitle("Golf Channel", "US: Golf Channel", "Sports")
+        )
+        assertFalse(
+            NameStrip.isSeriesTitle("ABC 2 WSB (Atlanta, GA)", "ABC 2 WSB (Atlanta, GA)", "Local ABC")
+        )
     }
 
     @Test

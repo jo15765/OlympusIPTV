@@ -1,6 +1,6 @@
 # ClearCast Tuner (Olympus-IPTV)
 
-A high-performance, open-source **Android TV, Android Mobile, iPhone, iPad & Apple TV IPTV Player** with an embedded **LAN Web Dashboard** and an optional **3-Tier Self-Hosted Cloud Sync Backend** (Docker Node.js API + Background Ingestion Worker + PostgreSQL).
+A high-performance, open-source **Android TV, Android Mobile, iPhone, iPad & Apple TV IPTV Player** with an embedded **LAN Web Dashboard**. Catalog and guide data come from a **separate cloud API**. That API is not in this repository.
 
 > **Disclaimer:** ClearCast Tuner is a media player and lineup manager only. It does **not** include, host, or provide any playlists, channels, EPG data, or media streams. Users must supply their own legal IPTV / M3U / Xtream Codes sources.
 
@@ -10,7 +10,7 @@ A high-performance, open-source **Android TV, Android Mobile, iPhone, iPad & App
 
 ClearCast Tuner works in **two modes** across **Android (TV & Mobile)** and **Apple (iPhone, iPad & Apple TV)**:
 1. **Standalone Mode (Android · Zero Backend Required):** Install the Android `tv` or `mobile` app, enter your Xtream Codes or M3U playlist, and manage everything locally using the on-device SQLite cache (`CatalogDb`) and the built-in **LAN Web Dashboard** served directly by your TV/phone over home Wi-Fi.
-2. **Full 3-Tier Cloud Sync Mode (Android + Apple · Optional Self-Hosted Backend):** Deploy `cloud-api/` on any VPS or home server with PostgreSQL so your catalog is ingested in the background with SHA-1 diffing, pre-filtered (90m/30m live event windows), compressed with Brotli/Gzip, cached with `ETag`/`304`, and synced across all your household Android TVs, Android phones, iPhones, iPads, and Apple TVs — with double-layer parental/adult override protection and optional in-memory stream proxy ring-buffering.
+2. **Cloud sync (Android + Apple):** The app asks the separate cloud API for the channel list and the guide. The API’s worker is the only piece that reads the provider. Playback still opens the stream address the API stored. An unchanged catalog or guide is a short stamp check (`ETag` / `304`) instead of a full download.
 
 ```mermaid
 flowchart LR
@@ -28,9 +28,9 @@ flowchart LR
         IUI <--> ICache
     end
 
-    subgraph VPS["Tier 2 · Docker Backend (cloud-api/)"]
-        API["olympus-cloud-api\n(Node 22 · Brotli/Gzip · ETag/304 · In-RAM LRU\nMulti-Device Clone + Parental Overrides\nOpt-In Stream Proxy: 1.5 MB Ring Buffer + 12s Linger)"]
-        Worker["olympus-ingestion-worker\n(Parallel Xtream Fetch · SHA-1 Sync Diffing\nUNNEST Batch Upsert · Advisory Locks)"]
+    subgraph VPS["Tier 2 · Separate cloud API (not in this repo)"]
+        API["Cloud API\n(Catalog + guide · ETag/304\nThe only reader of the provider catalog)"]
+        Worker["Ingestion worker\n(Provider refresh · guide ingest\nWrites PostgreSQL)"]
     end
 
     subgraph DB["Tier 3 · PostgreSQL"]
@@ -73,17 +73,6 @@ clearcast-tuner/
 │   └── Tests/ClearCastCoreTests/ # XCTest suite (PIN parity, parental overrides, 90m/30m event windows, JSON sync)
 ├── .github/workflows/
 │   └── apple-build.yml           # macOS CI workflow: swift test + xcodegen + iOS/iPadOS & tvOS .ipa artifacts
-├── cloud-api/                    # Optional self-hosted Docker backend
-│   ├── server.js                 # Express API (Brotli/Gzip, ETag, LRU, GIN search, SSE)
-│   ├── dispatch.js               # Multi-provider failover, M3U/XMLTV export, Catch-Up, HDHR, Stream Proxy, DVR rules, Telemetry
-│   ├── worker.js                 # Background Xtream + backup-source ingestion worker + advisory locks
-│   ├── db.js                     # PostgreSQL pool & encrypted credential store
-│   ├── security.js               # AES-256-GCM encryption, SSRF guard, Zod, Pino redaction
-│   ├── eventParser.js            # Server-side live event-window parser
-│   ├── schema.sql                # Full PostgreSQL schema + performance indexes
-│   ├── Dockerfile                # Hardened non-root Node 22 Alpine image
-│   ├── docker-compose.yml        # API + Worker (+ optional local-db Postgres & gluetun VPN profiles)
-│   └── .env.example              # Safe environment variable template
 ├── local.properties.example      # Optional Android cloud API URL template
 ├── CHANGELOG.md                  # Complete version-by-version revision history (0.2.83 → latest)
 └── .gitignore                    # Blocks .env, keystores, APKs, local dumps, node_modules
@@ -107,7 +96,7 @@ Sports and PPV IPTV providers often list hundreds of channels like `ESPN+ 16: NO
 ### 2. Instant Indexed `24/7 Channels`, Unified `Nutflix` Card & Clean Program Guide
 - **`24/7 Channels`:** `CatalogDb` indexes `24/7` channels (`idx_channels_247`) with keyset pagination so opening `24/7 Channels` across 200k+ streams is instant without UI freezes, and exempts untagged 24/7 channels from `"__other__"` country hiding while still filtering out foreign-prefixed 24/7 groups when international is off.
 - **Unified `Nutflix` (18+) Card:** All 18+/adult live groups automatically merge into a single **`Nutflix`** card (`AdultGroup.kt`, safely excluding `Adult Swim`) that is always pinned as the **last card** in Live TV.
-- **Program Guide:** On Android TV the live guide is a side-by-side row of channel number, logo, and name next to the EPG timeline. One XMLTV download is matched 1:1 on `epg_channel_id`. The download keeps only channels that already have a guide id, so the set-top box does not hold the whole file or a name index. The rows on screen fill from that download as soon as it is indexed, and the next open reads them from disk. Saved listings stay usable for 36 hours. XMLTV is downloaded again at most every 6 hours. If the provider does not answer, retries wait 30 seconds, then 60 seconds, then 2 minutes, then 5 minutes, and the saved guide stays on screen. A channel with nothing saved still asks the provider by stream id. A normal channel whose listing is only the channel name is skipped. A 24/7 channel keeps that listing, because the show name is the channel name, and the current program shows an episode code from the channel name or the XMLTV subtitle. A cell with no listing says **No EPG data**. A past program plays the live channel. The guide does not offer catch-up, and it does not say catch-up is unavailable. Event groups still show the event parsed from the channel name. The date and time stay in the guide header. `"Ending in ..."` and `"Up Next"` are not prefixed onto titles. Catalog sync returns `epgChannelId`. The worker reads `epg_channel_id`, then `epg_id`, then `tvg_id`, and it keeps a stored guide id when a later sync leaves that field blank. The catalog cache stays in the API process. Redis is not used.
+- **Program Guide:** On Android TV the live guide is a side-by-side row of channel number, logo, and name next to the EPG timeline. The app asks the cloud API for listings (`GET /api/guide`) and matches them on the stored guide id (`epg_channel_id`). It does not match by channel name, and it does not download the guide file from the provider. An unchanged guide is a short stamp check. The app asks again every 30 minutes. If the API has no listings yet, the saved guide stays on screen. A normal channel whose listing is only the channel name is skipped. A 24/7 channel keeps that listing, because the show name is the channel name, and the current program shows an episode code from the channel name or the XMLTV subtitle. A cell with no listing says **No EPG data**. A past program plays the live channel. The guide does not offer catch-up, and it does not say catch-up is unavailable. Event groups still show the event parsed from the channel name. The date and time stay in the guide header. `"Ending in ..."` and `"Up Next"` are not prefixed onto titles. Catalog sync returns `epgChannelId`. The worker reads `epg_channel_id`, then `epg_id`, then `tvg_id`, and it keeps a stored guide id when a later sync leaves that field blank. The catalog cache stays in the API process. Redis is not used.
 - **Search (`SearchActivity.kt`):** Searches Live TV (with the same visibility rule as the guide), Movies, and TV Shows simultaneously with per-section counts and full TV/Mobile soft-keyboard support.
 
 ### 3. Embedded LAN Web Dashboard (No WAN Exposure)
@@ -115,7 +104,7 @@ Sports and PPV IPTV providers often list hundreds of channels like `ESPN+ 16: NO
 - **Multi-Device Management & Config Copy:** View and switch between both your active local TV and offline cloud-synced devices under the same email, edit offline device lineups/favorites directly from the LAN dashboard, remove stale devices (`POST /api/devices/delete`), or **Copy Config to Selected Devices** (`POST /api/devices/clone`) from either the Web Dashboard or the Android app's **Admin Setup Tools**.
 - **Double-Layer Adult & Parental Override Protection:** Both the cloud API (`db.js`) and Android client (`AdultGroup.preserveLocalParentalOverrides`) enforce per-device parental overrides — pushing a lineup from an adult-enabled master device can **never** un-hide adult/18+ groups (`__adult__` / `Nutflix`) or clear existing `groupPins` on a restricted target device.
 - **Streamlined Layout:** Zero-scroll 4-column Favorites Auto Build, **Live-TV-only** Groups (2-column compact grid with `All Live`, `Sports`, `24/7`, `18+` chips) and Channels (single-line rows with an A–Z Quick Jump strip), and a compact Settings hub that fits cleanly without cutting off bottom cards.
-- On the cloud backend (`cloud-api/server.js`), static WAN dashboard hosting is **disabled by default** (`ENABLE_WEB_DASHBOARD=false`) so your VPS only exposes `/api/*` endpoints.
+- On the separate cloud API, static WAN dashboard hosting is **disabled by default** (`ENABLE_WEB_DASHBOARD=false`) so the server only exposes `/api/*` endpoints.
 
 ### 4. Dedicated `tv` & `mobile` Flavors, Fire TV & Foldable Performance
 - **Separate TV & Mobile APKs, Zero Code Duplication:** Gradle `formFactor` product flavors (`tv` and `mobile`) share 100% of `src/main/` (engine, SQLite, cloud sync, LAN dashboard) while isolating `src/tv/` and `src/mobile/` manifests and `FormFactorBehavior`. `DeviceForm.isTelevision()` / `isTouchPrimary()` resolve at compile time via `BuildConfig.IS_TV_BUILD` / `IS_MOBILE_BUILD`, letting R8 dead-code-strip unused form-factor paths and eliminating startup `PackageManager` IPC calls.
@@ -123,7 +112,7 @@ Sports and PPV IPTV providers often list hundreds of channels like `ESPN+ 16: NO
 - **Foldable & Large-Screen Resilience (`mobile` flavor):** Live `currentWindowMetrics` width checks (no stale 500ms cache) plus a persistent `OnLayoutChangeListener` on `guideShell` automatically re-span and re-bind group/folder grids after hinge unfold/fold, rotation, split-screen, or DeX transitions (e.g., Galaxy Z Fold `SM-F976U`).
 - **Zero-Churn Hot Paths & Faster Live Lock-In:** Cached `NameStrip.statusCache` inspections, deduplicated SQLite live-window & EPG helpers (`CatalogDb`), pre-compiled regex constants across `ChannelFailover`, `BrowseVodFilter`, `SearchTileAdapter`, and `FreshFragment`/`FreshActivity`, and Live TV startup that still locks in after about `1,000 ms` (`PlayerBuffers`). After that first second the player stays about **1 second** behind the live edge so the next chunk is already in hand, and can speed up slightly if it falls behind, so the picture does not freeze once the opening burst is gone. Live video uses its own HTTP/1.1 stream client, not the app's HTTP/2 API pool. The guide listings load before that preview stream starts, so the EPG and the video do not fight over the same provider connection. Rebuffer is `2,000 ms`.
 
-### 5. Hardened 3-Tier Cloud Sync (`cloud-api/`)
+### 5. Cloud sync (separate API, not in this repo)
 - **Fast Ingestion & Smart Sync Diffing (`worker.js`):** Fetches all 6 Xtream endpoints in parallel with native Node 22 `fetch` + timeouts/retries, hashes provider payloads with **SHA-1 sync digests** to skip redundant PostgreSQL writes and cache invalidations when a 15-minute refresh is unchanged, performs **2,500-row** PostgreSQL `UNNEST` bulk upserts across 3 staged commits over persistent TCP keep-alive pools, prunes stale VOD/Series/Categories, and uses **PostgreSQL session advisory locks** (`pg_try_advisory_lock`) so duplicate worker containers never collide.
 - **Fast Delivery (`server.js` & `db.js`):**
   - **Zero-DB-RTT Auth Caching:** Caches `ensureAccount` (`accountCache`) and device token hashes (`tokenHashCache`, auto-invalidated on rotation or device deletion) in RAM via `LRUCache`, cutting per-request auth overhead from 2 PostgreSQL round-trips to `< 0.1 ms`.
@@ -134,7 +123,7 @@ Sports and PPV IPTV providers often list hundreds of channels like `ESPN+ 16: NO
   - **SSRF protection** (`assertSafeProviderUrl`) blocking private/link-local/metadata IPs, plus stream proxy concurrency caps (`MAX_PROXY_RELAYS`, `MAX_CLIENTS_PER_RELAY`).
   - **Zod** request validation, **Pino** structured logging with expanded secret/token redaction, `Cache-Control: no-store` on credential routes, rate limiting, `idle_in_transaction_session_timeout=30000`, non-root Docker user (`USER node`), `cap_drop: [ALL]`, `no-new-privileges:true`, and localhost-only port binding (`127.0.0.1:8443:3000`).
 
-### 6. Advanced Tuner, Failover & Export Features (`cloud-api/dispatch.js` + Android)
+### 6. Tuner, failover, and export (separate API + Android)
 - **Multi-Provider Consolidation & Cross-Provider Failover:** Register backup Xtream providers in priority order (`GET/POST /api/providers`, `DELETE /api/providers/:id`). The background worker ingests backup feeds without cluttering the primary guide; if a live channel fails in `PlayerActivity` and no local sibling exists, ClearCast queries `GET /api/channels/:id/alternates` and fails over seamlessly to the matching channel on your backup provider.
 - **Filtered M3U & XMLTV Export:** Export your cleaned, lineup-filtered live catalog (respecting hidden groups/channels, custom renames, catch-up tags, and the strict live event window) to any external player via `GET /api/export/playlist.m3u` and `GET /api/export/epg.xml`.
 - **Xtream Catch-Up / Archive:** The worker still stores `tv_archive` and `tv_archive_duration` from the provider. When every live stream is `tv_archive` 0, the app does not show catch-up. A past program plays the live channel.
@@ -163,11 +152,11 @@ The `tv` flavor uses a two-rail browse screen. Phones (`mobile`, touch and compa
 - **Phone navigation:** Phones have no bottom bar. Menu in the top bar opens Search, Sports, Live TV, Movies, Shows, Music, Sources, Recordings, Queue, Reminders, Settings, and About. Each live channel row shows what is on now, how far through it is, and what is next. The 220dp set-top rail is not shown on a phone. Tablets use that rail because the screen is wide enough.
 - **Live programs:** From a Live TV category, Right or OK focuses the program airing now on the first listed channel. Up stays on the first channel. Down continues through every channel in the group, loading the next page at the end. Left stays in the guide once you are on the current half-hour. Right walks the schedule. The guide window is six hours, about two hours fit on screen, and Right continues through the schedule up to 12 hours ahead. Center plays that program full screen. Live playback starts in about a second, uses a dedicated HTTP/1.1 stream connection, and stays about 1 second behind the live edge so the next chunk is already in hand and the picture does not freeze after the first few seconds. The program listings load before the preview stream starts, so the EPG and the video do not share the same provider connection. A failed first XMLTV pull is retried, and an empty playlist reload does not wipe a guide that already loaded. The vertical group list stays beside the channels and is hidden in the program guide. Each drawn row is kept for that minute and that guide window, so scrolling does not rebuild titles or repaint the other rows. The channel names on the left and the programs on the right stay on the same row in every live group, including Favorites. They stay locked after watching a channel, after Settings, and when the preview spacer or row height changes. If layout is still settling, the lock is tried again until the first visible name and the first visible program are the same channel. The left channel list stays below the preview after Settings and after watching a channel; the spacer is measured from the preview and guide header, not from a zero height leftover from Settings. Opening a channel does not show a remote-control tip. Every live group, including NHL and ESPN+, keeps its channels when the name or the guide says no event, including names cleaned up in Dispatcharr. A channel is hidden only when its name gives a real start time and that event has ended or is not due yet. The guide never removes rows after they are drawn. When a refresh finds that a channel was renamed at the source, that row and its guide cell change to the new event without leaving the group. The program comes from the saved guide by `epg_channel_id`, then the short guide, then a timed event in the channel name. A past program plays live, with no catch-up prompt. Live video and the guide download stay on their own HTTP/1.1 clients. The cloud API client uses HTTP/2. A placeholder is not kept. A listing that is only the channel name is skipped on a normal channel and kept on a 24/7 channel. A Dispatcharr **No Event** block does not cover a real programme. A channel with no listing stays in the list and shows **No EPG data**. The startup remote-control tip is not shown.
 - **Preview:** In the live guide the preview sits above the program grid. The video is on the left and a shorter channel-and-title card is on the right. It plays with sound, using the same stream headers, HTTP/1.1 client, and live offset as full-screen playback. The video is a normal view, and the surface is detached when you change channel, hide the preview, or leave the screen, so the previous frame does not stay in the top-left corner. A spacer above the channel list is measured from the preview height plus the guide header, so the first channel lines up with the first guide row. After Settings hides the preview, coming back to Live TV shows it again and retries that spacer until the preview has a real height, so the names do not jump to the top of the screen. Scrolling to the last channel and back up keeps each channel on the same row as its guide. If one list reaches the end first, the other is pulled to that row. Returning from full screen, opening a group again, or coming back from Settings scrolls both lists to the same channel. Phones do not show this strip. Back from a live full-screen program on the set-top box keeps that program playing in the preview. After five seconds with no key press it returns to full screen. A key press restarts the wait, and moving through the guide does not swap the preview while that hold is on. Phones do not do this.
-- **App stack:** AGP 9.5.3, Kotlin 2.5.0, Gradle 9.9.4, Media3 1.11.1, Coil 3.7.0, OkHttp 5.5.1, ConstraintLayout 2.2.2, SwipeRefreshLayout 1.2.0, MediaRouter 1.9.0, Cast framework 23.0.0, SMBJ 0.15.0. `compileSdk` 37.2, `targetSdk` 35, `minSdk` 24. App version 0.3.14.
+- **App stack:** AGP 9.5.3, Kotlin 2.5.0, Gradle 9.9.4, Media3 1.11.1, Coil 3.7.0, OkHttp 5.5.1, ConstraintLayout 2.2.2, SwipeRefreshLayout 1.2.0, MediaRouter 1.9.0, Cast framework 23.0.0, SMBJ 0.15.0. `compileSdk` 37.2, `targetSdk` 35, `minSdk` 24. App version 0.3.52.
 
 ### 8. Universal Apple App — iPhone, iPad & Apple TV (`apple/`)
 - **Single Shared SwiftUI Codebase:** `apple/` builds both **`ClearCast-iOS`** (universal iPhone + iPad with adaptive `NavigationSplitView` sidebar on iPad and tab bar on iPhone) and **`ClearCast-tvOS`** (Apple TV with Siri Remote focus navigation).
-- **Full Cloud Sync & Feature Parity:** Connects directly to your `cloud-api/` backend for Live TV (with `24/7 Channels`, unified `Nutflix` 18+ card pinned last, and 90m/30m event windows), Movies, TV Shows, server-side GIN search, AirPlay + automatic cross-provider failover (`/api/channels/:id/alternates`), telemetry heartbeats, **Copy Config to Other Devices**, and **double-layer local Adult/PIN parental override protection** (matching Android's `GroupLock` FNV-1a PIN hash).
+- **Full Cloud Sync & Feature Parity:** Connects to the separate cloud API for Live TV (with `24/7 Channels`, unified `Nutflix` 18+ card pinned last, and 90m/30m event windows), Movies, TV Shows, server-side GIN search, AirPlay + automatic cross-provider failover (`/api/channels/:id/alternates`), telemetry heartbeats, **Copy Config to Other Devices**, and **double-layer local Adult/PIN parental override protection** (matching Android's `GroupLock` FNV-1a PIN hash).
 - **Apple Performance & Reliability Optimizations:**
   - **O(1) Pre-Indexed Channel Buckets (`CatalogIndex.swift`):** Pre-builds `LiveCatalogIndex` (applying `groupOrder`, `hiddenGroups`, `groupNames`, `channelNames`, `channelOrder`, `24/7 Channels`, and `Nutflix` pinned last) plus `moviesByCategoryId` / `seriesByCategoryId` maps only when data changes, eliminating linear scans across 10k–50k+ streams during SwiftUI redraws.
   - **HTTP `ETag` / `304 Not Modified` + Instant Disk Cache (`CloudApiClient.swift`, `KeychainStore.swift`):** Persists catalog snapshots in `Library/Caches/ClearCast/` so cold launches render Live TV, Movies, and TV Shows immediately while sending `If-None-Match` headers to skip redundant downloads and JSON decoding whenever the cloud catalog hasn't changed.
@@ -203,63 +192,11 @@ The `tv` flavor uses a two-rail browse screen. Phones (`mobile`, touch and compa
 
 ---
 
-## Option B: Self-Hosting the Full 3-Tier Cloud Stack (`cloud-api/`)
+## Option B: Cloud API
 
-### Step 1 — Configure Environment Variables
-```bash
-cd clearcast-tuner/cloud-api
-cp .env.example .env
-```
-Generate strong secrets and put them in `.env` (**never commit `.env`**):
-```bash
-# 32-byte AES-256-GCM encryption key for provider credentials at rest
-openssl rand -hex 32   # -> paste into CREDENTIALS_KEY
+The cloud API is a separate project. It is not in this repository. This app only talks to it.
 
-# Optional shared API key for X-Olympus-Api-Key header
-openssl rand -hex 32   # -> paste into API_SECRET_KEY
-```
-
-### Step 2 — Choose Your PostgreSQL Setup
-
-#### Path 2A: External Managed PostgreSQL (CloudClusters, Neon, Supabase, RDS, etc.)
-1. Set `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, and `PGSSLMODE=require` (or `DATABASE_URL`) in `cloud-api/.env`.
-2. Initialize the database schema once:
-   ```bash
-   psql "$DATABASE_URL" -f schema.sql
-   ```
-3. Start the API + Ingestion Worker containers:
-   ```bash
-   docker compose up -d --build
-   ```
-
-#### Path 2B: All-in-One Local Docker PostgreSQL (Single Command)
-1. In `cloud-api/.env`, set:
-   ```env
-   PGHOST=postgres
-   PGPORT=5432
-   PGDATABASE=clearcast_iptv
-   PGUSER=postgres
-   PGPASSWORD=choose_a_strong_password
-   PGSSLMODE=disable
-   ```
-2. Start PostgreSQL (auto-loads `schema.sql`), the API, and the Worker together:
-   ```bash
-   docker compose --profile local-db up -d --build
-   ```
-
-### Step 3 — Verify Health & Put Behind HTTPS (Reverse Proxy)
-The API binds to `127.0.0.1:8443` by default so it is never exposed raw without TLS:
-```bash
-curl http://127.0.0.1:8443/api/health
-```
-Point **Caddy**, **Nginx**, or **Cloudflare Tunnel** at `http://127.0.0.1:8443` for automatic HTTPS. Example Caddyfile:
-```caddyfile
-api.yourdomain.com {
-    reverse_proxy 127.0.0.1:8443
-}
-```
-
-### Step 4 — Connect the Android App to Your Cloud API
+### Connect the Android App to the Cloud API
 1. Copy `local.properties.example` settings into your local (gitignored) `clearcast-tuner/local.properties`:
    ```properties
    portal.cloudUrl=https://api.yourdomain.com
@@ -290,7 +227,7 @@ open ClearCastTuner.xcodeproj # Select your Signing Team, pick ClearCast-iOS or 
 
 ## Keeping Your Fork & Secrets Safe
 
-- **Never commit** `.env`, `local.properties`, `*.jks`, `*.keystore`, `*.pem`, `*.key`, `cloud-api/data/`, or `cloud-api/certs/` — all of these are blocked by `.gitignore`.
+- **Never commit** `.env`, `local.properties`, `*.jks`, `*.keystore`, `*.pem`, or `*.key`.
 - Rotate `CREDENTIALS_KEY` and `PGPASSWORD` before exposing any server to the internet.
 - Keep `BIND_HOST=127.0.0.1` and `ENABLE_WEB_DASHBOARD=false` unless you intentionally configure TLS + authentication in front of your server.
 - Enable **GitHub Secret Scanning & Push Protection** in your repository settings before pushing.
@@ -303,7 +240,38 @@ For the complete version-by-version release notes (**0.2.83 through latest**), s
 
 | Version | Highlights |
 | --- | --- |
-| **0.3.14 (Latest)** | Catch-up is not offered. A past program plays the live channel, and the guide does not say catch-up is unavailable. |
+| **0.3.52 (Latest)** | The box asks the cloud API for the catalog and the guide. It no longer downloads those lists from Dispatcharr. The API source is no longer in this repository. |
+| **0.3.51** | An unchanged catalog is a short stamp check instead of a full download. Guide rows update their programme cells without rebuilding the row. |
+| **0.3.50** | Live TV, movies, and shows each pull on their own workers. Live keeps the larger share and the higher priority, and the UI thread stays ahead of all three. |
+| **0.3.49** | An unchanged guide file is skipped instead of downloaded again. Programme updates redraw the open group in one pass. A second catalog pull waits until the one already running finishes. |
+| **0.3.41** | Settings is a two-column card page. The guide refreshes every 30 minutes, and the background catalog push runs every 60 minutes. Update local database stays on that screen until it finishes or you cancel, then tells you when you can leave. |
+| **0.3.40** | A raw live file was being sped up and slowed down to sit one second from the live edge, which made Food Network feel late. This build plays that file at normal speed. Guide listings keep a season and episode number, such as S12E04, next to the episode name when the guide has one. |
+| **0.3.39** | Live channels opened a playlist address that Dispatcharr answers with the raw video file. The player rejected that file. This build plays it as video. |
+| **0.3.38** | Adding the playlist again showed raw `LIVE \|` groups that Dispatcharr hides, and the saved group order no longer matched. This build hides those folders and puts the usual group order back when the saved order does not fit this playlist. |
+| **0.3.37** | Opening the app sat on the welcome clock and Back could not leave it. This build opens Live TV, and Back from that clock closes the app. |
+| **0.3.36** | The welcome clock was on screen, but the remote had nothing focused, so the left menu never moved. This build keeps placing focus on that menu until an item has it. |
+| **0.3.35** | The welcome clock was on screen, but the remote had nothing focused, so the left menu never moved. This build puts focus on that menu. |
+| **0.3.34** | Favorites such as ESPN and ABC still pointed at removed ids when the current row used a region prefix. This build copies the newest matching address locally, still without a catalog download. |
+| **0.3.33** | Opening the TV home screen never started the local channel repair, so the old addresses stayed in place. This build repairs them as soon as the app opens, without downloading the catalog again. |
+| **0.3.32** | The local channel repair crashed while reading the catalog in one piece. This build reads it in small pages and still does not re-download every channel. |
+| **0.3.31** | The channel repair was waiting behind another catalog download. This build fixes the saved addresses first, before any download. |
+| **0.3.30** | Reloading every channel pegged the Onn overnight and still left favorites on dead ids. This build copies the working address onto those rows locally and does not download the catalog again. |
+| **0.3.29** | Replaced channel ids were still in the guide, so favorites tuned a dead stream and had no listing. This build keeps the current id for each name and points favorites at it. |
+| **0.3.28** | The box was still playing channel ids the provider had replaced, so every tune returned 404 and favorites had no guide id. This build reloads the live catalog, drops those ids, and points favorites at the current channels. |
+| **0.3.27** | A missing transport stream was retried as a lost live segment. This build asks for the playlist once before that retry. |
+| **0.3.26** | 0.3.25 filled the Onn memory while building a name index, so the guide never finished and playback stalled. This build saves by guide id and exact channel name without that index. |
+| **0.3.25** | The Onn was still showing the 9:38 guide save, which skipped every channel with no guide id. This build downloads the guide again and saves those rows by name. |
+| **0.3.24** | A channel with no guide id still gets the listing saved under its name, which is what fills Favorites on the emulator. Settings is a single list with the running build at the top. |
+| **0.3.23** | Settings is a single list: the running build, then one row per action. The guide still matches a channel by its stream id. |
+| **0.3.22** | Channels with no separate guide id use the stream id, which is how the guide file names those channels. Settings shows the running build, and account tools are split into their own rows. |
+| **0.3.21** | A channel named for one series, such as Little House on the Prairie, shows that series in the guide. A network name such as Golf Channel stays blank when the provider sent no programme. |
+| **0.3.20** | A renamed channel uses the stream id in its play URL to find the stored guide id. Event groups such as NHL show the game from the channel name when the provider sent no guide id. |
+| **0.3.19** | Opening the app scans every live channel, logs each one with no listing, and shows a notice when the log is ready. |
+| **0.3.18** | Every channel with no listing is logged, including Favorites, ESPN+, and NHL. The line names the group and why that row was empty. |
+| **0.3.17** | A favorite with no listing logs why: no guide id, the id is not in the guide file, nothing was saved, or the saved title was hidden. |
+| **0.3.16** | The guide matches the stored guide id only. A renamed channel keeps the listing for that id, and a name is not used to pick a different channel. |
+| **0.3.15** | Saved guide listings show on the channels on screen. A channel is linked by its provider stream id, and when that id differs, by its unique name, then matched 1:1 to the guide. |
+| **0.3.14** | Catch-up is not offered. A past program plays the live channel, and the guide does not say catch-up is unavailable. |
 | **0.3.13** | Favorites no longer waits on a full XMLTV index. Visible channels ask the short guide immediately, and the XMLTV download keeps only channels that have a guide id, so scrolling the list does not run the box out of memory. |
 | **0.3.12** | One XMLTV download is matched to every live channel, 1:1 on `epg_channel_id` and then by name, and saved on the device for 36 hours. Live TV fills the visible rows from memory as soon as that download is indexed, and the next open reads disk. XMLTV repeats at most every 6 hours. A provider that does not answer is retried from 30 seconds up to 5 minutes, and the saved guide stays up. A 24/7 listing whose show name is the channel name stays on the row, and the XMLTV subtitle is kept. The cloud catalog sync sends `epg_channel_id`. Live TV still starts in about a second on its own HTTP/1.1 stream and stays about 1 second behind the live edge. |
 | **0.3.30** | The Onn log showed XMLTV loading 12,227 channels while the guide still had 0 listings: stream IDs were not joined to XMLTV channel ids. The guide now matches XMLTV by `epg_channel_id`, stream id, and display name. |

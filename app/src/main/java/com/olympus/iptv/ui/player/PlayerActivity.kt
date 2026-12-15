@@ -34,6 +34,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import com.olympus.iptv.AppLog
 import com.olympus.iptv.playlist.StreamHeaders
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -141,6 +142,7 @@ class PlayerActivity : AppCompatActivity() {
     internal var playbackReady = false
     private var playbackToken = 0
     private var recoverAttempt = 0
+    private var playlistFallback = false
     private var tvPlayerRecreated = false
     private var stallJob: Job? = null
     private var stallMarkPosition = Long.MIN_VALUE
@@ -865,6 +867,7 @@ class PlayerActivity : AppCompatActivity() {
         playbackToken += 1
         if (!rebuilding) {
             recoverAttempt = 0
+            playlistFallback = false
             tvPlayerRecreated = false
         }
         if (!failover) {
@@ -1040,7 +1043,8 @@ class PlayerActivity : AppCompatActivity() {
                 androidx.media3.common.MediaMetadata.Builder().setTitle(title).build()
             )
         sidecar?.let { builder.setSubtitleConfigurations(listOf(it)) }
-        if (channel.kind == ContentKind.LIVE) {
+        val path = channel.streamUrl.substringBefore('?').substringBefore('#')
+        if (channel.kind == ContentKind.LIVE && !path.endsWith(".ts", ignoreCase = true)) {
             builder.setLiveConfiguration(PlayerBuffers.liveConfig())
         }
         return builder.build()
@@ -1165,6 +1169,9 @@ class PlayerActivity : AppCompatActivity() {
                         channel.seriesId.isNullOrBlank()
                     ) {
                         val http = PlaybackTrace.httpStatus(error)
+                        val rawStream = error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
+                        if (http == 404 && offerPlaylist(exo, channel, toPlaylist = true)) return
+                        if (rawStream && offerPlaylist(exo, channel, toPlaylist = false)) return
                         val catchUp = error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW || http == 404
                         if (!catchUp) PlaybackTrace.error(channel, error, recovering = true)
                         recoverLive(exo, channel, error)
@@ -1643,6 +1650,42 @@ class PlayerActivity : AppCompatActivity() {
         }.onFailure { error ->
             PlaybackTrace.loadFailed(channel, null, error.message)
         }
+    }
+
+    private fun offerPlaylist(exo: ExoPlayer, channel: Channel, toPlaylist: Boolean): Boolean {
+        if (playlistFallback || player !== exo || isDestroyed) return false
+        val next = playlistSibling(channel.streamUrl, toPlaylist) ?: return false
+        playlistFallback = true
+        val swapped = channel.copy(streamUrl = next)
+        current = swapped
+        AppLog.info(
+            "Player",
+            if (toPlaylist) "Retrying the live playlist after a missing segment ${PlaybackTrace.streamHint(next)}"
+            else "Playing the raw live stream ${PlaybackTrace.streamHint(next)}"
+        )
+        return runCatching {
+            exo.stop()
+            exo.setMediaItem(mediaItem(swapped))
+            exo.prepare()
+            exo.playWhenReady = true
+            true
+        }.getOrElse { error ->
+            PlaybackTrace.loadFailed(channel, null, error.message)
+            false
+        }
+    }
+
+    private fun playlistSibling(url: String, toPlaylist: Boolean): String? {
+        val path = url.substringBefore('?').substringBefore('#')
+        val swapped = if (toPlaylist) {
+            if (!path.endsWith(".ts", ignoreCase = true)) return null
+            path.dropLast(3) + ".m3u8"
+        } else {
+            if (!path.endsWith(".m3u8", ignoreCase = true)) return null
+            path.dropLast(5) + ".ts"
+        }
+        val query = url.substringAfter('?', "")
+        return if (query.isEmpty() || !url.contains('?')) swapped else "$swapped?$query"
     }
 
     private fun reloadLiveEdge(exo: ExoPlayer, channel: Channel) {

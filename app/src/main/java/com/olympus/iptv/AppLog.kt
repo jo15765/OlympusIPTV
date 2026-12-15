@@ -14,7 +14,7 @@ import java.util.Date
 import java.util.Locale
 
 object AppLog {
-    private const val MAX_BYTES = 400_000
+    private const val MAX_BYTES = 16_000_000
     private const val ACTIVE = "olympus-iptv-log.txt"
     private const val PENDING_CRASH = "pending-crash.json"
     private val archivedName = Regex("olympus-iptv-log-[0-9A-Za-z-]+\\.txt")

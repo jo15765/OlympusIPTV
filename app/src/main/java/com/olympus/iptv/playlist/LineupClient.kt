@@ -9,6 +9,7 @@ import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import com.olympus.iptv.BuildConfig
 import com.olympus.iptv.data.Category
+import com.olympus.iptv.data.EpgProgram
 import com.olympus.iptv.data.Channel
 import com.olympus.iptv.data.ContentKind
 import com.olympus.iptv.data.LineupConfig
@@ -418,28 +419,134 @@ class LineupClient(
     data class CloudCatalogResponse(
         val categories: List<com.olympus.iptv.data.Category> = emptyList(),
         val channels: List<com.olympus.iptv.data.Channel> = emptyList(),
-        val stamp: Long = 0L
+        val stamp: Long = 0L,
+        val unchanged: Boolean = false,
+        val delta: Boolean = false,
+        val etag: String? = null
     )
 
-    fun fetchCloudCatalog(email: String, deviceId: String, kind: String): CloudCatalogResponse? {
+    fun fetchCloudCatalog(
+        email: String,
+        deviceId: String,
+        kind: String,
+        sinceMs: Long = 0L,
+        etag: String? = null
+    ): CloudCatalogResponse? {
         val token = ensureDeviceToken(email, deviceId)
-        val url = "${baseUrl()}/api/catalog/sync?email=${enc(email)}&deviceId=${enc(deviceId)}&kind=$kind"
-        val req = Request.Builder()
+        val url = buildString {
+            append(baseUrl())
+            append("/api/catalog/sync?email=")
+            append(enc(email))
+            append("&deviceId=")
+            append(enc(deviceId))
+            append("&kind=")
+            append(kind)
+            if (sinceMs > 0L) {
+                append("&since=")
+                append(sinceMs)
+            }
+        }
+        val builder = Request.Builder()
             .url(url)
             .header("X-Device-Id", deviceId)
-            .apply { if (!token.isNullOrBlank()) header("X-Device-Token", token) }
-            .get()
-            .build()
+        if (!token.isNullOrBlank()) builder.header("X-Device-Token", token)
+        if (!etag.isNullOrBlank()) builder.header("If-None-Match", etag)
         return runCatching {
-            catalogHttp.newCall(req).execute().use { resp ->
+            catalogHttp.newCall(builder.get().build()).execute().use { resp ->
+                val returned = resp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() } ?: etag
+                if (resp.code == 304) {
+                    return@use CloudCatalogResponse(unchanged = true, stamp = sinceMs, etag = returned)
+                }
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body
-
                 JsonReader(body.charStream()).use { reader ->
-                    parseCloudCatalog(reader)
+                    parseCloudCatalog(reader)?.copy(etag = returned)
                 }
             }
         }.getOrNull()
+    }
+
+    fun fetchCloudGuide(email: String, deviceId: String, etag: String? = null): XmltvLoad {
+        val token = ensureDeviceToken(email, deviceId)
+        val builder = Request.Builder()
+            .url("${baseUrl()}/api/guide?email=${enc(email)}&deviceId=${enc(deviceId)}")
+            .header("X-Device-Id", deviceId)
+        if (!token.isNullOrBlank()) builder.header("X-Device-Token", token)
+        if (!etag.isNullOrBlank()) builder.header("If-None-Match", etag)
+        return runCatching {
+            catalogHttp.newCall(builder.get().build()).execute().use { resp ->
+                val returned = resp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() } ?: etag
+                if (resp.code == 304) return@use XmltvLoad(unchanged = true, etag = returned)
+                if (!resp.isSuccessful) return@use XmltvLoad()
+                val grouped = LinkedHashMap<String, MutableList<EpgProgram>>()
+                JsonReader(resp.body.charStream()).use { reader ->
+                    if (reader.peek() != JsonToken.BEGIN_OBJECT) return@use XmltvLoad()
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        if (reader.nextName() != "programmes" || reader.peek() != JsonToken.BEGIN_ARRAY) {
+                            reader.skipValue()
+                            continue
+                        }
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            var channelId = ""
+                            var title = ""
+                            var start = 0L
+                            var end = 0L
+                            var description: String? = null
+                            reader.beginObject()
+                            while (reader.hasNext()) {
+                                when (reader.nextName()) {
+                                    "channelId" -> channelId = reader.nextStringOrEmpty()
+                                    "title" -> title = reader.nextStringOrEmpty()
+                                    "startMillis" -> start = runCatching { reader.nextLong() }.getOrDefault(0L)
+                                    "endMillis" -> end = runCatching { reader.nextLong() }.getOrDefault(0L)
+                                    "description" -> {
+                                        description = if (reader.peek() == JsonToken.NULL) {
+                                            reader.nextNull()
+                                            null
+                                        } else {
+                                            reader.nextStringOrEmpty().ifBlank { null }
+                                        }
+                                    }
+                                    else -> reader.skipValue()
+                                }
+                            }
+                            reader.endObject()
+                            if (channelId.isBlank() || title.isBlank() || end <= start) continue
+                            grouped.getOrPut(channelId) { ArrayList() }
+                                .add(EpgProgram(title, start, end, description))
+                        }
+                        reader.endArray()
+                    }
+                    reader.endObject()
+                }
+                XmltvLoad(programs = grouped, etag = returned)
+            }
+        }.getOrElse { XmltvLoad() }
+    }
+
+    fun refreshCloudCatalog(email: String, deviceId: String): String? {
+        val token = ensureDeviceToken(email, deviceId)
+        val body = JsonObject().apply {
+            addProperty("email", email)
+            addProperty("deviceId", deviceId)
+        }
+        val builder = Request.Builder()
+            .url("${baseUrl()}/api/catalog/refresh")
+            .header("X-Device-Id", deviceId)
+            .post(body.toString().toRequestBody(jsonType))
+        if (!token.isNullOrBlank()) builder.header("X-Device-Token", token)
+        return runCatching {
+            refreshHttp.newCall(builder.build()).execute().use { resp ->
+                val text = resp.body.string().orEmpty()
+                if (resp.isSuccessful) return@use null
+                val message = runCatching {
+                    JsonParser.parseString(text).asJsonObject.get("error")?.asString
+                }.getOrNull()
+                message?.takeIf { it.isNotBlank() } ?: "HTTP ${resp.code}"
+            }
+        }.getOrElse { error -> error.message ?: "Provider refresh did not finish" }
     }
 
     private fun parseCloudCatalog(reader: JsonReader): CloudCatalogResponse? {
@@ -447,6 +554,7 @@ class LineupClient(
         val categories = ArrayList<Category>()
         val channels = ArrayList<Channel>(512)
         var stamp = 0L
+        var delta = false
         reader.beginObject()
         while (reader.hasNext()) {
             when (reader.nextName()) {
@@ -479,11 +587,24 @@ class LineupClient(
                         stamp = runCatching { reader.nextLong() }.getOrDefault(0L)
                     }
                 }
+                "delta" -> {
+                    delta = if (reader.peek() == JsonToken.NULL) {
+                        reader.nextNull()
+                        false
+                    } else {
+                        runCatching { reader.nextBoolean() }.getOrDefault(false)
+                    }
+                }
                 else -> reader.skipValue()
             }
         }
         reader.endObject()
-        return CloudCatalogResponse(categories = categories, channels = channels, stamp = stamp)
+        return CloudCatalogResponse(
+            categories = categories,
+            channels = channels,
+            stamp = stamp,
+            delta = delta
+        )
     }
 
     private fun parseCategory(reader: JsonReader): Category? {
@@ -578,11 +699,17 @@ class LineupClient(
     }
 
     private fun JsonReader.nextStringOrEmpty(): String =
-        if (peek() == JsonToken.NULL) {
-            nextNull()
-            ""
-        } else {
-            nextString()
+        when (peek()) {
+            JsonToken.NULL -> {
+                nextNull()
+                ""
+            }
+            JsonToken.NUMBER -> {
+                val value = nextDouble()
+                if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+            }
+            JsonToken.BOOLEAN -> nextBoolean().toString()
+            else -> nextString()
         }
 
     private fun JsonReader.nextStringOrNull(): String? =
@@ -824,6 +951,15 @@ class LineupClient(
                 .connectTimeout(6, TimeUnit.SECONDS)
                 .readTimeout(10, TimeUnit.SECONDS)
                 .callTimeout(15, TimeUnit.SECONDS)
+                .build()
+        }
+
+        private val refreshHttp by lazy {
+            HttpClients.shared.newBuilder()
+                .addInterceptor(apiKeyInterceptor)
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.SECONDS)
+                .callTimeout(0, TimeUnit.SECONDS)
                 .build()
         }
 

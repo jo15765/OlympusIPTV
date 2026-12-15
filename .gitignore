@@ -26,7 +26,7 @@ captures/
 keystore.properties
 signing.properties
 
-# Environment variables & secrets (root and cloud-api)
+# Environment variables & secrets
 .env
 .env.*
 **/.env
@@ -37,10 +37,6 @@ signing.properties
 # Node.js / Cloud API runtime artifacts & local data dumps
 node_modules/
 **/node_modules/
-cloud-api/data/
-cloud-api/certs/
-cloud-api/public/
-cloud-api/*.log
 npm-debug.log*
 
 # OS files

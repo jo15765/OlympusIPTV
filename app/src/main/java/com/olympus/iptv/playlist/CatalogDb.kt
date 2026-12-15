@@ -1353,6 +1353,99 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         deleted
     }
 
+    fun repairReplacedLiveChannels(playlistId: String): Int = write {
+        val db = writableDatabase
+        data class LiveName(val id: String, val name: String, val epg: String?)
+        val rows = ArrayList<LiveName>()
+        var afterId = ""
+        while (true) {
+            val page = db.rawQuery(
+                "SELECT id, name, epg_channel_id FROM channels WHERE playlist_id=? AND bucket=? AND id>? ORDER BY id LIMIT 300",
+                arrayOf(playlistId, LIVE, afterId)
+            )
+            var count = 0
+            page.use { cursor ->
+                while (cursor.moveToNext()) {
+                    count += 1
+                    val id = cursor.getString(0) ?: continue
+                    afterId = id
+                    val name = cursor.getString(1)?.trim().orEmpty()
+                    if (name.isEmpty()) continue
+                    rows.add(LiveName(id, name, cursor.getString(2)?.takeIf { it.isNotBlank() }))
+                }
+            }
+            if (count < 300) break
+        }
+        if (rows.size < 2) return@write 0
+        fun rank(id: String) = id.toLongOrNull() ?: Long.MIN_VALUE
+        val bestByName = HashMap<String, LiveName>()
+        for (row in rows) {
+            val key = row.name.lowercase()
+            val prior = bestByName[key]
+            if (prior == null || rank(row.id) > rank(prior.id)) bestByName[key] = row
+        }
+        val suffixOwner = HashMap<String, LiveName>()
+        fun keepNewest(key: String, row: LiveName) {
+            if (key.isEmpty()) return
+            val prior = suffixOwner[key]
+            if (prior == null || rank(row.id) > rank(prior.id)) suffixOwner[key] = row
+        }
+        val regionPrefix = Regex("^[a-z]{2,3}:\\s+(.+)$")
+        for (row in rows) {
+            val lower = row.name.lowercase()
+            val piped = lower.substringAfterLast('|').trim()
+            if (piped.isNotEmpty() && piped != lower) keepNewest(piped, row)
+            val colon = regionPrefix.find(lower)?.groupValues?.get(1)?.trim().orEmpty()
+            if (colon.length >= 2 && colon != lower) keepNewest(colon, row)
+        }
+        val copyStream = db.compileStatement(
+            "UPDATE channels SET stream_url=(SELECT stream_url FROM channels WHERE playlist_id=? AND bucket=? AND id=?), " +
+                "epg_channel_id=COALESCE((SELECT epg_channel_id FROM channels WHERE playlist_id=? AND bucket=? AND id=?), epg_channel_id) " +
+                "WHERE playlist_id=? AND bucket=? AND id=?"
+        )
+        val copyGuide = db.compileStatement(
+            "INSERT OR REPLACE INTO epg_cache (playlist_id, channel_id, fetched_at, payload) " +
+                "SELECT playlist_id, ?, fetched_at, payload FROM epg_cache WHERE playlist_id=? AND channel_id=?"
+        )
+        var repaired = 0
+        db.beginTransaction()
+        try {
+            for (row in rows) {
+                val key = row.name.lowercase()
+                val exact = bestByName[key]?.takeIf { it.id != row.id }
+                val suffixed = suffixOwner[key]?.takeIf { it.id != row.id }
+                val donor = when {
+                    exact != null && suffixed != null ->
+                        if (rank(suffixed.id) > rank(exact.id)) suffixed else exact
+                    else -> exact ?: suffixed
+                } ?: continue
+                copyStream.clearBindings()
+                copyStream.bindString(1, playlistId)
+                copyStream.bindString(2, LIVE)
+                copyStream.bindString(3, donor.id)
+                copyStream.bindString(4, playlistId)
+                copyStream.bindString(5, LIVE)
+                copyStream.bindString(6, donor.id)
+                copyStream.bindString(7, playlistId)
+                copyStream.bindString(8, LIVE)
+                copyStream.bindString(9, row.id)
+                if (copyStream.executeUpdateDelete() <= 0) continue
+                for (source in listOf(donor.id, donor.epg).filterNotNull()) {
+                    copyGuide.clearBindings()
+                    copyGuide.bindString(1, row.id)
+                    copyGuide.bindString(2, playlistId)
+                    copyGuide.bindString(3, source)
+                    copyGuide.executeInsert()
+                }
+                repaired += 1
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        repaired
+    }
+
     fun insertMissing(
         playlistId: String,
         bucket: String,
@@ -1386,7 +1479,9 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 if (categoryStmt.executeInsert() != -1L) newCategories.add(category)
             }
             val derivedCatStmt = db.compileStatement(
-                "INSERT OR IGNORE INTO categories (playlist_id, bucket, id, name) VALUES (?,?,?,?)"
+                "INSERT INTO categories (playlist_id, bucket, id, name) VALUES (?,?,?,?) " +
+                    "ON CONFLICT(playlist_id, bucket, id) DO UPDATE SET name=excluded.name " +
+                    "WHERE excluded.name != '' AND excluded.name != excluded.id"
             )
             val derivedSeen = HashSet<String>()
             for (channel in channels) {
@@ -1425,6 +1520,8 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             val updateExisting = db.compileStatement(
                 """
                 UPDATE channels SET name=?, stream_url=?, logo_url=?,
+                    group_title=COALESCE(?, group_title),
+                    category_id=COALESCE(?, category_id),
                     epg_channel_id=COALESCE(?, epg_channel_id), catchup_type=?, catchup_source=?, catchup_days=?,
                     tv_archive=?, tv_archive_duration=?,
                     is_event_slot=?, event_start_ms=?, event_end_ms=?, is_247=?, sort_247=?
@@ -1468,6 +1565,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 channelStmt.bindString(25, sort247Val)
                 val inserted = channelStmt.executeInsert() != -1L
                 val teamGroup = channel.groupTitle?.contains("Teams", ignoreCase = true) == true
+                var replacedTeam = false
                 if (inserted) {
                     newChannels.add(channel)
                 } else if (teamGroup) {
@@ -1488,25 +1586,29 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     replaceTeam.bindString(18, playlistId)
                     replaceTeam.bindString(19, bucket)
                     replaceTeam.bindString(20, channel.id)
-                    if (replaceTeam.executeUpdateDelete() > 0) {
+                    replacedTeam = replaceTeam.executeUpdateDelete() > 0
+                    if (replacedTeam) {
                         newChannels.add(channel)
                         if (bucket == LIVE) updatedAnyLive = true
                     }
-                } else {
+                }
+                if (!inserted && !replacedTeam) {
                     updateExisting.clearBindings()
                     updateExisting.bindString(1, channel.name)
                     updateExisting.bindString(2, channel.streamUrl)
                     bindOptional(updateExisting, 3, channel.logoUrl)
-                    bindOptional(updateExisting, 4, channel.epgChannelId)
-                    bindCatchup(updateExisting, 5, channel)
-                    updateExisting.bindLong(10, evFlag)
-                    updateExisting.bindLong(11, evStart)
-                    updateExisting.bindLong(12, evEnd)
-                    updateExisting.bindLong(13, is247Flag)
-                    updateExisting.bindString(14, sort247Val)
-                    updateExisting.bindString(15, playlistId)
-                    updateExisting.bindString(16, bucket)
-                    updateExisting.bindString(17, channel.id)
+                    bindOptional(updateExisting, 4, channel.groupTitle)
+                    bindOptional(updateExisting, 5, channel.categoryId)
+                    bindOptional(updateExisting, 6, channel.epgChannelId)
+                    bindCatchup(updateExisting, 7, channel)
+                    updateExisting.bindLong(12, evFlag)
+                    updateExisting.bindLong(13, evStart)
+                    updateExisting.bindLong(14, evEnd)
+                    updateExisting.bindLong(15, is247Flag)
+                    updateExisting.bindString(16, sort247Val)
+                    updateExisting.bindString(17, playlistId)
+                    updateExisting.bindString(18, bucket)
+                    updateExisting.bindString(19, channel.id)
                     if (updateExisting.executeUpdateDelete() > 0) {
                         newChannels.add(channel)
                         if (bucket == LIVE) {
@@ -1539,6 +1641,33 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             runCatching { writableDatabase.execSQL("ANALYZE channels") }.let { }
         }
         Added(newCategories, newChannels)
+    }
+
+    fun dropUnusedCategories(playlistId: String, bucket: String) = write {
+        val db = writableDatabase
+        val hasChannels = db.rawQuery(
+            "SELECT 1 FROM channels WHERE playlist_id=? AND bucket=? LIMIT 1",
+            arrayOf(playlistId, bucket)
+        ).use { it.moveToFirst() }
+        if (!hasChannels) return@write
+        val removed = db.delete(
+            "categories",
+            """
+            playlist_id=? AND bucket=?
+            AND id NOT IN (
+                SELECT category_id FROM channels
+                WHERE playlist_id=? AND bucket=?
+                  AND category_id IS NOT NULL AND category_id != ''
+            )
+            AND name NOT IN (
+                SELECT group_title FROM channels
+                WHERE playlist_id=? AND bucket=?
+                  AND group_title IS NOT NULL AND group_title != ''
+            )
+            """.trimIndent(),
+            arrayOf(playlistId, bucket, playlistId, bucket, playlistId, bucket)
+        )
+        if (removed > 0) touchLibrary(db, playlistId)
     }
 
     fun libraryStamp(playlistId: String): Long = read {
@@ -3496,20 +3625,29 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         val id: String,
         val name: String,
         val groupTitle: String?,
-        val epgId: String?
+        val epgId: String?,
+        val streamKey: String? = null
     )
 
     fun liveGuideRows(playlistId: String, afterId: String, limit: Int): List<LiveGuideRow> = read {
         if (playlistId.isBlank() || limit <= 0) return@read emptyList()
         val out = ArrayList<LiveGuideRow>(limit)
         readableDatabase.rawQuery(
-            "SELECT id, name, group_title, epg_channel_id FROM channels " +
+            "SELECT id, name, group_title, epg_channel_id, stream_url FROM channels " +
                 "WHERE playlist_id=? AND bucket=? AND id > ? ORDER BY id LIMIT $limit",
             arrayOf(playlistId, LIVE, afterId)
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.getString(0) ?: continue
-                out.add(LiveGuideRow(id, cursor.getString(1).orEmpty(), cursor.getString(2), cursor.getString(3)))
+                out.add(
+                    LiveGuideRow(
+                        id,
+                        cursor.getString(1).orEmpty(),
+                        cursor.getString(2),
+                        cursor.getString(3),
+                        streamKey(cursor.getString(4))
+                    )
+                )
             }
         }
         out
@@ -3534,6 +3672,19 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         out
     }
 
+    fun epgChannelId(playlistId: String, channelId: String): String? = read {
+        if (playlistId.isBlank() || channelId.isBlank()) return@read null
+        runCatching {
+            readableDatabase.rawQuery(
+                "SELECT epg_channel_id FROM channels WHERE playlist_id=? AND bucket=? AND id=?",
+                arrayOf(playlistId, LIVE, channelId)
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                cursor.getString(0)?.takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
+    }
+
     fun liveEpgIdCount(playlistId: String): Int = read {
         if (playlistId.isBlank()) return@read 0
         runCatching {
@@ -3542,6 +3693,15 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 arrayOf(playlistId, LIVE)
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
         }.getOrDefault(0)
+    }
+
+    fun deleteEpgFetchedBefore(playlistId: String, at: Long) = write {
+        if (playlistId.isBlank()) return@write
+        writableDatabase.delete(
+            "epg_cache",
+            "playlist_id=? AND fetched_at < ?",
+            arrayOf(playlistId, at.toString())
+        )
     }
 
     fun writeGuideRows(
@@ -3576,13 +3736,33 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         if (playlistId.isBlank()) return 0L
         return runCatching {
             val lines = File(filesDir, GUIDE_STAMP_FILE).readLines()
-            if (lines.getOrNull(0) == playlistId) lines.getOrNull(1)?.trim()?.toLongOrNull() ?: 0L else 0L
+            if (lines.getOrNull(0) != playlistId) return@runCatching 0L
+            if (lines.getOrNull(2)?.trim() != GUIDE_STAMP_VERSION) return@runCatching 0L
+            lines.getOrNull(1)?.trim()?.toLongOrNull() ?: 0L
         }.getOrDefault(0L)
     }
 
     fun saveGuideStamp(playlistId: String, at: Long) {
         if (playlistId.isBlank()) return
-        runCatching { File(filesDir, GUIDE_STAMP_FILE).writeText("$playlistId\n$at") }.let { }
+        runCatching {
+            File(filesDir, GUIDE_STAMP_FILE).writeText("$playlistId\n$at\n$GUIDE_STAMP_VERSION")
+        }.let { }
+    }
+
+    fun guideEtag(playlistId: String): String? {
+        if (playlistId.isBlank()) return null
+        return runCatching {
+            val lines = File(filesDir, GUIDE_ETAG_FILE).readLines()
+            if (lines.getOrNull(0) != playlistId) return@runCatching null
+            lines.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    fun saveGuideEtag(playlistId: String, etag: String) {
+        if (playlistId.isBlank() || etag.isBlank()) return
+        runCatching {
+            File(filesDir, GUIDE_ETAG_FILE).writeText("$playlistId\n$etag")
+        }.let { }
     }
 
     fun patchLiveEpgChannelIds(playlistId: String, ids: Map<String, String>) = write {
@@ -4008,6 +4188,16 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         const val LIVE = "live"
         const val EPG_KEEP_MS = 36L * 3_600_000L
         private const val GUIDE_STAMP_FILE = "guide-xmltv.stamp"
+        private const val GUIDE_ETAG_FILE = "guide-xmltv.etag"
+        private const val GUIDE_STAMP_VERSION = "9"
+
+        private fun streamKey(url: String?): String? {
+            if (url.isNullOrBlank()) return null
+            val last = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
+            val stem = last.substringBefore('.')
+            if (stem.length !in 3..12 || stem.any { !it.isDigit() }) return null
+            return stem
+        }
         const val VOD = "vod"
         private val favoriteNames = arrayOf("favorites", "favourites", "_favorites", "_favourites")
         const val SERIES = "series"

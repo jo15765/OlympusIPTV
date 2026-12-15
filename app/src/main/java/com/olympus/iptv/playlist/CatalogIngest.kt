@@ -1,11 +1,13 @@
 package com.olympus.iptv.playlist
 
 import com.olympus.iptv.OlympusIptvApp
+import com.olympus.iptv.data.Category
 import com.olympus.iptv.data.Channel
 import com.olympus.iptv.data.PlaylistType
 import com.olympus.iptv.data.SavedPlaylist
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel as BatchChannel
@@ -46,12 +48,17 @@ object CatalogIngest {
         val running = app.catalogRefresh
         val ready = app.catalogLiveReady
         if (running?.isActive == true && ready != null && !ready.isCompleted) return ready
+        if (!app.beginCatalogPull()) {
+            val current = app.catalogLiveReady
+            if (current != null && !current.isCompleted) return current
+            return CompletableDeferred(false)
+        }
         progress.live = 0
         progress.movies = 0
         progress.shows = 0
         val liveReady = CompletableDeferred<Boolean>()
         app.catalogLiveReady = liveReady
-        app.catalogRefresh = app.appScope.launch {
+        val job = app.appScope.launch(start = CoroutineStart.LAZY) {
             try {
                 ingest(app, playlist, liveReady)
             } catch (cancelled: CancellationException) {
@@ -60,8 +67,12 @@ object CatalogIngest {
             } catch (error: Throwable) {
                 report("Catalog ingest stopped: ${error.message ?: error.javaClass.simpleName}", error)
                 if (!liveReady.isCompleted) liveReady.complete(false)
+            } finally {
+                app.endCatalogPull(coroutineContext[kotlinx.coroutines.Job]!!)
             }
         }
+        app.holdCatalogPull(job)
+        job.start()
         return liveReady
     }
 
@@ -71,6 +82,7 @@ object CatalogIngest {
         liveReady: CompletableDeferred<Boolean>
     ) {
         val db = app.catalogDb
+        repairReplacedChannels(app, db, playlist.id)
         val lowRam = com.olympus.iptv.ui.DeviceForm.isLowRam(app)
         db.beginBulkSearch()
         var reached = false
@@ -89,6 +101,7 @@ object CatalogIngest {
                 store(db, scoped.id, CatalogDb.LIVE, fresh.liveChannels, true, db.knownChannelIds(scoped.id, CatalogDb.LIVE), liveHashes)
                 CatalogCache(app).writeHashes(scoped.id, CatalogDb.LIVE, liveHashes)
                 db.insertMissing(scoped.id, CatalogDb.LIVE, fresh.liveCategories, emptyList())
+                if (fresh.liveChannels.isNotEmpty()) db.dropUnusedCategories(scoped.id, CatalogDb.LIVE)
                 reached = true
                 liveReady.complete(true)
                 if (scoped.includeVod) {
@@ -96,6 +109,7 @@ object CatalogIngest {
                     store(db, scoped.id, CatalogDb.VOD, fresh.vodChannels, true, db.knownChannelIds(scoped.id, CatalogDb.VOD), vodHashes)
                     CatalogCache(app).writeHashes(scoped.id, CatalogDb.VOD, vodHashes)
                     db.insertMissing(scoped.id, CatalogDb.VOD, fresh.vodCategories, emptyList())
+                    if (fresh.vodChannels.isNotEmpty()) db.dropUnusedCategories(scoped.id, CatalogDb.VOD)
                 }
                 return
             }
@@ -113,9 +127,17 @@ object CatalogIngest {
                 }
             } else {
                 coroutineScope {
-                    val liveJob = async { pullLive(app, db, scoped) }
-                    val showJob = if (scoped.includeVod) async { pullShows(app, db, scoped) } else null
-                    val movieJob = if (scoped.includeVod) async { pullMovies(app, db, scoped) } else null
+                    val liveJob = async(CatalogLanes.dispatcher(CatalogKind.LIVE)) { pullLive(app, db, scoped) }
+                    val showJob = if (scoped.includeVod) {
+                        async(CatalogLanes.dispatcher(CatalogKind.SHOWS)) { pullShows(app, db, scoped) }
+                    } else {
+                        null
+                    }
+                    val movieJob = if (scoped.includeVod) {
+                        async(CatalogLanes.dispatcher(CatalogKind.MOVIES)) { pullMovies(app, db, scoped) }
+                    } else {
+                        null
+                    }
                     val live = liveJob.await()
                     reached = live || reached
                     if (!liveReady.isCompleted) liveReady.complete(live)
@@ -156,28 +178,52 @@ object CatalogIngest {
         }
     }
 
-    private suspend fun pullCloudSync(app: OlympusIptvApp, playlist: SavedPlaylist, bucket: String): Boolean {
+    enum class CloudSyncState { UNCHANGED, UPDATED, UNAVAILABLE }
+
+    class CloudSync(
+        val state: CloudSyncState,
+        val added: Int = 0,
+        val categories: List<Category> = emptyList()
+    )
+
+    suspend fun syncBucket(app: OlympusIptvApp, playlist: SavedPlaylist, bucket: String): CloudSync =
+        pullCloudSync(app, playlist, bucket)
+
+    private suspend fun pullCloudSync(app: OlympusIptvApp, playlist: SavedPlaylist, bucket: String): CloudSync {
         val email = app.playlistStore.session.first()?.email?.trim().orEmpty()
         if (email.isBlank()) {
             report("Cloud $bucket catalog skipped: no signed-in email")
-            return false
+            return CloudSync(CloudSyncState.UNAVAILABLE)
         }
         val deviceId = app.playlistStore.deviceId()
         val client = LineupClient(app)
+        val db = app.catalogDb
+        val known = db.knownChannelIds(playlist.id, bucket)
+        val stampPrefs = app.getSharedPreferences("olympus_cloud_stamps", android.content.Context.MODE_PRIVATE)
+        val stampKey = "${playlist.id}:$bucket"
+        val lastStamp = stampPrefs.getLong(stampKey, 0L)
+        val savedEtag = if (known.isNotEmpty()) stampPrefs.getString("$stampKey:etag", null) else null
+        val since = if (bucket == CatalogDb.LIVE || known.isEmpty()) 0L else lastStamp
         val fetched = runCatching {
             withContext(Dispatchers.IO) {
-                client.fetchCloudCatalog(email, deviceId, bucket)
+                client.fetchCloudCatalog(email, deviceId, bucket, since, savedEtag)
             }
         }
         val cloud = fetched.getOrElse { error ->
             report("Cloud $bucket catalog request failed: ${error.message ?: error.javaClass.simpleName}", error)
-            return false
+            return CloudSync(CloudSyncState.UNAVAILABLE)
         }
         if (cloud == null) {
             report("Cloud $bucket catalog request returned nothing")
-            return false
+            return CloudSync(CloudSyncState.UNAVAILABLE)
+        }
+        rememberCloudValidators(stampPrefs, stampKey, cloud)
+        if (cloud.unchanged) {
+            if (known.isEmpty()) return CloudSync(CloudSyncState.UNAVAILABLE)
+            return CloudSync(CloudSyncState.UNCHANGED)
         }
         if (cloud.channels.isEmpty() && cloud.categories.isEmpty()) {
+            if (cloud.delta) return CloudSync(CloudSyncState.UNCHANGED)
             if (bucket == CatalogDb.LIVE) {
                 runCatching {
                     withContext(Dispatchers.IO) {
@@ -186,149 +232,112 @@ object CatalogIngest {
                 }.let { }
             }
             report("Cloud $bucket catalog is empty, so the app is loading channels from the provider instead")
-            return false
+            return CloudSync(CloudSyncState.UNAVAILABLE)
         }
-        val db = app.catalogDb
-        val known = db.knownChannelIds(playlist.id, bucket)
-        val stampPrefs = app.getSharedPreferences("olympus_cloud_stamps", android.content.Context.MODE_PRIVATE)
-        val stampKey = "${playlist.id}:$bucket"
-        val lastStamp = stampPrefs.getLong(stampKey, 0L)
-        if (cloud.stamp > 0L && cloud.stamp == lastStamp && known.isNotEmpty()) {
-            return true
-        }
+        if (bucket == CatalogDb.LIVE) applyCloudGuideIds(db, playlist.id, cloud.channels, stampPrefs)
         val cache = CatalogCache(app)
         val hashes = cache.readHashes(playlist.id, bucket).toMutableMap()
-        db.insertMissing(playlist.id, bucket, cloud.categories, emptyList())
-        store(db, playlist.id, bucket, cloud.channels, bucket != CatalogDb.SERIES, known, hashes)
-        if (bucket == CatalogDb.LIVE && cloud.channels.size >= 100) {
+        val inserted = db.insertMissing(playlist.id, bucket, cloud.categories, emptyList())
+        val added = store(db, playlist.id, bucket, cloud.channels, bucket != CatalogDb.SERIES, known, hashes)
+        if (!cloud.delta && cloud.channels.isNotEmpty()) db.dropUnusedCategories(playlist.id, bucket)
+        if (!cloud.delta && bucket == CatalogDb.LIVE && cloud.channels.size >= 100) {
             db.pruneMissingLiveChannels(playlist.id, cloud.channels.mapTo(HashSet(cloud.channels.size)) { it.id })
         }
         cache.writeHashes(playlist.id, bucket, hashes)
-        if (bucket == CatalogDb.LIVE) {
-            val epgIds = HashMap<String, String>()
-            for (channel in cloud.channels) {
-                val epgId = channel.epgChannelId?.trim().orEmpty()
-                if (epgId.isNotEmpty()) epgIds[channel.id] = epgId
-            }
-            val idsKey = "${playlist.id}:epgIds"
-            val idsMark = epgIds.hashCode()
-            if (epgIds.isNotEmpty() && stampPrefs.getInt(idsKey, 0) != idsMark) {
-                db.patchLiveEpgChannelIds(playlist.id, epgIds)
-                stampPrefs.edit().putInt(idsKey, idsMark).apply()
-                com.olympus.iptv.AppLog.info("Catalog", "Cloud live catalog carried ${epgIds.size} guide ids")
-            }
-        }
-        if (cloud.stamp > 0L) {
-            stampPrefs.edit().putLong(stampKey, cloud.stamp).apply()
-        }
-        return true
+        return CloudSync(CloudSyncState.UPDATED, added, inserted.categories)
     }
 
-    private suspend fun pullLive(app: OlympusIptvApp, db: CatalogDb, playlist: SavedPlaylist): Boolean {
-        if (pullCloudSync(app, playlist, CatalogDb.LIVE)) {
+    private fun rememberCloudValidators(
+        prefs: android.content.SharedPreferences,
+        stampKey: String,
+        cloud: LineupClient.CloudCatalogResponse
+    ) {
+        if (cloud.unchanged) return
+        val editor = prefs.edit()
+        var changed = false
+        if (cloud.stamp > 0L) {
+            editor.putLong(stampKey, cloud.stamp)
+            changed = true
+        }
+        if (!cloud.etag.isNullOrBlank()) {
+            editor.putString("$stampKey:etag", cloud.etag)
+            changed = true
+        }
+        if (changed) editor.apply()
+    }
+
+    private fun applyCloudGuideIds(
+        db: CatalogDb,
+        playlistId: String,
+        channels: List<Channel>,
+        stampPrefs: android.content.SharedPreferences
+    ) {
+        if (channels.isEmpty()) return
+        val epgIds = HashMap<String, String>()
+        for (channel in channels) {
+            val epgId = channel.epgChannelId?.trim().orEmpty()
+            if (epgId.isEmpty() || com.olympus.iptv.data.NameStrip.isDummyEpgId(epgId)) continue
+            epgIds[channel.id] = epgId
+        }
+        if (epgIds.isEmpty()) return
+        val idsKey = "$playlistId:epgIds"
+        val idsMark = epgIds.hashCode()
+        if (stampPrefs.getInt(idsKey, 0) == idsMark) return
+        db.patchLiveEpgChannelIds(playlistId, epgIds)
+        stampPrefs.edit().putInt(idsKey, idsMark).apply()
+        com.olympus.iptv.AppLog.info("Catalog", "Cloud live catalog carried ${epgIds.size} guide ids")
+    }
+
+    fun repairSavedStreams(app: OlympusIptvApp, playlistId: String) {
+        repairReplacedChannels(app, app.catalogDb, playlistId)
+    }
+
+    private fun repairReplacedChannels(app: OlympusIptvApp, db: CatalogDb, playlistId: String) {
+        val prefs = app.getSharedPreferences("olympus_cloud_stamps", android.content.Context.MODE_PRIVATE)
+        val key = "$playlistId:streamRepair"
+        if (prefs.getInt(key, 0) == 4) return
+        val repaired = db.repairReplacedLiveChannels(playlistId)
+        prefs.edit().putInt(key, 4).apply()
+        com.olympus.iptv.AppLog.info("Catalog", "Repaired $repaired channel addresses from the current ids")
+    }
+
+    private suspend fun pullLive(
+        app: OlympusIptvApp,
+        db: CatalogDb,
+        playlist: SavedPlaylist
+    ): Boolean {
+        if (pullCloudSync(app, playlist, CatalogDb.LIVE).state != CloudSyncState.UNAVAILABLE) {
             progress.live = 100
             return true
         }
-        val known = db.knownChannelIds(playlist.id, CatalogDb.LIVE)
-        val cache = CatalogCache(app)
-        val hashes = cache.readHashes(playlist.id, CatalogDb.LIVE).toMutableMap()
-        val loaded = runCatching {
-            pipeBatches(
-                write = { batch -> store(db, playlist.id, CatalogDb.LIVE, batch, true, known, hashes) }
-            ) { send ->
-                loader.loadLive(playlist, onPercent = { progress.live = it.coerceIn(0, 99) }) { batch -> send(batch) }
-            }
-        }.getOrElse { error ->
-            if (hashes.isNotEmpty()) runCatching { cache.writeHashes(playlist.id, CatalogDb.LIVE, hashes) }.let { }
-            report("Live channels did not load from the provider: ${error.message ?: error.javaClass.simpleName}", error)
-            return false
-        }
-        if (loaded.liveChannels.isEmpty()) {
-            report("Provider returned 0 live channels for ${playlist.xtreamHost ?: playlist.m3uUrl ?: playlist.name}")
-        }
-        progress.live = 100
-        db.insertMissing(playlist.id, CatalogDb.LIVE, loaded.liveCategories, emptyList())
-        store(db, playlist.id, CatalogDb.LIVE, loaded.liveChannels, true, known, hashes)
-        cache.writeHashes(playlist.id, CatalogDb.LIVE, hashes)
-        return true
+        report("Cloud live catalog was not ready; kept the saved channels")
+        return false
     }
 
-    private suspend fun pullShows(app: OlympusIptvApp, db: CatalogDb, playlist: SavedPlaylist): Boolean {
-        if (pullCloudSync(app, playlist, CatalogDb.SERIES)) {
-            progress.shows = 100
-            return true
-        }
-        val known = db.knownChannelIds(playlist.id, CatalogDb.SERIES)
-        val cache = CatalogCache(app)
-        val hashes = cache.readHashes(playlist.id, CatalogDb.SERIES).toMutableMap()
-        val loaded = runCatching {
-            pipeBatches(
-                write = { batch -> store(db, playlist.id, CatalogDb.SERIES, batch, false, known, hashes) }
-            ) { send ->
-                loader.loadShows(playlist, onPercent = { progress.shows = it.coerceIn(0, 99) }) { batch -> send(batch) }
-            }
-        }.getOrElse { error ->
-            if (hashes.isNotEmpty()) runCatching { cache.writeHashes(playlist.id, CatalogDb.SERIES, hashes) }.let { }
-            report("Shows did not load: ${error.message ?: error.javaClass.simpleName}", error)
-            return false
-        }
-        progress.shows = 100
-        if (loaded.seriesLoadFailed) {
-            report("Shows did not load: ${loaded.seriesLoadError ?: "provider request failed"}")
-            return false
-        }
-        db.insertMissing(playlist.id, CatalogDb.SERIES, loaded.seriesCategories.orEmpty(), emptyList())
-        store(db, playlist.id, CatalogDb.SERIES, loaded.seriesChannels.orEmpty(), false, known, hashes)
-        cache.writeHashes(playlist.id, CatalogDb.SERIES, hashes)
-        return true
-    }
-
-    private suspend fun pullMovies(app: OlympusIptvApp, db: CatalogDb, playlist: SavedPlaylist): Boolean {
-        if (pullCloudSync(app, playlist, CatalogDb.VOD)) {
+    private suspend fun pullMovies(
+        app: OlympusIptvApp,
+        db: CatalogDb,
+        playlist: SavedPlaylist,
+    ): Boolean {
+        if (pullCloudSync(app, playlist, CatalogDb.VOD).state != CloudSyncState.UNAVAILABLE) {
             progress.movies = 100
             return true
         }
-        val known = db.knownChannelIds(playlist.id, CatalogDb.VOD)
-        val cache = CatalogCache(app)
-        val hashes = cache.readHashes(playlist.id, CatalogDb.VOD).toMutableMap()
-        var loaded = runCatching {
-            pipeBatches(
-                write = { batch -> store(db, playlist.id, CatalogDb.VOD, batch, true, known, hashes) }
-            ) { send ->
-                CountryIndex.annotate(
-                    loader.loadMovies(playlist, onPercent = { progress.movies = it.coerceIn(0, 99) }) { batch ->
-                        send(batch)
-                    }
-                )
-            }
-        }.getOrNull()
-        if (loaded != null && loaded.vodLoadFailed && loaded.vodChannels.isEmpty()) {
-            loaded = runCatching {
-                pipeBatches(
-                    write = { batch -> store(db, playlist.id, CatalogDb.VOD, batch, true, known, hashes) }
-                ) { send ->
-                    CountryIndex.annotate(
-                        loader.loadMovies(playlist, onPercent = { progress.movies = it.coerceIn(0, 99) }) { batch ->
-                            send(batch)
-                        }
-                    )
-                }
-            }.getOrNull()
+        report("Cloud movie catalog was not ready; kept the saved movies")
+        return false
+    }
+
+    private suspend fun pullShows(
+        app: OlympusIptvApp,
+        db: CatalogDb,
+        playlist: SavedPlaylist,
+    ): Boolean {
+        if (pullCloudSync(app, playlist, CatalogDb.SERIES).state != CloudSyncState.UNAVAILABLE) {
+            progress.shows = 100
+            return true
         }
-        if (loaded == null) {
-            if (hashes.isNotEmpty()) runCatching { cache.writeHashes(playlist.id, CatalogDb.VOD, hashes) }.let { }
-            report("Movies did not load from the provider")
-            return false
-        }
-        if (loaded.vodLoadFailed) {
-            report("Movies did not load: ${loaded.vodLoadError ?: "provider request failed"}")
-            return false
-        }
-        progress.movies = 100
-        db.insertMissing(playlist.id, CatalogDb.VOD, loaded.vodCategories, emptyList())
-        store(db, playlist.id, CatalogDb.VOD, loaded.vodChannels, true, known, hashes)
-        cache.writeHashes(playlist.id, CatalogDb.VOD, hashes)
-        return true
+        report("Cloud shows catalog was not ready; kept the saved shows")
+        return false
     }
 
     private fun store(
@@ -339,8 +348,8 @@ object CatalogIngest {
         tag: Boolean,
         known: MutableSet<String>,
         hashes: MutableMap<String, Int>
-    ) {
-        if (channels.isEmpty()) return
+    ): Int {
+        if (channels.isEmpty()) return 0
         val changed = CatalogDelta.writes(hashes, channels, known)
         if (changed.isNotEmpty()) {
             val rows = if (tag) CountryIndex.tagChannels(changed) else changed
@@ -348,6 +357,7 @@ object CatalogIngest {
             for (channel in changed) known.add(channel.id)
         }
         for (channel in channels) hashes[channel.id] = CatalogDelta.rowHash(channel)
+        return changed.size
     }
 
     private suspend fun <T> pipeBatches(

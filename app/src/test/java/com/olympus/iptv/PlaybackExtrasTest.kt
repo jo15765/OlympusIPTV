@@ -35,6 +35,9 @@ class PlaybackExtrasTest {
         assertFalse(com.olympus.iptv.playlist.XmltvParser.keep(now - 5 * 3_600_000L, now - 3 * 3_600_000L, window.first, window.second))
         assertTrue(com.olympus.iptv.playlist.XmltvParser.keep(now, now + 3_600_000L, window.first, window.second))
         assertFalse(com.olympus.iptv.playlist.XmltvParser.keep(now + 49 * 3_600_000L, now + 50 * 3_600_000L, window.first, window.second))
+        assertEquals("Beat Bobby Flay", com.olympus.iptv.playlist.XmltvParser.episodeDetail("Beat Bobby Flay", "", ""))
+        assertEquals("S12E04 Beat Bobby Flay", com.olympus.iptv.playlist.XmltvParser.episodeDetail("Beat Bobby Flay", "S12E04", "11.3."))
+        assertEquals("S12E04", com.olympus.iptv.playlist.XmltvParser.episodeDetail("", "", "11.3."))
         assertEquals("account", com.olympus.iptv.ui.player.PlaybackTrace.advice(403, 0))
         assertEquals("backup", com.olympus.iptv.ui.player.PlaybackTrace.advice(502, 0))
     }

@@ -20,6 +20,8 @@ import com.google.gson.reflect.TypeToken
 import com.olympus.iptv.playlist.CatalogDb
 import com.olympus.iptv.portal.DashboardHost
 import com.olympus.iptv.playlist.EpgRepository
+import com.olympus.iptv.playlist.LineupClient
+import com.olympus.iptv.playlist.XmltvLoad
 import com.olympus.iptv.playlist.LoadedPlaylist
 import com.olympus.iptv.playlist.FreshPlayable
 import com.olympus.iptv.playlist.Watchmode
@@ -57,6 +59,23 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + appErrors)
     @Volatile var catalogRefresh: Job? = null
     @Volatile var catalogLiveReady: CompletableDeferred<Boolean>? = null
+    @Volatile var catalogPullHeld: Boolean = false
+    private val catalogGate = Any()
+
+    /** True when this call owns the single catalog pull. A second call waits outside. */
+    fun beginCatalogPull(): Boolean = synchronized(catalogGate) {
+        if (catalogPullHeld || catalogRefresh?.isActive == true) return false
+        catalogPullHeld = true
+        true
+    }
+
+    fun holdCatalogPull(job: Job) = synchronized(catalogGate) {
+        catalogRefresh = job
+    }
+
+    fun endCatalogPull(job: Job) = synchronized(catalogGate) {
+        if (catalogRefresh === job) catalogPullHeld = false
+    }
 
     @Volatile var autoResumeUsed = false
 
@@ -423,6 +442,11 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
         registerActivityLifecycleCallbacks(overscan)
         AppLog.install(this)
         playlistStore = PlaylistStore(this)
+        appScope.launch(Dispatchers.IO) {
+            val saved = runCatching { playlistStore.session.first() }.getOrNull() ?: return@launch
+            runCatching { com.olympus.iptv.playlist.CatalogIngest.repairSavedStreams(this@OlympusIptvApp, saved.id) }
+                .onFailure { AppLog.error("Catalog", "Channel address repair failed", it) }
+        }
         android.os.Looper.myQueue().addIdleHandler {
             warmAfterFirstFrame()
             false
@@ -460,7 +484,15 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
             override fun onActivityDestroyed(activity: android.app.Activity) = Unit
         })
-        epgRepository.attach(catalogDb, appScope)
+        epgRepository.attach(catalogDb, appScope) {
+            kotlinx.coroutines.withTimeoutOrNull(45_000L) { catalogLiveReady?.await() }
+        }
+        epgRepository.useCloudGuide { etag ->
+            val email = playlistStore.session.first()?.email?.trim().orEmpty()
+            val deviceId = playlistStore.deviceId()
+            if (email.isBlank() || deviceId.isBlank()) XmltvLoad()
+            else LineupClient(this).fetchCloudGuide(email, deviceId, etag)
+        }
         startCloudRealtimeSync()
         watchCloudLogin()
         appScope.launch {
