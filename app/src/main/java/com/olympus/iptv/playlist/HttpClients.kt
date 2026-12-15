@@ -70,10 +70,31 @@ object HttpClients {
     }
 
     fun warmStreamHosts(urls: List<String>) {
-        val hosts = urls.mapNotNull { url ->
-            runCatching { java.net.URI(url).host }.getOrNull()
-        }.filter { it.isNotBlank() }
-        warm(hosts)
+        val origins = urls.mapNotNull { raw ->
+            runCatching {
+                val uri = java.net.URI(raw)
+                val host = uri.host?.takeIf { it.isNotBlank() } ?: return@runCatching null
+                val scheme = uri.scheme?.lowercase()?.takeIf { it == "http" || it == "https" } ?: "http"
+                val port = if (uri.port > 0) ":${uri.port}" else ""
+                Triple(host, "$scheme://$host$port/", raw)
+            }.getOrNull()
+        }.distinctBy { it.second }.take(4)
+        if (origins.isEmpty()) return
+        Thread({
+            val probe = stream.newBuilder()
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .callTimeout(3, TimeUnit.SECONDS)
+                .build()
+            for ((host, rootUrl, _) in origins) {
+                runCatching { fastDns.lookup(host) }.let { }
+                runCatching {
+                    probe.newCall(Request.Builder().url(rootUrl).head().build()).execute().close()
+                }.let { }
+            }
+        }, "stream-warm").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY + 1
+        }.start()
     }
 
     fun evictConnections() {
@@ -116,8 +137,8 @@ object HttpClients {
             .callTimeout(0, TimeUnit.MILLISECONDS)
             .connectionPool(ConnectionPool(poolSize, 2, TimeUnit.MINUTES))
             .dispatcher(Dispatcher().apply {
-                maxRequests = 8
-                maxRequestsPerHost = 2
+                maxRequests = 12
+                maxRequestsPerHost = 4
             })
             .protocols(listOf(Protocol.HTTP_1_1))
             .retryOnConnectionFailure(true)

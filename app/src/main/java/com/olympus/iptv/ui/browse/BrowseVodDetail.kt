@@ -13,7 +13,7 @@ import kotlinx.coroutines.withContext
 import androidx.lifecycle.lifecycleScope
 
 internal fun BrowseActivity.glowFrom(url: String?) {
-    if (url.isNullOrBlank()) return
+    if (url.isNullOrBlank() || lowRamDevice) return
     val request = coil3.request.ImageRequest.Builder(this)
         .data(url)
         .size(com.olympus.iptv.ui.BackdropGlow.THUMB_W, com.olympus.iptv.ui.BackdropGlow.THUMB_H)

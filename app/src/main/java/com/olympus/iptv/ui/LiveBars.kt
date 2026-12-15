@@ -17,6 +17,11 @@ object LiveBars {
             return
         }
         group.visibility = View.VISIBLE
+        if (DeviceForm.isLowRam(group.context)) {
+            running?.forEach { (it as? ObjectAnimator)?.cancel() }
+            if (running != null) group.setTag(group.id, null)
+            return
+        }
         if (!running.isNullOrEmpty()) return
         val animators = ArrayList<ObjectAnimator>(group.childCount)
         for (index in 0 until group.childCount) {

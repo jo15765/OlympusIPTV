@@ -78,13 +78,21 @@ object NameStrip {
 
     private const val MARKS = ":|-–—[]()"
     private val spaces = Regex("\\s{2,}")
-    private val shown = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val statusCache = java.util.concurrent.ConcurrentHashMap<String, StreamStatus>()
+    private val CACHE_CAP = if (Runtime.getRuntime().maxMemory() <= 256L * 1024L * 1024L) 2_000 else 3_000
+    private val shown = object : LinkedHashMap<String, String>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > CACHE_CAP
+    }
+    private val statusCache = object : LinkedHashMap<String, StreamStatus>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, StreamStatus>?): Boolean = size > CACHE_CAP
+    }
+    private val cacheLock = Any()
     private var cachedPlan: Plan? = null
 
     fun clearCaches() {
-        shown.clear()
-        statusCache.clear()
+        synchronized(cacheLock) {
+            shown.clear()
+            statusCache.clear()
+        }
     }
 
     private data class Plan(
@@ -96,11 +104,11 @@ object NameStrip {
         val suffixWords: List<String>
     )
 
-    fun hasShown(name: String): Boolean = name.isBlank() || shown.containsKey(name)
+    fun hasShown(name: String): Boolean = name.isBlank() || synchronized(cacheLock) { shown.containsKey(name) }
 
     fun prepare(names: Collection<String>) {
         for (name in names) {
-            if (shown.containsKey(name)) continue
+            if (synchronized(cacheLock) { shown.containsKey(name) }) continue
             shown(name)
         }
     }
@@ -259,12 +267,11 @@ object NameStrip {
             if (epgChannelId.isNullOrBlank()) rawChannel else "$rawChannel\u0000$epgChannelId"
         } else null
         if (cacheKey != null) {
-            statusCache[cacheKey]?.let { return it }
+            synchronized(cacheLock) { statusCache[cacheKey] }?.let { return it }
         }
         val result = inspectUncached(rawChannel, groupTitle, epgChannelId, nowTitle, nowStartMs, nowEndMs)
         if (cacheKey != null) {
-            if (statusCache.size > 8_000) statusCache.clear()
-            statusCache[cacheKey] = result
+            synchronized(cacheLock) { statusCache[cacheKey] = result }
         }
         return result
     }
@@ -404,7 +411,7 @@ object NameStrip {
     fun shown(name: String, groupTitle: String? = null): String {
         if (name.isBlank()) return name
         val cacheKey = if (groupTitle.isNullOrBlank()) name else "$groupTitle\u0000$name"
-        shown[cacheKey]?.let { return it }
+        synchronized(cacheLock) { shown[cacheKey] }?.let { return it }
         val status = inspect(name, groupTitle)
         val base = if (status.isEventSlot && !status.airingEvent.isNullOrBlank()) {
             "${status.cleanChannel}: ${status.airingEvent}"
@@ -415,8 +422,7 @@ object NameStrip {
             .trim(' ', ':', '|', '-', '–', '—')
             .ifBlank { base.trim(' ', ':', '|', '-', '–', '—') }
             .ifBlank { name.trim(' ', ':', '|', '-', '–', '—') }
-        if (shown.size > 8_000) shown.clear()
-        shown[cacheKey] = clean
+        synchronized(cacheLock) { shown[cacheKey] = clean }
         return clean
     }
 

@@ -1660,7 +1660,7 @@ internal fun BrowseActivity.refreshGroupCounts() {
         val hiddenCountries = activeConfig.hiddenCountries.orEmpty().toSet()
         val includeInternational = activeConfig.includeInternational
         val now = System.currentTimeMillis()
-        val minuteBucket = if (bucket == CatalogDb.LIVE) now / 60_000L else 0L
+        val minuteBucket = if (bucket == CatalogDb.LIVE) now / 180_000L else 0L
         lifecycleScope.launch {
             val stamp = withContext(Dispatchers.IO) { app.catalogDb.libraryStamp(saved.id) }
             if (token != groupCountToken || isDestroyed) return@launch
@@ -1887,10 +1887,14 @@ internal fun BrowseActivity.fillCachedEpg(channels: List<Channel>, categoryId: S
         if (pending.isEmpty()) return
         lifecycleScope.launch(Dispatchers.IO) {
             val db = (application as OlympusIptvApp).catalogDb
+            val lookupIds = ArrayList<String>(pending.size)
+            for (channel in pending) lookupIds.add(channel.epgChannelId ?: channel.id)
+            val byKey = runCatching { db.readEpgForChannels(savedId, lookupIds) }.getOrDefault(emptyMap())
             val loaded = ArrayList<Pair<String, com.olympus.iptv.data.EpgNowNext>>(pending.size)
             for (channel in pending) {
-                val row = runCatching { db.readEpg(savedId, channel.epgChannelId ?: channel.id) }.getOrNull() ?: continue
-                loaded.add(channel.id to com.olympus.iptv.playlist.EpgUtils.nowNext(row.second))
+                val programs = byKey[channel.epgChannelId ?: channel.id] ?: continue
+                if (programs.isEmpty()) continue
+                loaded.add(channel.id to com.olympus.iptv.playlist.EpgUtils.nowNext(programs))
             }
             if (loaded.isEmpty()) return@launch
             withContext(Dispatchers.Main) {

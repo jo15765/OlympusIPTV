@@ -887,6 +887,43 @@ class PlayerActivity : AppCompatActivity() {
         playJob = lifecycleScope.launch {
             try {
             val savedId = playlistId
+            val fastLive = !isVod && seed.streamUrl.isNotBlank()
+            var earlyExo: ExoPlayer? = null
+            if (fastLive) {
+                val warmed = takeGuideWarm(seed.id) ?: takeSpare(seed.id)
+                current = seed
+                applyChannelDelay(seed)
+                if (warmed != null) {
+                    val previous = player
+                    player = warmed
+                    MobileBitrateCap.apply(this@PlayerActivity, warmed)
+                    warmed.addListener(trackListener)
+                    watchPlaybackEvents(warmed)
+                    binding.playerView.player = warmed
+                    warmed.playWhenReady = true
+                    syncConnectingFromPlayer(warmed)
+                    StreamSessions.set(seed.id, seed.name, "Playing")
+                    binding.playerView.post { syncConnectingFromPlayer(warmed) }
+                    if (previous != null && previous !== warmed) recycle(previous)
+                    holdRadioSurface()
+                    earlyExo = warmed
+                } else {
+                    val exo = player ?: return@launch
+                    watchPlaybackEvents(exo)
+                    exo.setMediaItem(mediaItem(seed), true)
+                    exo.prepare()
+                    applyNightMode(exo)
+                    exo.playWhenReady = true
+                    holdRadioSurface()
+                    StreamSessions.set(seed.id, seed.name, "Playing")
+                    binding.playerView.post { syncConnectingFromPlayer(exo) }
+                    binding.playerView.postDelayed({
+                        val active = player
+                        if (active === exo) syncConnectingFromPlayer(exo)
+                    }, 800L)
+                    earlyExo = exo
+                }
+            }
             if (!savedId.isNullOrBlank()) ensureFilters(savedId)
             val loaded = hydrate(seed)
             if (loaded.streamUrl.isBlank()) {
@@ -952,47 +989,48 @@ class PlayerActivity : AppCompatActivity() {
             if (channel.kind != ContentKind.LIVE || !channel.seriesId.isNullOrBlank()) {
                 enrichTmdb(channel, alias)
             }
-            val resumeAt = startAt ?: resumePosition(channel)
-            val playAt = if (
-                startAt == null &&
-                shouldAutoSkip(channel) &&
-                resumeAt < EpisodeSequence.INTRO_MS
-            ) {
-                EpisodeSequence.INTRO_MS
-            } else {
-                resumeAt
-            }
-            val warmed = takeGuideWarm(channel.id) ?: takeSpare(channel.id)
-            if (warmed != null) {
-                val previous = player
-                player = warmed
-                MobileBitrateCap.apply(this@PlayerActivity, warmed)
-                warmed.addListener(trackListener)
-                watchPlaybackEvents(warmed)
-                binding.playerView.player = warmed
-                if (playAt > 0L) warmed.seekTo(playAt)
-                warmed.playWhenReady = true
-                syncConnectingFromPlayer(warmed)
-                StreamSessions.set(channel.id, channel.name, "Playing")
-                binding.playerView.post { syncConnectingFromPlayer(warmed) }
-                if (previous != null && previous !== warmed) recycle(previous)
-                holdRadioSurface()
-            } else {
-                val exo = player ?: return@launch
-                watchPlaybackEvents(exo)
-                exo.stop()
-                exo.setMediaItem(mediaItem(channel))
-                if (playAt > 0L) exo.seekTo(playAt)
-                exo.prepare()
-                applyNightMode(exo)
-                exo.playWhenReady = true
-                holdRadioSurface()
-                StreamSessions.set(channel.id, channel.name, "Playing")
-                binding.playerView.post { syncConnectingFromPlayer(exo) }
-                binding.playerView.postDelayed({
-                    val active = player
-                    if (active === exo) syncConnectingFromPlayer(exo)
-                }, 800L)
+            if (earlyExo == null) {
+                val resumeAt = startAt ?: resumePosition(channel)
+                val playAt = if (
+                    startAt == null &&
+                    shouldAutoSkip(channel) &&
+                    resumeAt < EpisodeSequence.INTRO_MS
+                ) {
+                    EpisodeSequence.INTRO_MS
+                } else {
+                    resumeAt
+                }
+                val warmed = takeGuideWarm(channel.id) ?: takeSpare(channel.id)
+                if (warmed != null) {
+                    val previous = player
+                    player = warmed
+                    MobileBitrateCap.apply(this@PlayerActivity, warmed)
+                    warmed.addListener(trackListener)
+                    watchPlaybackEvents(warmed)
+                    binding.playerView.player = warmed
+                    if (playAt > 0L) warmed.seekTo(playAt)
+                    warmed.playWhenReady = true
+                    syncConnectingFromPlayer(warmed)
+                    StreamSessions.set(channel.id, channel.name, "Playing")
+                    binding.playerView.post { syncConnectingFromPlayer(warmed) }
+                    if (previous != null && previous !== warmed) recycle(previous)
+                    holdRadioSurface()
+                } else {
+                    val exo = player ?: return@launch
+                    watchPlaybackEvents(exo)
+                    exo.setMediaItem(mediaItem(channel), true)
+                    if (playAt > 0L) exo.seekTo(playAt)
+                    exo.prepare()
+                    applyNightMode(exo)
+                    exo.playWhenReady = true
+                    holdRadioSurface()
+                    StreamSessions.set(channel.id, channel.name, "Playing")
+                    binding.playerView.post { syncConnectingFromPlayer(exo) }
+                    binding.playerView.postDelayed({
+                        val active = player
+                        if (active === exo) syncConnectingFromPlayer(exo)
+                    }, 800L)
+                }
             }
             configureSeekPane(channel)
             syncMultiView(channel)

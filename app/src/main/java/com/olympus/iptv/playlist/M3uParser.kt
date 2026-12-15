@@ -3,6 +3,8 @@ package com.olympus.iptv.playlist
 import com.olympus.iptv.data.Category
 import com.olympus.iptv.data.Channel
 import com.olympus.iptv.data.ContentKind
+import java.io.BufferedReader
+import java.io.StringReader
 import java.util.UUID
 
 data class M3uPlaylist(
@@ -12,39 +14,41 @@ data class M3uPlaylist(
 )
 
 object M3uParser {
-    private val attrRegex = Regex("""([\w-]+)="([^"]*)"""")
+    fun parse(content: String): M3uPlaylist =
+        parse(BufferedReader(StringReader(content)))
 
-    fun parse(content: String): M3uPlaylist {
-        val lines = content.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-
+    fun parse(reader: BufferedReader): M3uPlaylist {
         var epgUrl: String? = null
         val channels = mutableListOf<Channel>()
         var pendingInfo: ExtInf? = null
         var userAgent: String? = null
         var referer: String? = null
 
-        for (line in lines) {
+        while (true) {
+            val raw = reader.readLine() ?: break
+            val line = raw.trim()
+            if (line.isEmpty()) continue
             when {
                 line.startsWith("#EXTVLCOPT", ignoreCase = true) -> {
-                    val body = line.substringAfter(':').trim()
-                    val eq = body.indexOf('=')
-                    if (eq > 0) {
-                        val key = body.substring(0, eq).trim().lowercase()
-                        val value = body.substring(eq + 1).trim()
-                        when (key) {
-                            "http-user-agent" -> userAgent = value.ifBlank { null }
-                            "http-referrer", "http-referer" -> referer = value.ifBlank { null }
+                    val colon = line.indexOf(':')
+                    if (colon >= 0) {
+                        val body = line.substring(colon + 1).trim()
+                        val eq = body.indexOf('=')
+                        if (eq > 0) {
+                            val key = body.substring(0, eq).trim()
+                            val value = body.substring(eq + 1).trim()
+                            if (key.equals("http-user-agent", ignoreCase = true)) {
+                                userAgent = value.ifBlank { null }
+                            } else if (key.equals("http-referrer", ignoreCase = true) ||
+                                key.equals("http-referer", ignoreCase = true)
+                            ) {
+                                referer = value.ifBlank { null }
+                            }
                         }
                     }
                 }
                 line.startsWith("#EXTM3U", ignoreCase = true) -> {
-                    val attrs = attrRegex.findAll(line)
-                        .associate { it.groupValues[1].lowercase() to it.groupValues[2] }
-                    epgUrl = attrs["url-tvg"]
-                        ?: attrs["x-tvg-url"]
-                        ?: attrs["tvg-url"]
+                    epgUrl = scanHeaderEpgUrl(line)
                 }
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
                     pendingInfo = parseExtInf(line)
@@ -77,32 +81,93 @@ object M3uParser {
             }
         }
 
-        val categories = channels
-            .mapNotNull { it.groupTitle }
-            .distinct()
+        val categorySet = LinkedHashSet<String>()
+        for (channel in channels) {
+            channel.groupTitle?.let { categorySet.add(it) }
+        }
+        val categories = categorySet
             .sorted()
             .map { Category(id = it, name = it, kind = ContentKind.LIVE) }
 
         return M3uPlaylist(channels = channels, categories = categories, epgUrl = epgUrl)
     }
 
+    private fun scanHeaderEpgUrl(line: String): String? {
+        var urlTvg: String? = null
+        var xTvgUrl: String? = null
+        var tvgUrl: String? = null
+        scanAttributes(line, line.length) { key, value ->
+            when {
+                key.equals("url-tvg", ignoreCase = true) -> urlTvg = value
+                key.equals("x-tvg-url", ignoreCase = true) -> xTvgUrl = value
+                key.equals("tvg-url", ignoreCase = true) -> tvgUrl = value
+            }
+        }
+        return urlTvg ?: xTvgUrl ?: tvgUrl
+    }
+
     private fun parseExtInf(line: String): ExtInf {
         val comma = line.lastIndexOf(',')
         val name = if (comma >= 0) line.substring(comma + 1).trim() else "Channel"
-        val attrPart = if (comma >= 0) line.substring(0, comma) else line
-        val attrs = attrRegex.findAll(attrPart).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
-        val days = attrs["catchup-days"]?.toIntOrNull()
-            ?: attrs["timeshift"]?.toIntOrNull()
+        val attrEnd = if (comma >= 0) comma else line.length
+        var tvgId: String? = null
+        var logo: String? = null
+        var groupTitle: String? = null
+        var catchupType: String? = null
+        var catchupSource: String? = null
+        var catchupDaysAttr: String? = null
+        var timeshiftAttr: String? = null
+        scanAttributes(line, attrEnd) { key, value ->
+            when {
+                key.equals("tvg-id", ignoreCase = true) -> tvgId = value
+                key.equals("tvg-logo", ignoreCase = true) -> logo = value
+                key.equals("group-title", ignoreCase = true) -> groupTitle = value
+                key.equals("catchup", ignoreCase = true) -> catchupType = value.takeIf { it.isNotBlank() }
+                key.equals("catchup-source", ignoreCase = true) -> catchupSource = value.takeIf { it.isNotBlank() }
+                key.equals("catchup-days", ignoreCase = true) -> catchupDaysAttr = value
+                key.equals("timeshift", ignoreCase = true) -> timeshiftAttr = value
+            }
+        }
+        val days = catchupDaysAttr?.toIntOrNull() ?: timeshiftAttr?.toIntOrNull()
         return ExtInf(
             name = name,
-            tvgId = attrs["tvg-id"],
-            logo = attrs["tvg-logo"],
-            groupTitle = attrs["group-title"],
-            catchupType = attrs["catchup"]?.takeIf { it.isNotBlank() },
-            catchupSource = attrs["catchup-source"]?.takeIf { it.isNotBlank() },
+            tvgId = tvgId,
+            logo = logo,
+            groupTitle = groupTitle,
+            catchupType = catchupType,
+            catchupSource = catchupSource,
             catchupDays = days
         )
     }
+
+    private inline fun scanAttributes(
+        line: String,
+        end: Int,
+        onAttr: (key: String, value: String) -> Unit
+    ) {
+        var i = 0
+        while (i < end) {
+            val eq = line.indexOf('=', i)
+            if (eq <= 0 || eq + 1 >= end) break
+            if (line[eq + 1] != '"') {
+                i = eq + 1
+                continue
+            }
+            var keyStart = eq - 1
+            while (keyStart >= 0 && isAttrKeyChar(line[keyStart])) keyStart--
+            keyStart++
+            val valStart = eq + 2
+            val valEnd = line.indexOf('"', valStart)
+            if (valEnd < 0 || valEnd >= end) break
+            if (keyStart < eq) {
+                onAttr(line.substring(keyStart, eq), line.substring(valStart, valEnd))
+            }
+            i = valEnd + 1
+        }
+    }
+
+    private fun isAttrKeyChar(ch: Char): Boolean =
+        ch.isLetterOrDigit() || ch == '_' || ch == '-'
 
     private data class ExtInf(
         val name: String,

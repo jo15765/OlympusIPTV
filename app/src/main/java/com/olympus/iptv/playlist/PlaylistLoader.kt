@@ -166,9 +166,7 @@ class PlaylistLoader(
     }
 
     private fun loadM3u(playlist: SavedPlaylist): LoadedPlaylist {
-        val parsed = M3uParser.parse(
-            fetchText(resolveM3uUrl(playlist), playlist.username, playlist.password)
-        )
+        val parsed = fetchM3u(resolveM3uUrl(playlist), playlist.username, playlist.password)
         val home = playlist.homeCountry?.takeIf { it.isNotBlank() } ?: "us"
         val localOnly = playlist.includeInternational != true
         val liveChannels = parsed.channels.filter { !isVodGroup(it.groupTitle) }.filter { channel ->
@@ -242,6 +240,19 @@ class PlaylistLoader(
             normalized.contains("movie") ||
             normalized.contains("series") ||
             normalized.contains("film")
+    }
+
+    private fun fetchM3u(url: String, username: String? = null, password: String? = null): M3uPlaylist {
+        val builder = Request.Builder().url(url).get()
+        if (!username.isNullOrBlank() && !password.isNullOrBlank()) {
+            builder.header("Authorization", Credentials.basic(username, password))
+        }
+        http.newCall(builder.build()).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("HTTP ${response.code}")
+            }
+            return response.body.charStream().buffered().use { M3uParser.parse(it) }
+        }
     }
 
     private fun fetchText(url: String, username: String? = null, password: String? = null): String {

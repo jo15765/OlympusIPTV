@@ -60,13 +60,40 @@ class ChannelAdapter(
 
     private val items = mutableListOf<Channel>()
     private val indexById = HashMap<String, Int>()
+    private var stableIds = LongArray(0)
     private val submitGeneration = AtomicInteger()
     private var accentTint: android.content.res.ColorStateList? = null
     private var mutedTint: android.content.res.ColorStateList? = null
+    private var cachedAccentColor: Int? = null
+    private var cachedPrimaryColor: Int? = null
+    private var cachedSecondaryColor: Int? = null
+    private var cachedTouchPrimary: Boolean? = null
+
+    private fun isTouch(context: Context): Boolean =
+        cachedTouchPrimary ?: DeviceForm.isTouchPrimary(context).also { cachedTouchPrimary = it }
+
+    private fun accentColor(context: Context): Int =
+        cachedAccentColor ?: context.getColor(R.color.accent).also { cachedAccentColor = it }
+
+    private fun primaryColor(context: Context): Int =
+        cachedPrimaryColor ?: context.getColor(R.color.text_primary).also { cachedPrimaryColor = it }
+
+    private fun secondaryColor(context: Context): Int =
+        cachedSecondaryColor ?: context.getColor(R.color.text_secondary).also { cachedSecondaryColor = it }
 
     private fun rebuildIndex() {
         indexById.clear()
-        for (i in items.indices) indexById.putIfAbsent(items[i].id, i)
+        val ids = LongArray(items.size)
+        val seen = HashMap<String, Int>(items.size)
+        val poster = posterMode
+        for (i in items.indices) {
+            val id = items[i].id
+            indexById.putIfAbsent(id, i)
+            val copies = seen[id] ?: 0
+            seen[id] = copies + 1
+            ids[i] = occurrenceRowId(id, copies, poster)
+        }
+        stableIds = ids
     }
 
     init {
@@ -89,6 +116,7 @@ class ChannelAdapter(
         set(value) {
             if (field == value) return
             field = value
+            rebuildIndex()
             notifyDataSetChanged()
         }
     var plainRows = false
@@ -179,7 +207,7 @@ class ChannelAdapter(
         if (more.isEmpty()) return
         val start = items.size
         items.addAll(more)
-        for (i in start until items.size) indexById.putIfAbsent(items[i].id, i)
+        rebuildIndex()
         notifyItemRangeInserted(start, more.size)
     }
 
@@ -292,14 +320,8 @@ class ChannelAdapter(
 
     override fun getItemCount(): Int = items.size
 
-    override fun getItemId(position: Int): Long {
-        val id = items.getOrNull(position)?.id
-        var copies = 0
-        for (index in 0 until position) {
-            if (items[index].id == id) copies++
-        }
-        return occurrenceRowId(id, copies, posterMode)
-    }
+    override fun getItemId(position: Int): Long =
+        if (position in stableIds.indices) stableIds[position] else RecyclerView.NO_ID
 
     abstract inner class Holder(view: View) : RecyclerView.ViewHolder(view) {
         abstract fun bind(item: Channel, position: Int, full: Boolean)
@@ -437,147 +459,157 @@ class ChannelAdapter(
     }
 
     inner class RowHolder(private val binding: ItemChannelBinding) : Holder(binding.root) {
+        private var boundItem: Channel? = null
+        private var lastRowStyleKey: Int = Int.MIN_VALUE
+
+        init {
+            val ctx = binding.root.context
+            val touch = isTouch(ctx)
+            binding.playTarget.setOnClickListener {
+                val item = boundItem ?: return@setOnClickListener
+                if (touch) Haptics.tick(binding.playTarget)
+                onClick(item)
+            }
+            binding.playTarget.setOnLongClickListener {
+                val item = boundItem ?: return@setOnLongClickListener false
+                if (touch) Haptics.tick(binding.playTarget)
+                onLongClick(item)
+            }
+            binding.playTarget.setOnFocusChangeListener { _, hasFocus ->
+                val item = boundItem ?: return@setOnFocusChangeListener
+                if (!touch && (plainRows || guideRowsFocusable)) FocusMotion.animate(binding.playTarget, hasFocus)
+                if (hasFocus) onFocused(item)
+            }
+            binding.favorite.setOnClickListener {
+                val item = boundItem ?: return@setOnClickListener
+                Haptics.tick(binding.favorite)
+                onFavorite(item)
+            }
+        }
 
         override fun bind(item: Channel, position: Int, full: Boolean) {
+            boundItem = item
             if (full && plainRows) {
                 bindPlain(item, position)
                 return
             }
             if (full) {
                 val ctx = binding.root.context
-                binding.logo.visibility = View.VISIBLE
                 val inSideBySideGuide = guideRowHeight > 0
-                val phoneCard = DeviceForm.isTouchPrimary(ctx) && DeviceForm.isCompact(ctx) && !inSideBySideGuide
+                val touch = isTouch(ctx)
+                val phoneCard = touch && DeviceForm.isCompact(ctx) && !inSideBySideGuide
                 val portraitCard = phoneCard && DeviceForm.isPortrait(ctx)
-                val params = binding.root.layoutParams
-                if (params != null) {
-                    val targetHeight = if (inSideBySideGuide) {
-                        guideRowHeight
-                    } else {
-                        ViewGroup.LayoutParams.WRAP_CONTENT
+                val styleKey = (if (inSideBySideGuide) 1 else 0) or
+                    (if (phoneCard) 2 else 0) or
+                    (if (portraitCard) 4 else 0) or
+                    (guideRowHeight shl 4)
+                if (lastRowStyleKey != styleKey) {
+                    lastRowStyleKey = styleKey
+                    binding.logo.visibility = View.VISIBLE
+                    val params = binding.root.layoutParams
+                    if (params != null) {
+                        val targetHeight = if (inSideBySideGuide) guideRowHeight else ViewGroup.LayoutParams.WRAP_CONTENT
+                        if (params.width != ViewGroup.LayoutParams.MATCH_PARENT || params.height != targetHeight) {
+                            params.width = ViewGroup.LayoutParams.MATCH_PARENT
+                            params.height = targetHeight
+                            binding.root.layoutParams = params
+                        }
                     }
-                    if (params.width != ViewGroup.LayoutParams.MATCH_PARENT || params.height != targetHeight) {
-                        params.width = ViewGroup.LayoutParams.MATCH_PARENT
-                        params.height = targetHeight
-                        binding.root.layoutParams = params
+                    binding.root.minimumHeight = if (inSideBySideGuide) guideRowHeight else 0
+                    binding.number.visibility = View.VISIBLE
+                    binding.logo.background = null
+                    binding.logo.setPadding(0, 0, 0, 0)
+                    binding.name.maxLines = if (phoneCard && !inSideBySideGuide) 2 else 1
+                    binding.name.textSize = if (phoneCard) 16f else if (inSideBySideGuide) 14f else 15f
+                    binding.group.visibility = View.GONE
+                    binding.country.visibility = View.GONE
+                    hideActions()
+                    val density = binding.root.resources.displayMetrics.density
+                    val padV = if (phoneCard) ((if (portraitCard) 12 else 10) * density).toInt() else 0
+                    val padH = ((if (phoneCard) 12 else 6) * density).toInt()
+                    if (binding.playTarget.paddingLeft != padH || binding.playTarget.paddingTop != padV) {
+                        binding.playTarget.setPadding(padH, padV, padH, padV)
+                    }
+                    val rootPadH = if (phoneCard) padH else 0
+                    val rootPadV = if (phoneCard) (4 * density).toInt() else 0
+                    if (binding.root.paddingLeft != rootPadH || binding.root.paddingTop != rootPadV) {
+                        binding.root.setPadding(rootPadH, rootPadV, rootPadH, rootPadV)
+                    }
+                    val logo = ((if (phoneCard) 40 else if (inSideBySideGuide) (if (touch) 20 else 18) else 24) * density).toInt()
+                    val logoLp = binding.logo.layoutParams
+                    if (logoLp != null && (logoLp.width != logo || logoLp.height != logo)) {
+                        logoLp.width = logo
+                        logoLp.height = logo
+                        binding.logo.layoutParams = logoLp
+                    }
+                    if (touch && !inSideBySideGuide) {
+                        binding.favorite.visibility = View.VISIBLE
+                        binding.favorite.isFocusable = false
+                        binding.favorite.isFocusableInTouchMode = false
                     }
                 }
-                binding.root.minimumHeight = if (inSideBySideGuide) guideRowHeight else 0
-                binding.number.visibility = View.VISIBLE
                 binding.number.text = (position + 1).toString()
-                binding.logo.background = null
-                binding.logo.setPadding(0, 0, 0, 0)
                 binding.name.text = com.olympus.iptv.data.NameStrip.shown(item.name, item.groupTitle)
-                binding.name.maxLines = if (phoneCard && !inSideBySideGuide) 2 else 1
-                binding.name.textSize = if (phoneCard) 16f else if (inSideBySideGuide) 14f else 15f
                 val badge = if (inSideBySideGuide) null else qualityBadgeFor(item.name)
                 if (badge == null) {
-                    binding.qualityBadge.visibility = View.GONE
+                    if (binding.qualityBadge.visibility != View.GONE) binding.qualityBadge.visibility = View.GONE
                 } else {
                     binding.qualityBadge.text = badge
-                    binding.qualityBadge.visibility = View.VISIBLE
+                    if (binding.qualityBadge.visibility != View.VISIBLE) binding.qualityBadge.visibility = View.VISIBLE
                 }
-                binding.catchupBadge.visibility = if (!inSideBySideGuide && item.supportsCatchup()) View.VISIBLE else View.GONE
-                binding.root.alpha = if (unhealthy(item)) 0.45f else 1f
-                binding.group.visibility = View.GONE
-                binding.country.visibility = View.GONE
-                hideActions()
-                val density = binding.root.resources.displayMetrics.density
-                val touch = DeviceForm.isTouchPrimary(binding.root.context)
-                val padV = if (phoneCard) ((if (portraitCard) 12 else 10) * density).toInt() else 0
-                val padH = ((if (phoneCard) 12 else 6) * density).toInt()
-                if (binding.playTarget.paddingLeft != padH || binding.playTarget.paddingTop != padV) {
-                    binding.playTarget.setPadding(padH, padV, padH, padV)
-                }
-                val rootPadH = if (phoneCard) padH else 0
-                val rootPadV = if (phoneCard) (4 * density).toInt() else 0
-                if (binding.root.paddingLeft != rootPadH || binding.root.paddingTop != rootPadV) {
-                    binding.root.setPadding(rootPadH, rootPadV, rootPadH, rootPadV)
-                }
-                val logo = ((if (phoneCard) 40 else if (inSideBySideGuide) (if (touch) 20 else 18) else 24) * density).toInt()
-                val logoLp = binding.logo.layoutParams
-                if (logoLp != null && (logoLp.width != logo || logoLp.height != logo)) {
-                    logoLp.width = logo
-                    logoLp.height = logo
-                    binding.logo.layoutParams = logoLp
-                }
+                val catchupVis = if (!inSideBySideGuide && item.supportsCatchup()) View.VISIBLE else View.GONE
+                if (binding.catchupBadge.visibility != catchupVis) binding.catchupBadge.visibility = catchupVis
+                val targetAlpha = if (unhealthy(item)) 0.45f else 1f
+                if (binding.root.alpha != targetAlpha) binding.root.alpha = targetAlpha
                 bindLogo(item)
                 bindEpg(item)
                 bindGuideHighlight(item, position)
-                if (touch && !inSideBySideGuide) {
-                    binding.favorite.visibility = View.VISIBLE
-                    binding.favorite.isFocusable = false
-                    binding.favorite.isFocusableInTouchMode = false
-                    bindFavorite(item)
-                    binding.favorite.setOnClickListener {
-                        Haptics.tick(binding.favorite)
-                        onFavorite(item)
-                    }
-                }
+                if (touch && !inSideBySideGuide) bindFavorite(item)
                 com.olympus.iptv.ui.LiveBars.show(binding.liveBars, item.id == playingId)
-                binding.playTarget.isFocusable = guideRowsFocusable
-                binding.playTarget.isFocusableInTouchMode = guideRowsFocusable
-                binding.playTarget.setOnClickListener {
-                    if (touch) Haptics.tick(binding.playTarget)
-                    onClick(item)
-                }
-                binding.playTarget.setOnLongClickListener {
-                    if (touch) Haptics.tick(binding.playTarget)
-                    onLongClick(item)
-                }
-                binding.playTarget.setOnFocusChangeListener { _, hasFocus ->
-                    if (!touch && guideRowsFocusable) FocusMotion.animate(binding.playTarget, hasFocus)
-                    if (hasFocus) onFocused(item)
+                if (binding.playTarget.isFocusable != guideRowsFocusable) {
+                    binding.playTarget.isFocusable = guideRowsFocusable
+                    binding.playTarget.isFocusableInTouchMode = guideRowsFocusable
                 }
             }
         }
 
         private fun bindPlain(item: Channel, position: Int) {
-            val density = binding.root.resources.displayMetrics.density
-            val params = binding.root.layoutParams
-            if (params != null && (params.width != ViewGroup.LayoutParams.MATCH_PARENT || params.height != ViewGroup.LayoutParams.WRAP_CONTENT)) {
-                params.width = ViewGroup.LayoutParams.MATCH_PARENT
-                params.height = ViewGroup.LayoutParams.WRAP_CONTENT
-                binding.root.layoutParams = params
+            if (lastRowStyleKey != -1) {
+                lastRowStyleKey = -1
+                val density = binding.root.resources.displayMetrics.density
+                val params = binding.root.layoutParams
+                if (params != null && (params.width != ViewGroup.LayoutParams.MATCH_PARENT || params.height != ViewGroup.LayoutParams.WRAP_CONTENT)) {
+                    params.width = ViewGroup.LayoutParams.MATCH_PARENT
+                    params.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    binding.root.layoutParams = params
+                }
+                val row = (48 * density).toInt()
+                if (binding.root.minimumHeight != row) binding.root.minimumHeight = row
+                binding.logo.visibility = View.GONE
+                binding.liveBars.visibility = View.GONE
+                binding.qualityBadge.visibility = View.GONE
+                binding.catchupBadge.visibility = View.GONE
+                binding.group.visibility = View.GONE
+                binding.country.visibility = View.GONE
+                binding.epgNow.visibility = View.GONE
+                binding.epgProgress.visibility = View.GONE
+                binding.epgNext.visibility = View.GONE
+                hideActions()
+                binding.name.maxLines = 1
+                binding.name.textSize = 16f
+                val pad = (12 * density).toInt()
+                binding.playTarget.setPadding(pad, pad, pad, pad)
+                binding.root.setPadding(0, 0, 0, 0)
+                binding.playTarget.isFocusable = true
+                binding.playTarget.isFocusableInTouchMode = true
             }
-            val row = (48 * density).toInt()
-            if (binding.root.minimumHeight != row) binding.root.minimumHeight = row
-            binding.root.alpha = if (unhealthy(item)) 0.45f else 1f
+            val targetAlpha = if (unhealthy(item)) 0.45f else 1f
+            if (binding.root.alpha != targetAlpha) binding.root.alpha = targetAlpha
             val live = item.kind == ContentKind.LIVE && item.seriesId.isNullOrBlank()
             binding.number.visibility = if (live) View.VISIBLE else View.GONE
             if (live) binding.number.text = (position + 1).toString()
-            binding.logo.visibility = View.GONE
-            binding.liveBars.visibility = View.GONE
-            binding.qualityBadge.visibility = View.GONE
-            binding.catchupBadge.visibility = View.GONE
-            binding.group.visibility = View.GONE
-            binding.country.visibility = View.GONE
-            binding.epgNow.visibility = View.GONE
-            binding.epgProgress.visibility = View.GONE
-            binding.epgNext.visibility = View.GONE
-            hideActions()
-            binding.name.maxLines = 1
-            binding.name.textSize = 16f
             binding.name.text = com.olympus.iptv.data.NameStrip.shown(item.name, item.groupTitle)
-            val pad = (12 * density).toInt()
-            binding.playTarget.setPadding(pad, pad, pad, pad)
-            binding.root.setPadding(0, 0, 0, 0)
             bindGuideHighlight(item, position)
-            binding.playTarget.isFocusable = true
-            binding.playTarget.isFocusableInTouchMode = true
-            val touch = DeviceForm.isTouchPrimary(binding.root.context)
-            binding.playTarget.setOnClickListener {
-                if (touch) Haptics.tick(binding.playTarget)
-                onClick(item)
-            }
-            binding.playTarget.setOnLongClickListener {
-                if (touch) Haptics.tick(binding.playTarget)
-                onLongClick(item)
-            }
-            binding.playTarget.setOnFocusChangeListener { _, hasFocus ->
-                if (!touch) FocusMotion.animate(binding.playTarget, hasFocus)
-                if (hasFocus) onFocused(item)
-            }
         }
 
         fun bindPlaying(item: Channel) {
@@ -592,25 +624,20 @@ class ChannelAdapter(
             val ctx = binding.root.context
             val inSideBySideGuide = guideRowHeight > 0
             val active = !guideRowsFocusable && item.id == focusedId
-            binding.number.setTextColor(
-                ctx.getColor(if (active) R.color.accent else R.color.text_secondary)
-            )
-            binding.name.setTextColor(
-                ctx.getColor(if (active) R.color.accent else R.color.text_primary)
-            )
-            val phoneCard = DeviceForm.isTouchPrimary(ctx) && DeviceForm.isCompact(ctx) && !inSideBySideGuide
+            binding.number.setTextColor(if (active) accentColor(ctx) else secondaryColor(ctx))
+            binding.name.setTextColor(if (active) accentColor(ctx) else primaryColor(ctx))
+            val phoneCard = isTouch(ctx) && DeviceForm.isCompact(ctx) && !inSideBySideGuide
             if (phoneCard) {
                 binding.root.background = null
                 binding.playTarget.setBackgroundResource(R.drawable.bg_focusable)
             } else {
-
                 val band = if (inSideBySideGuide && position >= 0 && position % 2 == 1) {
                     0x0FFFFFFF
                 } else {
                     android.graphics.Color.TRANSPARENT
                 }
                 binding.root.setBackgroundColor(band)
-                binding.playTarget.background = null
+                if (binding.playTarget.background != null) binding.playTarget.background = null
             }
         }
 

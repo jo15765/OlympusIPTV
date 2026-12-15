@@ -290,7 +290,7 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
                 val waitMs = when {
                     !inForeground -> 60_000L
                     !loggedIn -> 2_500L
-                    cloudSseActive -> 15_000L
+                    cloudSseActive -> 60_000L
                     else -> 4_000L
                 }
                 delay(waitMs)
@@ -439,6 +439,7 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
         }
         MemoryTrim.install(this)
         appScope.launch { com.olympus.iptv.data.AvSyncStore.warm(this@OlympusIptvApp) }
+        appScope.launch { com.olympus.iptv.playlist.StreamHeaders.warm(this@OlympusIptvApp) }
         registerActivityLifecycleCallbacks(overscan)
         AppLog.install(this)
         playlistStore = PlaylistStore(this)
@@ -553,11 +554,20 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+        if (level >= TRIM_MEMORY_COMPLETE) {
             runCatching { catalogDb.releaseMemory() }.let { }
             runCatching { com.olympus.iptv.portal.DashboardHost.clearGuideCache() }.let { }
             freshHold = null
             runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }.let { }
+        } else if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { catalogDb.releaseMemory() }.let { }
+            runCatching { com.olympus.iptv.portal.DashboardHost.clearGuideCache() }.let { }
+            freshHold = null
+            runCatching {
+                SingletonImageLoader.get(this).memoryCache?.let { cache ->
+                    cache.trimToSize(cache.maxSize / 2L)
+                }
+            }.let { }
         }
     }
 }

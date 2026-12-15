@@ -12,22 +12,79 @@ import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.atomic.AtomicBoolean
 
 object AppLog {
     private const val MAX_BYTES = 16_000_000
     private const val ACTIVE = "olympus-iptv-log.txt"
     private const val PENDING_CRASH = "pending-crash.json"
     private val archivedName = Regex("olympus-iptv-log-[0-9A-Za-z-]+\\.txt")
+    private val redactQueryRegex = Regex("(?i)(password|passwd|pwd|token|pass)=[^&\\s]+")
+    private val redactJsonRegex = Regex("(?i)\"(password|passwd|xtreamPassword|token)\"\\s*:\\s*\"[^\"]*\"")
+    private val redactPathRegex = Regex("(https?://[^\\s\"']+/)(live|movie|series)/[^/\\s]+/[^/\\s]+/")
     private val lock = Any()
-    private var file: File? = null
-    private var appContext: Context? = null
+    private val queue = ArrayBlockingQueue<String>(512)
+    private val writerStarted = AtomicBoolean(false)
+    @Volatile private var file: File? = null
+    @Volatile private var appContext: Context? = null
     private var previous: Thread.UncaughtExceptionHandler? = null
+
+    private fun startWriter() {
+        if (!writerStarted.compareAndSet(false, true)) return
+        val worker = Thread({
+            while (true) {
+                val first = try {
+                    queue.take()
+                } catch (_: InterruptedException) {
+                    continue
+                }
+                val batch = StringBuilder(first)
+                while (batch.length < 16_384) {
+                    val next = queue.poll() ?: break
+                    batch.append(next)
+                }
+                val current = file ?: continue
+                try {
+                    synchronized(lock) {
+                        rotateIfNeeded(current)
+                        FileOutputStream(current, true).use { output ->
+                            output.write(batch.toString().toByteArray(Charsets.UTF_8))
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        }, "olympus-log")
+        worker.isDaemon = true
+        worker.priority = Thread.MIN_PRIORITY + 1
+        worker.start()
+    }
+
+    private fun drainQueued() {
+        val current = file ?: return
+        val batch = StringBuilder()
+        while (true) {
+            val next = queue.poll() ?: break
+            batch.append(next)
+        }
+        if (batch.isEmpty()) return
+        runCatching {
+            synchronized(lock) {
+                rotateIfNeeded(current)
+                FileOutputStream(current, true).use { output ->
+                    output.write(batch.toString().toByteArray(Charsets.UTF_8))
+                }
+            }
+        }.let { }
+    }
 
     data class Entry(val name: String, val bytes: Long, val current: Boolean)
 
     fun install(context: Context) {
         appContext = context.applicationContext
         file = File(context.filesDir, ACTIVE)
+        startWriter()
         flushPendingCrash(context.applicationContext)
         if (previous == null) {
             previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -60,6 +117,7 @@ object AppLog {
     fun error(tag: String, message: String, error: Throwable? = null) = write("ERROR", tag, message, error)
 
     fun read(name: String? = null): ByteArray {
+        drainQueued()
         synchronized(lock) {
             val current = named(name) ?: return ByteArray(0)
             if (!current.exists()) return ByteArray(0)
@@ -68,6 +126,7 @@ object AppLog {
     }
 
     fun list(): List<Entry> {
+        drainQueued()
         val current = file ?: return emptyList()
         synchronized(lock) {
             val dir = current.parentFile ?: return emptyList()
@@ -100,7 +159,11 @@ object AppLog {
             }
             append('\n')
         }
+        if (level != "ERROR" && writerStarted.get()) {
+            if (queue.offer(body)) return
+        }
         try {
+            drainQueued()
             synchronized(lock) {
                 rotateIfNeeded(current)
                 FileOutputStream(current, true).use { output ->
@@ -229,8 +292,8 @@ object AppLog {
 
     private fun redact(text: String): String {
         return text
-            .replace(Regex("(?i)(password|passwd|pwd|token|pass)=[^&\\s]+"), "$1=***")
-            .replace(Regex("(?i)\"(password|passwd|xtreamPassword|token)\"\\s*:\\s*\"[^\"]*\""), "\"$1\":\"***\"")
-            .replace(Regex("(https?://[^\\s\"']+/)(live|movie|series)/[^/\\s]+/[^/\\s]+/"), "$1$2/***/***/")
+            .replace(redactQueryRegex, "$1=***")
+            .replace(redactJsonRegex, "\"$1\":\"***\"")
+            .replace(redactPathRegex, "$1$2/***/***/")
     }
 }

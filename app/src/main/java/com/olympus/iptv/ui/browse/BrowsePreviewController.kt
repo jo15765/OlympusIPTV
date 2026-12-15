@@ -17,6 +17,7 @@ import com.olympus.iptv.R
 import com.olympus.iptv.data.Channel
 import com.olympus.iptv.data.ContentKind
 import com.olympus.iptv.databinding.ActivityBrowseBinding
+import com.olympus.iptv.ui.channelLogo
 import com.olympus.iptv.ui.player.StreamSessions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,7 +46,7 @@ class BrowsePreviewController(
             pause()
             showStill(channel)
         }
-        if (!allowPlayback() || !focusAllowsPreview()) {
+        if (!allowPlayback() || !focusAllowsPreview() || com.olympus.iptv.ui.DeviceForm.isLowRam(activity)) {
             previewJob?.cancel()
             pause()
             return
@@ -110,13 +111,16 @@ class BrowsePreviewController(
 
     fun start(channel: Channel) {
         if (!allowPlayback() || channel.streamUrl.isBlank()) return
+        if (com.olympus.iptv.ui.DeviceForm.isLowRam(activity)) {
+            showStill(channel)
+            return
+        }
         previewChannel = channel
         val player = previewPlayer ?: ExoPlayer.Builder(activity)
             .setTrackSelector(DefaultTrackSelector(activity))
             .setLoadControl(
-                com.olympus.iptv.ui.player.PlayerBuffers.live(
-                    lowRam = com.olympus.iptv.ui.DeviceForm.isLowRam(activity),
-                    highEndTv = com.olympus.iptv.ui.DeviceForm.isHighEndTv(activity)
+                com.olympus.iptv.ui.player.PlayerBuffers.preview(
+                    lowRam = com.olympus.iptv.ui.DeviceForm.isLowRam(activity)
                 )
             )
             .setLivePlaybackSpeedControl(com.olympus.iptv.ui.player.PlayerBuffers.liveSpeedControl())
@@ -154,7 +158,8 @@ class BrowsePreviewController(
         previewChannelId = channel.id
         player.volume = 1f
         attachSurface()
-        val media = if (channel.kind == ContentKind.LIVE) {
+        val path = channel.streamUrl.substringBefore('?').substringBefore('#')
+        val media = if (channel.kind == ContentKind.LIVE && !path.endsWith(".ts", ignoreCase = true)) {
             MediaItem.Builder()
                 .setUri(channel.streamUrl)
                 .setLiveConfiguration(com.olympus.iptv.ui.player.PlayerBuffers.liveConfig())
@@ -264,7 +269,9 @@ class BrowsePreviewController(
             binding.previewStill.setImageResource(R.drawable.ic_channel_placeholder)
             return
         }
+        val px = (96 * binding.previewStill.resources.displayMetrics.density).toInt().coerceAtLeast(1)
         binding.previewStill.load(logo) {
+            channelLogo(px)
             placeholder(R.drawable.ic_channel_placeholder)
             error(R.drawable.ic_channel_placeholder)
         }

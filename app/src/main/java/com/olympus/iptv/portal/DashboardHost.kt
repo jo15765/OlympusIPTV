@@ -46,7 +46,6 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -88,17 +87,32 @@ object DashboardHost {
     @Volatile private var guideHold: GuideHold? = null
     @Volatile private var catalogHold: Pair<CatalogDb.DashboardSnapshot, Map<String, Any>>? = null
 
-    private val workers = Executors.newFixedThreadPool(10) { runnable ->
-        Thread(runnable, "dashboard-http").apply { isDaemon = true }
+    private val workers by lazy {
+        val lowRam = appContext?.let { com.olympus.iptv.ui.DeviceForm.isLowRam(it) } == true
+        java.util.concurrent.ThreadPoolExecutor(
+            if (lowRam) 1 else 2,
+            if (lowRam) 4 else 8,
+            30L,
+            TimeUnit.SECONDS,
+            java.util.concurrent.LinkedBlockingQueue()
+        ) { runnable ->
+            Thread(runnable, "dashboard-http").apply { isDaemon = true }
+        }.apply { allowCoreThreadTimeOut(true) }
     }
     private val logoWorkers by lazy {
         val lowRam = appContext?.let { com.olympus.iptv.ui.DeviceForm.isLowRam(it) } == true
-        Executors.newFixedThreadPool(if (lowRam) 2 else 4) { runnable ->
+        java.util.concurrent.ThreadPoolExecutor(
+            if (lowRam) 1 else 2,
+            if (lowRam) 2 else 3,
+            30L,
+            TimeUnit.SECONDS,
+            java.util.concurrent.LinkedBlockingQueue()
+        ) { runnable ->
             Thread(runnable, "dashboard-logo").apply {
                 isDaemon = true
                 priority = Thread.MIN_PRIORITY + 1
             }
-        }
+        }.apply { allowCoreThreadTimeOut(true) }
     }
     private val logoFetchLimiter = java.util.concurrent.Semaphore(3)
     private val logos by lazy {
@@ -114,9 +128,6 @@ object DashboardHost {
         val app = context.applicationContext
         appContext = app
         watchNetwork(app)
-        thread(name = "dashboard-wan-warm", isDaemon = true) {
-            runCatching { Thread.sleep(12_000L); wanAddress() }.let { }
-        }
         thread(name = "dashboard-accept", isDaemon = true) {
             try {
                 while (started.get()) {

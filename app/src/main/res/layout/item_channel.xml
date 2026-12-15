@@ -3,6 +3,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginBottom="0dp"
+    android:baselineAligned="false"
     android:descendantFocusability="afterDescendants"
     android:focusable="false"
     android:gravity="center_vertical"
@@ -17,6 +18,7 @@
         android:clickable="true"
         android:focusable="true"
         android:focusableInTouchMode="true"
+        android:baselineAligned="false"
         android:gravity="center_vertical"
         android:nextFocusLeft="@id/categoryList"
         android:nextFocusRight="@+id/favorite"
@@ -83,6 +85,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:baselineAligned="false"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 

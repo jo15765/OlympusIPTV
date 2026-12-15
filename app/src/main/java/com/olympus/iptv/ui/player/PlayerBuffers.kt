@@ -15,31 +15,41 @@ object PlayerBuffers {
     const val LIVE_MAX_OFFSET_MS = 8_000L
 
     fun live(lowRam: Boolean = false, highEndTv: Boolean = false, timeshiftMinutes: Int = 0): DefaultLoadControl {
-        val min = if (lowRam) 6_000 else MIN_MS
+        val min = if (lowRam) 5_000 else MIN_MS
         val max = when {
-            lowRam -> 16_000
+            lowRam -> 12_000
             highEndTv -> 36_000
             else -> MAX_MS
         }
-        val start = PLAYBACK_MS
+        val start = if (lowRam) 650 else PLAYBACK_MS
+        val rebuffer = if (lowRam) 1_500 else REBUFFER_MS
         val extraBackMs = if (lowRam) 0 else (timeshiftMinutes.coerceIn(0, 60) * 15_000).coerceAtMost(120_000)
         val back = when {
-            lowRam -> 4_000
+            lowRam -> 2_500
             highEndTv -> 10_000 + extraBackMs
             else -> 8_000 + extraBackMs
         }
         val builder = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(min, max, start, REBUFFER_MS)
+            .setBufferDurationsMs(min, max, start, rebuffer)
             .setBackBuffer(back, false)
         if (lowRam) {
             builder
-                .setTargetBufferBytes(24 * 1024 * 1024)
+                .setTargetBufferBytes(14 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
         } else {
             builder
                 .setTargetBufferBytes(C.LENGTH_UNSET)
                 .setPrioritizeTimeOverSizeThresholds(true)
         }
+        return builder.build()
+    }
+
+    fun preview(lowRam: Boolean = false): DefaultLoadControl {
+        val builder = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(if (lowRam) 3_000 else 4_000, if (lowRam) 10_000 else 20_000, 500, 1_500)
+            .setBackBuffer(if (lowRam) 2_000 else 5_000, false)
+            .setTargetBufferBytes((if (lowRam) 10 else 20) * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
         return builder.build()
     }
 

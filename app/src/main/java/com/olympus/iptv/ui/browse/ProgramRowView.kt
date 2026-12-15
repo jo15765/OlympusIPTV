@@ -23,7 +23,10 @@ class ProgramRowView(context: Context) : View(context) {
         val kind: EpgKind,
         val channel: Channel,
         val program: EpgProgram?
-    )
+    ) {
+        @Volatile internal var ellipsizedTitle: CharSequence? = null
+        @Volatile internal var ellipsizedRoom: Int = -1
+    }
 
     var cells: List<Cell> = emptyList()
     var rowIndex: Int = 0
@@ -40,10 +43,11 @@ class ProgramRowView(context: Context) : View(context) {
     private val labelMin = (56 * density).toInt()
     private val radius = 8f * density
     private val box = RectF()
+    private val palette = EpgProgramStyle.Palette(context)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13f, resources.displayMetrics)
-        color = context.getColor(com.olympus.iptv.R.color.text_primary)
+        color = palette.textPrimary
     }
 
     val columnCount: Int get() = cells.size
@@ -79,7 +83,13 @@ class ProgramRowView(context: Context) : View(context) {
     }
 
     private fun redraw() {
-        (parent as? android.view.View)?.invalidate()
+        val host = parent as? android.view.View ?: return
+        if (width > 0 && height > 0) {
+            @Suppress("DEPRECATION")
+            host.invalidate(left, top, right, bottom)
+        } else {
+            host.invalidate()
+        }
     }
 
     private fun publishFocus() {
@@ -114,36 +124,44 @@ class ProgramRowView(context: Context) : View(context) {
         canvas.save()
         canvas.translate(-scrollX.toFloat(), 0f)
         val focused = isFocused
-        val ink = context.getColor(com.olympus.iptv.R.color.bg)
-        val primary = context.getColor(com.olympus.iptv.R.color.text_primary)
+        val ink = palette.bg
+        val primary = palette.textPrimary
         val top = inset.toFloat()
         val bottom = (height - inset).toFloat()
+        val baseline = top + (bottom - top) / 2f - (text.ascent() + text.descent()) / 2f
+        val viewLeft = scrollX
+        val viewRight = scrollX + width
+        val strokeNormal = density
+        val strokeHot = 2f * density
         for (index in cells.indices) {
             val cell = cells[index]
             if (cell.width <= 0) continue
-            if (cell.left + cell.width < scrollX || cell.left > scrollX + width) continue
+            if (cell.left + cell.width < viewLeft || cell.left > viewRight) continue
             val hot = focused && index == focusedColumn
             box.set(cell.left.toFloat(), top, (cell.left + cell.width).toFloat(), bottom)
             fill.style = Paint.Style.FILL
-            fill.color = EpgProgramStyle.fill(context, cell.kind, hot)
+            fill.color = palette.fill(cell.kind, hot)
             canvas.drawRoundRect(box, radius, radius, fill)
             fill.style = Paint.Style.STROKE
-            fill.strokeWidth = if (hot) 2f * density else density
-            fill.color = EpgProgramStyle.stroke(context, cell.kind, hot)
+            fill.strokeWidth = if (hot) strokeHot else strokeNormal
+            fill.color = palette.stroke(cell.kind, hot)
             canvas.drawRoundRect(box, radius, radius, fill)
+            val room = (cell.width - pad * 2).coerceAtLeast(0)
+            if (room <= 0 || bottom <= top) continue
             canvas.save()
             canvas.clipRect(box)
-            val room = (cell.width - pad * 2).coerceAtLeast(0)
-            if (room <= 0 || bottom <= top) {
-                canvas.restore()
-                continue
-            }
             text.color = if (hot) ink else primary
-            val shown = TextUtils.ellipsize(cell.title, text, room.toFloat(), TextUtils.TruncateAt.END)
-            val pin = maxOf(cell.left, scrollX) + pad
+            val shown = if (cell.ellipsizedRoom == room && cell.ellipsizedTitle != null) {
+                cell.ellipsizedTitle!!
+            } else {
+                TextUtils.ellipsize(cell.title, text, room.toFloat(), TextUtils.TruncateAt.END).also {
+                    cell.ellipsizedTitle = it
+                    cell.ellipsizedRoom = room
+                }
+            }
+            val pin = maxOf(cell.left, viewLeft) + pad
             val limit = cell.left + cell.width - labelMin - pad
             val x = if (limit > cell.left) pin.coerceAtMost(limit) else cell.left + pad
-            val baseline = top + (bottom - top) / 2f - (text.ascent() + text.descent()) / 2f
             canvas.drawText(shown, 0, shown.length, x.toFloat(), baseline, text)
             canvas.restore()
         }

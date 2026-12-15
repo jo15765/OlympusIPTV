@@ -17,13 +17,58 @@ enum class EpgKind {
 }
 
 object EpgProgramStyle {
+    class Palette(context: Context) {
+        @ColorInt val bg: Int = context.getColor(R.color.bg)
+        @ColorInt val textPrimary: Int = context.getColor(R.color.text_primary)
+        @ColorInt val focusFill: Int = context.getColor(R.color.focus)
+        @ColorInt val focusStroke: Int = context.getColor(R.color.accent)
+        private val fills = IntArray(EpgKind.entries.size) { idx ->
+            fill(context, EpgKind.entries[idx], focused = false)
+        }
+        private val strokes = IntArray(EpgKind.entries.size) { idx ->
+            stroke(context, EpgKind.entries[idx], focused = false)
+        }
+
+        @ColorInt
+        fun fill(kind: EpgKind, focused: Boolean): Int =
+            if (focused) focusFill else fills[kind.ordinal]
+
+        @ColorInt
+        fun stroke(kind: EpgKind, focused: Boolean): Int =
+            if (focused) focusStroke else strokes[kind.ordinal]
+    }
+
     fun kind(program: EpgProgram, channel: Channel, now: Long = EpgUtils.now()): EpgKind {
-        val hay = "${program.title} ${channel.name} ${channel.groupTitle.orEmpty()}".lowercase(Locale.US)
-        if (SPORTS.any { it in hay }) return EpgKind.SPORTS
-        if (MOVIE.any { it in hay }) return EpgKind.MOVIE
-        if (NEW.any { it in hay } || (episodeBadge(program.title) != null && "new" in hay)) return EpgKind.NEW
+        val title = program.title
+        val chName = channel.name
+        val group = channel.groupTitle
+        if (containsAny(title, chName, group, SPORTS)) return EpgKind.SPORTS
+        if (containsAny(title, chName, group, MOVIE)) return EpgKind.MOVIE
+        if (containsAny(title, chName, group, NEW) ||
+            (containsIgnoreCase(title, chName, group, "new") && episodeBadge(title) != null)
+        ) {
+            return EpgKind.NEW
+        }
         if (now >= program.startMillis && now < program.endMillis) return EpgKind.LIVE
         return EpgKind.OTHER
+    }
+
+    private fun containsIgnoreCase(a: String, b: String, c: String?, needle: String): Boolean =
+        a.contains(needle, ignoreCase = true) ||
+            b.contains(needle, ignoreCase = true) ||
+            (c != null && c.contains(needle, ignoreCase = true))
+
+    private fun containsAny(a: String, b: String, c: String?, terms: List<String>): Boolean {
+        for (i in terms.indices) {
+            val term = terms[i]
+            if (a.contains(term, ignoreCase = true) ||
+                b.contains(term, ignoreCase = true) ||
+                (c != null && c.contains(term, ignoreCase = true))
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     fun pill(kind: EpgKind): String? = when (kind) {

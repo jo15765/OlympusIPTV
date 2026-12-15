@@ -53,18 +53,27 @@ object FocusMotion {
     }
 
     fun animate(view: View, focused: Boolean) {
-        val scale = if (focused) FOCUSED else NORMAL
         val lively = !DeviceForm.isLowRam(view.context)
         val density = view.resources.displayMetrics.density
         view.animate().cancel()
-        view.animate()
-            .scaleX(scale)
-            .scaleY(scale)
-            .setDuration(if (lively) MS_TV else MS_LOW_RAM)
-            .setInterpolator(if (lively) smooth else fastEase)
-            .start()
+        if (lively) {
+            val scale = if (focused) FOCUSED else NORMAL
+            view.animate()
+                .scaleX(scale)
+                .scaleY(scale)
+                .setDuration(MS_TV)
+                .setInterpolator(smooth)
+                .start()
+        } else {
+            if (view.scaleX != NORMAL) view.scaleX = NORMAL
+            if (view.scaleY != NORMAL) view.scaleY = NORMAL
+        }
         if (focused) {
-            view.elevation = (if (lively) 8f else 4f) * density
+            if (lively) {
+                view.elevation = 8f * density
+            } else if (view.elevation != 0f) {
+                view.elevation = 0f
+            }
 
             if (view.background !is StateListDrawable) {
                 view.foreground = focusStroke(density)
@@ -73,7 +82,7 @@ object FocusMotion {
             }
             com.olympus.iptv.ui.browse.GuideFeel.onFocus(view)
         } else {
-            view.elevation = 0f
+            if (view.elevation != 0f) view.elevation = 0f
             if (view.foreground != null) view.foreground = null
         }
     }

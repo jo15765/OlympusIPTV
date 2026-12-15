@@ -1,4 +1,3 @@
--dontoptimize
 -dontobfuscate
 
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod

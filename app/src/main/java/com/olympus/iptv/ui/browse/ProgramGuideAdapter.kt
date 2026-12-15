@@ -28,9 +28,15 @@ class ProgramGuideAdapter(
     private val secondary = context.getColor(R.color.text_secondary)
     private val channels = mutableListOf<Channel>()
     private val indexById = HashMap<String, Int>()
+    private var stableIds = LongArray(0)
     private val programs = HashMap<String, List<EpgProgram>>()
     private val slotMs = 30L * 60L * 1000L
     private val hourMs = 60L * 60L * 1000L
+    private val appContext = context.applicationContext
+    @Volatile private var proPlayback = com.olympus.iptv.data.ProFeatureStore.playback(appContext)
+    private val proWatcher: (com.olympus.iptv.data.ProState) -> Unit = { state ->
+        proPlayback = state.playback
+    }
 
     init {
         setHasStableIds(true)
@@ -40,10 +46,13 @@ class ProgramGuideAdapter(
 
     override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
         host = recyclerView
+        proPlayback = com.olympus.iptv.data.ProFeatureStore.playback(appContext)
+        com.olympus.iptv.data.ProFeatureStore.watch(proWatcher)
     }
 
     override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
         if (host == recyclerView) host = null
+        com.olympus.iptv.data.ProFeatureStore.unwatch(proWatcher)
     }
 
     private fun refreshAttachedRows() {
@@ -61,17 +70,20 @@ class ProgramGuideAdapter(
 
     private fun rebuildIndex() {
         indexById.clear()
-        for (i in channels.indices) indexById.putIfAbsent(channels[i].id, i)
+        val ids = LongArray(channels.size)
+        val seen = HashMap<String, Int>(channels.size)
+        for (i in channels.indices) {
+            val id = channels[i].id
+            indexById.putIfAbsent(id, i)
+            val copies = seen[id] ?: 0
+            seen[id] = copies + 1
+            ids[i] = occurrenceRowId(id, copies)
+        }
+        stableIds = ids
     }
 
-    override fun getItemId(position: Int): Long {
-        val id = channels.getOrNull(position)?.id
-        var copies = 0
-        for (index in 0 until position) {
-            if (channels[index].id == id) copies++
-        }
-        return occurrenceRowId(id, copies)
-    }
+    override fun getItemId(position: Int): Long =
+        if (position in stableIds.indices) stableIds[position] else RecyclerView.NO_ID
 
     var slotPx = dp(240)
         private set
@@ -111,6 +123,7 @@ class ProgramGuideAdapter(
             val old = channels.size
             channels.clear()
             indexById.clear()
+            stableIds = LongArray(0)
             if (old > 0) notifyItemRangeRemoved(0, old)
             return
         }
@@ -137,7 +150,7 @@ class ProgramGuideAdapter(
         if (shared == channels.size && list.size > channels.size) {
             val added = list.subList(shared, list.size)
             channels.addAll(added)
-            for (i in shared until channels.size) indexById.putIfAbsent(channels[i].id, i)
+            rebuildIndex()
             notifyItemRangeInserted(shared, added.size)
             return
         }
@@ -267,7 +280,7 @@ class ProgramGuideAdapter(
 
     private fun dp(value: Int): Int = (value * density).toInt()
 
-    private val appContext = context.applicationContext
+    private val cacheLock = Any()
     private val blockCacheCap = if (com.olympus.iptv.ui.DeviceForm.isLowRam(context)) 36 else 80
     private val blockCache = object : LinkedHashMap<String, List<Block>>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Block>>?) = size > blockCacheCap
@@ -277,7 +290,7 @@ class ProgramGuideAdapter(
     }
 
     private fun cachedBlocks(channel: Channel, loaded: List<EpgProgram>?): List<Block> {
-        val offsetMin = com.olympus.iptv.data.ProFeatureStore.load(appContext).playback.epgOffsetMinutes
+        val offsetMin = proPlayback.epgOffsetMinutes
         val key = buildString {
             append(channel.id)
             append(':')
@@ -293,9 +306,9 @@ class ProgramGuideAdapter(
             append(':')
             append(loaded?.lastOrNull()?.endMillis ?: 0L)
         }
-        blockCache[key]?.let { return it }
+        synchronized(cacheLock) { blockCache[key] }?.let { return it }
         val built = guideBlocks(channel, loaded, offsetMin)
-        blockCache[key] = built
+        synchronized(cacheLock) { blockCache[key] = built }
         return built
     }
 
@@ -327,7 +340,7 @@ class ProgramGuideAdapter(
             channel.epgChannelId
         ).isEventSlot
         val binge = com.olympus.iptv.playlist.TwentyFourSeven.is247(channel.name, channel.groupTitle)
-        val fillerOnly = clipped.isEmpty() || clipped.all { binge.not() && isChannelFiller(it.title, channel) }
+        val fillerOnly = clipped.isEmpty() || clipped.all { binge.not() && isChannelFiller(it.title, channel, name) }
         val segments = if (fillerOnly) {
             if (eventSlot) hourSlices(name, windowStart, windowEnd) else emptyList()
         } else {
@@ -339,7 +352,7 @@ class ProgramGuideAdapter(
                 }
                 val start = program.startMillis.coerceAtLeast(cursor)
                 if (program.endMillis > start) {
-                    if (!binge && isChannelFiller(program.title, channel)) {
+                    if (!binge && isChannelFiller(program.title, channel, name)) {
                         out.addAll(gapSlices(eventSlot, name, start, program.endMillis))
                     } else {
                         out.add(program.copy(startMillis = start))
@@ -377,27 +390,29 @@ class ProgramGuideAdapter(
         return out
     }
 
-    private fun isChannelFiller(title: String, channel: Channel): Boolean {
-        val channelName = com.olympus.iptv.data.NameStrip.shown(channel.name, channel.groupTitle).trim()
+    private fun isChannelFiller(
+        title: String,
+        channel: Channel,
+        channelName: String = com.olympus.iptv.data.NameStrip.shown(channel.name, channel.groupTitle).trim(),
+        channelWords: List<String>? = null
+    ): Boolean {
         if (com.olympus.iptv.playlist.ShowGuide.isEpisode(title)) return false
         if (com.olympus.iptv.data.NameStrip.isSeriesTitle(title, channel.name, channel.groupTitle)) return false
         if (com.olympus.iptv.data.NameStrip.isBlankListing(title)) return true
         val program = normalize(title)
         if (program.isEmpty() || program in emptyGuide) return true
-        val channel = normalize(channelName)
-        if (channel.isEmpty()) return false
+        val words = channelWords ?: normalize(channelName).split(' ').filter { it.length > 1 }
+        if (words.isEmpty()) return false
         val programWords = program.split(' ').filter { it.length > 1 && it !in fillerWords }
-        val channelWords = channel.split(' ').filter { it.length > 1 }
         if (programWords.isEmpty()) return true
-        if (channelWords.isEmpty()) return false
-        return programWords.all { word -> word in channelWords }
+        return programWords.all { word -> word in words }
     }
 
     private fun normalize(value: String): String =
         value.lowercase(Locale.US).replace(wordBreaks, " ").trim()
 
     private fun cellsFor(channel: Channel): List<ProgramRowView.Cell> {
-        val playback = com.olympus.iptv.data.ProFeatureStore.load(appContext).playback
+        val playback = proPlayback
         val loaded = programs[channel.id]
         val key = buildString {
             append(channel.id)
@@ -424,10 +439,14 @@ class ProgramGuideAdapter(
             append(':')
             append(loaded?.lastOrNull()?.endMillis ?: 0L)
         }
-        cellCache[key]?.let { return it }
+        synchronized(cacheLock) { cellCache[key] }?.let { return it }
         val built = buildCells(channel, loaded, playback.spoilerFreeSports)
-        cellCache[key] = built
+        synchronized(cacheLock) { cellCache[key] = built }
         return built
+    }
+
+    fun warmCells(channels: List<Channel>) {
+        for (channel in channels) cellsFor(channel)
     }
 
     private fun buildCells(
@@ -449,8 +468,10 @@ class ProgramGuideAdapter(
             )
         }
         val channelName = com.olympus.iptv.data.NameStrip.shown(channel.name, channel.groupTitle)
+        val channelWords = normalize(channelName.trim()).split(' ').filter { it.length > 1 }
         val now = System.currentTimeMillis()
         val episode = com.olympus.iptv.playlist.ShowGuide.airingEpisode(channel.name)
+        val catchupCapable = channel.supportsCatchup()
         return blocks.map { block ->
             val rawTitle = block.program.guideTitle.ifEmpty { block.program.title }
             val masked = com.olympus.iptv.data.ProFilters.maskSportsSpoilers(rawTitle, maskSports)
@@ -463,14 +484,18 @@ class ProgramGuideAdapter(
             } else {
                 shown
             }
-            val filler = isChannelFiller(block.program.title, channel)
-            val kind = if (filler) EpgKind.OTHER else EpgProgramStyle.kind(block.program, channel)
-            val catchup = block.program.endMillis < now && channel.supportsCatchup()
+            val filler = isChannelFiller(block.program.title, channel, channelName.trim(), channelWords)
+            val kind = if (filler) EpgKind.OTHER else EpgProgramStyle.kind(block.program, channel, now)
+            val catchup = catchupCapable && block.program.endMillis < now
             val pill = EpgProgramStyle.pill(kind)
-            val headline = buildString {
-                if (catchup) append("\u21ba ")
-                append(body)
-                if (pill != null) append(" \u00b7 ").append(pill.uppercase(Locale.US))
+            val headline = if (!catchup && pill == null) {
+                body
+            } else {
+                buildString(body.length + 12) {
+                    if (catchup) append("\u21ba ")
+                    append(body)
+                    if (pill != null) append(" \u00b7 ").append(pill)
+                }
             }
             ProgramRowView.Cell(headline, block.left, block.width, kind, channel, block.program)
         }

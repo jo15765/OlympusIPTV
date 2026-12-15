@@ -334,10 +334,6 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
         binding.channelList.itemAnimator = null
         binding.categoryList.setHasFixedSize(true)
         binding.channelList.setHasFixedSize(true)
-        binding.categoryList.setItemViewCacheSize(16)
-        binding.channelList.setItemViewCacheSize(12)
-        binding.categoryList.setHasFixedSize(true)
-        binding.channelList.setHasFixedSize(true)
         binding.categoryList.setItemViewCacheSize(if (lowRam) 6 else if (touchPrimary) 8 else 12)
         binding.channelList.setItemViewCacheSize(if (lowRam) 8 else if (touchPrimary) 12 else 20)
         (binding.categoryList.layoutManager as androidx.recyclerview.widget.GridLayoutManager)
@@ -394,7 +390,7 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
             override fun onScrolled(recyclerView: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
                 if (dy != 0 && !guideScrollSync && (guideScrollDriver == null || guideScrollDriver == recyclerView)) {
                     guideScrollDriver = recyclerView
-                    alignGuide(recyclerView, binding.programList)
+                    syncGuideScrollStep(recyclerView, binding.programList, dy)
                 }
                 if (dy <= 0 || selectedCategoryId == null || selectedCategoryId == PlaylistLoader.FAVORITES_ID) return
                 maybePrefetchGroupPage(recyclerView)
@@ -420,7 +416,7 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
             override fun onScrolled(recyclerView: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
                 if (dy != 0 && !guideScrollSync && (guideScrollDriver == null || guideScrollDriver == recyclerView)) {
                     guideScrollDriver = recyclerView
-                    alignGuide(recyclerView, binding.channelList)
+                    syncGuideScrollStep(recyclerView, binding.channelList, dy)
                 }
                 if (dy > 0) maybePrefetchGroupPage(recyclerView)
             }
@@ -2045,7 +2041,7 @@ internal fun BrowseActivity.applyGuideColumns() {
         val reshape = binding.groupColumn.visibility != (if (showGroups) View.VISIBLE else View.GONE) ||
             binding.contentColumn.visibility != (if (showChannels) View.VISIBLE else View.GONE) ||
             binding.programPane.visibility != (if (showPrograms) View.VISIBLE else View.GONE)
-        if (!phoneChrome && reshape && row.isLaidOut && !skipGuideTransition) {
+        if (!phoneChrome && !lowRamDevice && reshape && row.isLaidOut && !skipGuideTransition) {
             TransitionManager.beginDelayedTransition(row, AutoTransition().apply { duration = 180 })
         }
         skipGuideTransition = false
@@ -2517,11 +2513,15 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                     )
                 }
                 if (generation != guideEpgStamp || isDestroyed) return@launch
+                val warmChannels = ArrayList<Channel>(displays.size)
                 for ((channel, display) in displays) {
                     rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(display))
                     programAdapter.put(channel.id, display)
                     guideEpgBusy.remove(channel.id)
+                    warmChannels.add(channel)
                 }
+                withContext(Dispatchers.Default) { programAdapter.warmCells(warmChannels) }
+                if (generation != guideEpgStamp || isDestroyed) return@launch
                 programAdapter.redrawOpenGroup()
                 if (still.isNotEmpty() && generation == guideEpgStamp && !isDestroyed) {
                     withContext(Dispatchers.IO) { epgRepo.fillVisible(saved, still) }
@@ -2580,6 +2580,8 @@ internal suspend fun BrowseActivity.fetchGuidePrograms(saved: SavedPlaylist, cha
                     }
                 }
             }
+            withContext(Dispatchers.Default) { programAdapter.warmCells(batch) }
+            if (isDestroyed) return
             programAdapter.redrawOpenGroup()
         }
     }
@@ -2678,6 +2680,23 @@ internal fun BrowseActivity.rememberGuideUi() {
 internal fun BrowseActivity.restoreGuideUiIfPossible() {
         if (!epgReady()) return
         epgCtl.restoreScrolls(browseModel, playlist?.id)
+    }
+
+internal fun BrowseActivity.syncGuideScrollStep(
+        source: androidx.recyclerview.widget.RecyclerView,
+        target: androidx.recyclerview.widget.RecyclerView,
+        dy: Int
+    ) {
+        if (binding.programPane.visibility != View.VISIBLE || guideScrollSync) return
+        if (channelAdapter.guideRowHeight > 0 && programAdapter.rowHeight == channelAdapter.guideRowHeight) {
+            guideScrollSync = true
+            target.scrollBy(0, dy)
+            guideScrollSync = false
+            if (source.computeVerticalScrollOffset() == target.computeVerticalScrollOffset()) {
+                return
+            }
+        }
+        alignGuide(source, target)
     }
 
 internal fun BrowseActivity.alignGuide(

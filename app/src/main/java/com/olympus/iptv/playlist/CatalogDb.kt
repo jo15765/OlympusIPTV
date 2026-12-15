@@ -14,7 +14,7 @@ import java.io.File
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "olympus-iptv.db", null, 18) {
+class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "olympus-iptv.db", null, 19) {
     private val appContext = context.applicationContext
     private val filesDir = appContext.filesDir
     private val lowRamDevice = com.olympus.iptv.ui.DeviceForm.isLowRam(appContext)
@@ -1860,16 +1860,48 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         after: PageCursor?,
         filter: SqlFilter = SqlFilter("", emptyList())
     ): List<com.olympus.iptv.data.Channel> {
-        val args = ArrayList<String>()
+        if (categoryId.isNullOrBlank()) {
+            return pageAfterBranch(db, playlistId, bucket, "", emptyList(), limit, after, filter)
+        }
+        val byCategory = pageAfterBranch(
+            db,
+            playlistId,
+            bucket,
+            " AND category_id=?",
+            listOf(categoryId),
+            limit,
+            after,
+            filter
+        )
+        val byGroup = pageAfterBranch(
+            db,
+            playlistId,
+            bucket,
+            " AND group_title=? AND IFNULL(category_id, '') != ?",
+            listOf(categoryId, categoryId),
+            limit,
+            after,
+            filter
+        )
+        if (byGroup.isEmpty()) return byCategory
+        if (byCategory.isEmpty()) return byGroup
+        return mergeChannelPages(byCategory, byGroup, limit)
+    }
+
+    private fun pageAfterBranch(
+        db: SQLiteDatabase,
+        playlistId: String,
+        bucket: String,
+        categorySql: String,
+        categoryArgs: List<String>,
+        limit: Int,
+        after: PageCursor?,
+        filter: SqlFilter
+    ): List<com.olympus.iptv.data.Channel> {
+        val args = ArrayList<String>(4 + categoryArgs.size + filter.args.size)
         args.add(playlistId)
         args.add(bucket)
-        val categorySql = if (categoryId.isNullOrBlank()) {
-            ""
-        } else {
-            args.add(categoryId)
-            args.add(categoryId)
-            " AND (category_id=? OR group_title=?)"
-        }
+        args.addAll(categoryArgs)
         args.addAll(filter.args)
         val cursorSql = when {
             after == null -> ""
@@ -1915,6 +1947,57 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             "number, name COLLATE NOCASE, id",
             limit.toString()
         ).use { collectList(it) }
+    }
+
+    private fun mergeChannelPages(
+        left: List<com.olympus.iptv.data.Channel>,
+        right: List<com.olympus.iptv.data.Channel>,
+        limit: Int
+    ): List<com.olympus.iptv.data.Channel> {
+        val out = ArrayList<com.olympus.iptv.data.Channel>(minOf(limit, left.size + right.size))
+        var i = 0
+        var j = 0
+        while (out.size < limit && (i < left.size || j < right.size)) {
+            val pickLeft = when {
+                i >= left.size -> false
+                j >= right.size -> true
+                else -> compareChannelPageOrder(left[i], right[j]) <= 0
+            }
+            if (pickLeft) {
+                out.add(left[i++])
+            } else {
+                out.add(right[j++])
+            }
+        }
+        return out
+    }
+
+    private fun compareChannelPageOrder(
+        a: com.olympus.iptv.data.Channel,
+        b: com.olympus.iptv.data.Channel
+    ): Int {
+        val aNum = a.number
+        val bNum = b.number
+        when {
+            aNum == null && bNum != null -> return -1
+            aNum != null && bNum == null -> return 1
+            aNum != null && bNum != null && aNum != bNum -> return aNum.compareTo(bNum)
+        }
+        val nameCmp = compareSqliteNocase(a.name, b.name)
+        if (nameCmp != 0) return nameCmp
+        return a.id.compareTo(b.id)
+    }
+
+    private fun compareSqliteNocase(a: String, b: String): Int {
+        val minLen = minOf(a.length, b.length)
+        for (idx in 0 until minLen) {
+            var ca = a[idx].code
+            var cb = b[idx].code
+            if (ca in 65..90) ca += 32
+            if (cb in 65..90) cb += 32
+            if (ca != cb) return ca - cb
+        }
+        return a.length - b.length
     }
 
     private fun collect(cursor: android.database.Cursor): List<com.olympus.iptv.data.Channel> {
@@ -2083,6 +2166,9 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             ensureEventWindowColumns(db)
             runCatching { File(filesDir, "event-windows.pending").writeText("1") }.let { }
         }
+        if (oldVersion < 19) {
+            ensureIndexes(db)
+        }
     }
 
     private fun ensureCatchupColumns(db: SQLiteDatabase) {
@@ -2165,7 +2251,10 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         )
 
         db.execSQL(
-            "CREATE INDEX IF NOT EXISTS idx_channels_group_order ON channels(playlist_id, bucket, group_title, number, name COLLATE NOCASE)"
+            "DROP INDEX IF EXISTS idx_channels_group_order"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_channels_group_order ON channels(playlist_id, bucket, group_title, number, name COLLATE NOCASE, id)"
         )
         db.execSQL(
             "CREATE INDEX IF NOT EXISTS idx_channels_cat_country ON channels(playlist_id, bucket, category_id, country_id)"
@@ -2175,6 +2264,9 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         )
         db.execSQL(
             "CREATE INDEX IF NOT EXISTS idx_channels_logo ON channels(playlist_id, logo_url)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_channels_epg_id ON channels(playlist_id, bucket, epg_channel_id)"
         )
     }
 
@@ -3991,13 +4083,21 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             ?: programs.firstOrNull { it.startMillis > now }
         if (activeProg != null && NameStrip.isBlankListing(activeProg.title)) {
             db.execSQL(
-                "UPDATE channels SET is_event_slot=1, event_start_ms=-2, event_end_ms=0 WHERE playlist_id=? AND bucket=? AND (id=? OR epg_channel_id=?)",
-                arrayOf(playlistId, LIVE, channelId, channelId)
+                "UPDATE channels SET is_event_slot=1, event_start_ms=-2, event_end_ms=0 WHERE playlist_id=? AND bucket=? AND id=?",
+                arrayOf(playlistId, LIVE, channelId)
+            )
+            db.execSQL(
+                "UPDATE channels SET is_event_slot=1, event_start_ms=-2, event_end_ms=0 WHERE playlist_id=? AND bucket=? AND epg_channel_id=?",
+                arrayOf(playlistId, LIVE, channelId)
             )
         } else if (activeProg != null && activeProg.startMillis > 0L && activeProg.endMillis > activeProg.startMillis) {
             db.execSQL(
-                "UPDATE channels SET event_start_ms=?, event_end_ms=? WHERE playlist_id=? AND bucket=? AND is_event_slot=1 AND (id=? OR epg_channel_id=?)",
-                arrayOf<Any>(activeProg.startMillis, activeProg.endMillis, playlistId, LIVE, channelId, channelId)
+                "UPDATE channels SET event_start_ms=?, event_end_ms=? WHERE playlist_id=? AND bucket=? AND is_event_slot=1 AND id=?",
+                arrayOf<Any>(activeProg.startMillis, activeProg.endMillis, playlistId, LIVE, channelId)
+            )
+            db.execSQL(
+                "UPDATE channels SET event_start_ms=?, event_end_ms=? WHERE playlist_id=? AND bucket=? AND is_event_slot=1 AND epg_channel_id=?",
+                arrayOf<Any>(activeProg.startMillis, activeProg.endMillis, playlistId, LIVE, channelId)
             )
         }
     }
