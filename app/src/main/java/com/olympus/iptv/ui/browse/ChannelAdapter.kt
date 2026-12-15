@@ -95,7 +95,7 @@ class ChannelAdapter(
         set(value) {
             if (field == value) return
             field = value
-            if (!posterMode) notifyDataSetChanged()
+            if (!posterMode && itemCount > 0) notifyItemRangeChanged(0, itemCount)
         }
     var guideRowsFocusable = true
     var guideRowHeight = 0
@@ -144,10 +144,7 @@ class ChannelAdapter(
         this.groupLabel = groupLabel
         this.sequentialNumbers = sequentialNumbers
         if (replaceAll) {
-            items.clear()
-            items.addAll(list)
-            rebuildIndex()
-            notifyDataSetChanged()
+            replaceRows(list)
             return
         }
         val old = items.toList()
@@ -206,11 +203,26 @@ class ChannelAdapter(
 
     fun removeAll(ids: Set<String>) {
         if (ids.isEmpty()) return
-        val before = items.size
-        items.removeAll { it.id in ids }
-        if (items.size == before) return
+        var removed = 0
+        for (index in items.indices.reversed()) {
+            if (items[index].id !in ids) continue
+            items.removeAt(index)
+            notifyItemRemoved(index)
+            removed += 1
+        }
+        if (removed > 0) rebuildIndex()
+    }
+
+    private fun replaceRows(list: List<Channel>) {
+        val previous = items.size
+        items.clear()
+        items.addAll(list)
         rebuildIndex()
-        notifyDataSetChanged()
+        val next = items.size
+        val shared = minOf(previous, next)
+        if (shared > 0) notifyItemRangeChanged(0, shared)
+        if (next > previous) notifyItemRangeInserted(previous, next - previous)
+        else if (previous > next) notifyItemRangeRemoved(next, previous - next)
     }
 
     fun remove(channelId: String) {

@@ -239,7 +239,10 @@ object CatalogIngest {
             report("Cloud $bucket catalog is empty, so the app is loading channels from the provider instead")
             return CloudSync(CloudSyncState.UNAVAILABLE)
         }
-        if (bucket == CatalogDb.LIVE) applyCloudGuideIds(db, playlist.id, cloud.channels, stampPrefs)
+        if (bucket == CatalogDb.LIVE) {
+            applyCloudGuideIds(db, playlist.id, cloud.channels, stampPrefs)
+            app.epgRepository.noteGuideIds(playlist.id)
+        }
         val cache = CatalogCache(app)
         val hashes = cache.readHashes(playlist.id, bucket).toMutableMap()
         val inserted = db.insertMissing(playlist.id, bucket, cloud.categories, emptyList())

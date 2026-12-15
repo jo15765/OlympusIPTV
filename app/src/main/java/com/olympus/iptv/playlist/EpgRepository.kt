@@ -32,7 +32,8 @@ class EpgRepository(
     xmltvByChannel: Map<String, List<EpgProgram>> = emptyMap()
 ) {
     private var guide = XmltvIndex.Guide.from(xmltvByChannel)
-    private val cache = ConcurrentHashMap<String, List<EpgProgram>>()
+    private val programCache = LinkedHashMap<String, List<EpgProgram>>(CACHE_CAP, 0.75f, true)
+    private val programCacheLock = Any()
     private val windows = LruCache<String, List<EpgProgram>>(512)
     private val parsedNames = ConcurrentHashMap<String, List<EpgProgram>>()
     private val inflight = ConcurrentHashMap<String, Mutex>()
@@ -40,6 +41,7 @@ class EpgRepository(
     private val guideLock = Mutex()
     private val guideStamps = ConcurrentHashMap<String, Long>()
     private val guideChanges = MutableStateFlow(0)
+    private val guideLinks = MutableStateFlow(0)
     private var disk: CatalogDb? = null
     private var refreshScope: kotlinx.coroutines.CoroutineScope? = null
     private var awaitGuideIds: (suspend () -> Unit)? = null
@@ -51,6 +53,10 @@ class EpgRepository(
     @Volatile private var retryJob: Job? = null
     private val quiet = ConcurrentHashMap<String, Long>()
     private val liveEpgIds = ConcurrentHashMap<String, String>()
+    private val guideIdMisses = ConcurrentHashMap<String, Int>()
+    @Volatile private var guideLinkEpochValue = 0
+    @Volatile private var loadedEpgPlaylist = ""
+    @Volatile private var loadedEpgIdCount = -1
     private val storeDispatcher by lazy {
         java.util.concurrent.Executors.newSingleThreadExecutor { task ->
             Thread(task, "guide-store").apply {
@@ -61,6 +67,10 @@ class EpgRepository(
     }
 
     val guideEpoch: StateFlow<Int> get() = guideChanges
+
+    fun guideLinkEpoch(): Int = guideLinkEpochValue
+
+    val guideLinksEpoch: StateFlow<Int> get() = guideLinks
 
     fun guideInMemory(): Boolean = guide.size > 0
 
@@ -94,10 +104,12 @@ class EpgRepository(
         if (nameEpg == enabled) return false
         nameEpg = enabled
         if (enabled) {
-            cache.entries.removeIf { it.value.isEmpty() }
+            synchronized(programCacheLock) {
+                programCache.entries.removeIf { it.value.isEmpty() }
+            }
         } else {
             parsedNames.clear()
-            cache.clear()
+            synchronized(programCacheLock) { programCache.clear() }
             windows.evictAll()
         }
         return true
@@ -113,8 +125,10 @@ class EpgRepository(
             kept += 1
         }
         nameEpg = true
-        cache.entries.removeIf { it.key.startsWith(prefix) && it.value.isEmpty() }
-        trimCache()
+        synchronized(programCacheLock) {
+            programCache.entries.removeIf { it.key.startsWith(prefix) && it.value.isEmpty() }
+        }
+        trimProgramCache()
         trimParsedNames()
     }
 
@@ -361,6 +375,7 @@ class EpgRepository(
 
     suspend fun fillVisible(playlist: SavedPlaylist, channels: List<Channel>) {
         if (playlist.type != PlaylistType.XTREAM || channels.isEmpty()) return
+        refreshVisibleGuideIds(playlist.id, channels)
         val ids = LinkedHashSet<String>()
         for (channel in channels) {
             if (channel.kind != ContentKind.LIVE) continue
@@ -499,10 +514,73 @@ class EpgRepository(
         guideChanged()
     }
 
+    fun noteGuideIds(playlistId: String) {
+        refreshGuideLinks(playlistId, force = true)
+    }
+
     private fun rememberEpgIds(playlistId: String) {
-        if (liveEpgIds.isNotEmpty()) return
-        val ids = disk?.liveEpgIds(playlistId) ?: return
-        if (ids.isNotEmpty()) liveEpgIds.putAll(ids)
+        refreshGuideLinks(playlistId, force = false)
+    }
+
+    private fun refreshGuideLinks(playlistId: String, force: Boolean) {
+        val db = disk ?: return
+        val count = db.liveEpgIdCount(playlistId)
+        if (!force &&
+            playlistId == loadedEpgPlaylist &&
+            count == loadedEpgIdCount &&
+            liveEpgIds.isNotEmpty()
+        ) {
+            return
+        }
+        if (count <= 0 && liveEpgIds.isEmpty()) return
+        val ids = db.liveEpgIds(playlistId)
+        if (ids.isEmpty()) return
+        var changed = liveEpgIds.isEmpty() || playlistId != loadedEpgPlaylist
+        if (!changed) {
+            for ((id, epg) in ids) {
+                if (liveEpgIds[id] != epg) {
+                    changed = true
+                    break
+                }
+            }
+        }
+        liveEpgIds.putAll(ids)
+        loadedEpgPlaylist = playlistId
+        loadedEpgIdCount = count
+        if (!changed) return
+        guideIdMisses.clear()
+        guideLinkEpochValue += 1
+        guideLinks.value = guideLinkEpochValue
+    }
+
+    internal fun refreshVisibleGuideIds(playlistId: String, channels: List<Channel>) {
+        rememberEpgIds(playlistId)
+        val epoch = guideLinkEpochValue
+        val need = ArrayList<String>()
+        for (channel in channels) {
+            if (channel.kind != ContentKind.LIVE || channel.id.isBlank()) continue
+            if (!liveEpgIds[channel.id].isNullOrBlank()) continue
+            if (guideIdMisses[channel.id] == epoch) continue
+            need.add(channel.id)
+        }
+        if (need.isEmpty()) return
+        val fresh = disk?.epgIdsFor(playlistId, need).orEmpty()
+        var updated = false
+        for (id in need) {
+            val epg = fresh[id]?.takeIf {
+                it.isNotBlank() && !com.olympus.iptv.data.NameStrip.isDummyEpgId(it)
+            }
+            if (epg == null) {
+                guideIdMisses[id] = epoch
+                continue
+            }
+            guideIdMisses.remove(id)
+            if (liveEpgIds.put(id, epg) != epg) updated = true
+        }
+        if (updated) {
+            guideLinkEpochValue += 1
+            guideLinks.value = guideLinkEpochValue
+        }
     }
 
     fun guideKeys(channel: Channel): List<String> {
@@ -594,7 +672,7 @@ class EpgRepository(
     }
 
     private fun guideChanged() {
-        cache.clear()
+        synchronized(programCacheLock) { programCache.clear() }
         quiet.clear()
         windows.evictAll()
         guideChanges.value = guideChanges.value + 1
@@ -740,7 +818,7 @@ class EpgRepository(
         deferStore: Boolean = false
     ): GuideLoad {
         val key = cacheKey(playlist, channel)
-        cache[key]?.let { return GuideLoad(it) }
+        cachedPrograms(key)?.let { return GuideLoad(it) }
         val fromMemory = fromGuide(channel)
         if (fromMemory.isNotEmpty()) {
             putCache(key, fromMemory)
@@ -766,7 +844,7 @@ class EpgRepository(
 
         val mutex = inflight.getOrPut(key) { Mutex() }
         return mutex.withLock {
-            cache[key]?.let { return GuideLoad(it) }
+            cachedPrograms(key)?.let { return GuideLoad(it) }
             val chosen = choosePrograms(playlist, channel)
             if (chosen.isEmpty() && saved != null) return GuideLoad(saved)
             val programs = chosen
@@ -877,24 +955,37 @@ class EpgRepository(
         return Regex("(\\d{1,4})\\s*$").find(head)?.groupValues?.get(1)
     }
 
+    private fun cachedPrograms(key: String): List<EpgProgram>? =
+        synchronized(programCacheLock) { programCache[key] }
+
     private fun putCache(key: String, programs: List<EpgProgram>) {
         val now = System.currentTimeMillis()
-        cache[key] = programs.map { EpgTiming.dress(it, now) }
-        trimCache()
+        val dressed = programs.map { EpgTiming.dress(it, now) }
+        synchronized(programCacheLock) {
+            programCache[key] = dressed
+            trimProgramCacheLocked()
+        }
+    }
+
+    private fun trimProgramCache() {
+        synchronized(programCacheLock) { trimProgramCacheLocked() }
+    }
+
+    private fun trimProgramCacheLocked() {
+        val over = programCache.size - CACHE_CAP
+        if (over <= 0) return
+        val drop = over + CACHE_CAP / 4
+        var removed = 0
+        while (removed < drop && programCache.isNotEmpty()) {
+            programCache.remove(programCache.entries.first().key)
+            removed += 1
+        }
     }
 
     fun trimForPressure() {
         windows.evictAll()
-        cache.clear()
+        synchronized(programCacheLock) { programCache.clear() }
         parsedNames.clear()
-    }
-
-    private fun trimCache() {
-        val over = cache.size - CACHE_CAP
-        if (over <= 0) return
-        val drop = over + CACHE_CAP / 4
-        val keys = cache.keys.take(drop)
-        for (key in keys) cache.remove(key)
     }
 
     private fun trimParsedNames() {
@@ -913,7 +1004,7 @@ class EpgRepository(
         if (channelIds.isEmpty()) return
         for (id in channelIds) {
             val key = "$playlistId::$id"
-            cache.remove(key)
+            synchronized(programCacheLock) { programCache.remove(key) }
             parsedNames.remove(key)
         }
         windows.evictAll()
@@ -921,8 +1012,10 @@ class EpgRepository(
 
     fun evictExpired(now: Long = System.currentTimeMillis()) {
         windows.evictAll()
-        cache.entries.removeIf { (_, list) ->
-            list.isEmpty() || list.none { it.endMillis > now }
+        synchronized(programCacheLock) {
+            programCache.entries.removeIf { (_, list) ->
+                list.isEmpty() || list.none { it.endMillis > now }
+            }
         }
     }
 

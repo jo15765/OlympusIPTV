@@ -842,7 +842,10 @@ internal fun BrowseActivity.showCatalog(fetched: LoadedPlaylist, config: LineupC
             delay(20_000L)
             app.catalogDb.maintainAfterRefresh()
         }
-        if (epgRepo.useNameEpg(config.nameEpg == true)) epgCache.clear()
+        if (epgRepo.useNameEpg(config.nameEpg == true)) {
+            epgCache.clear()
+            epgRecent.clear()
+        }
         val savedId = playlist?.id
         if (!savedId.isNullOrBlank()) {
             val appJobs = application as OlympusIptvApp

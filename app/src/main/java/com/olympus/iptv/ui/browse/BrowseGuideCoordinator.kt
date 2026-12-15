@@ -135,6 +135,8 @@ internal fun BrowseActivity.refreshUnhealthy() {
 
 internal fun BrowseActivity.rememberEpg(channelId: String, epg: EpgNowNext) {
         epgCache[channelId] = epg
+        epgRecent.remove(channelId)
+        epgRecent.addLast(channelId)
         if (!categoryAdapter.textOnly &&
             section == GuideSection.TV &&
             groupSampleIds.values.any { channelId in it }
@@ -142,9 +144,20 @@ internal fun BrowseActivity.rememberEpg(channelId: String, epg: EpgNowNext) {
             categoryAdapter.refreshDetails()
         }
         if (epgCache.size <= EPG_CACHE_CAP) return
-        val drop = epgCache.size - (EPG_CACHE_CAP * 3 / 4)
-        val keys = epgCache.keys.take(drop)
-        for (key in keys) epgCache.remove(key)
+        val protect = HashSet<String>()
+        for (channel in onScreenChannels()) protect.add(channel.id)
+        focusedChannel?.id?.let { protect.add(it) }
+        var kept = 0
+        while (epgCache.size > EPG_CACHE_CAP && epgRecent.isNotEmpty() && kept < epgRecent.size) {
+            val oldest = epgRecent.removeFirst()
+            if (oldest in protect && epgCache.containsKey(oldest)) {
+                epgRecent.addLast(oldest)
+                kept += 1
+                continue
+            }
+            kept = 0
+            epgCache.remove(oldest)
+        }
     }
 
 internal fun BrowseActivity.wireLazyPanes() {
@@ -425,7 +438,7 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
                     if (programAdapter.setWindow(start, GuideMetrics.end(start))) {
                         buildProgramHeader()
                     }
-                    epgRepo.evictExpired(now)
+                    lifecycleScope.launch(Dispatchers.IO) { epgRepo.evictExpired(now) }
                     positionNowLine(programAdapter.scrollX)
                     if (binding.guideDate.visibility == View.VISIBLE) tickGuideHeader()
 
@@ -1056,7 +1069,10 @@ internal fun BrowseActivity.publishAdded(delta: CatalogDb.Added, bucket: String)
                         seriesLoadError = null
                     )
                 }
-                val config = (application as OlympusIptvApp).playlistStore.lineup(playlist?.id ?: return@withLock)
+                val playlistId = playlist?.id ?: return@withLock
+                val config = withContext(Dispatchers.IO) {
+                    (application as OlympusIptvApp).playlistStore.lineup(playlistId)
+                }
                 val openGuide = loaded == null &&
                     !panes.isDeviceVisible() &&
                     !panes.isAboutVisible() &&
@@ -1118,6 +1134,7 @@ internal fun BrowseActivity.applySavedLineup() {
         val saved = playlist ?: return
         val app = application as OlympusIptvApp
         epgCache.clear()
+        epgRecent.clear()
         val staged = app.stagedLineup?.takeIf { it.first == saved.id }?.second
         channelJob?.cancel()
         channelQuery++
@@ -2095,7 +2112,9 @@ internal fun BrowseActivity.applyGuideColumns() {
                 glm.spanCount = desired
                 binding.categoryList.recycledViewPool.clear()
                 binding.categoryList.invalidateItemDecorations()
-                categoryAdapter.notifyDataSetChanged()
+                if (categoryAdapter.itemCount > 0) {
+                    categoryAdapter.notifyItemRangeChanged(0, categoryAdapter.itemCount)
+                }
                 binding.categoryList.requestLayout()
             }
         }
@@ -2106,7 +2125,9 @@ internal fun BrowseActivity.applyGuideColumns() {
         val textRows = !phoneChrome
         if (categoryAdapter.textOnly != textRows) {
             categoryAdapter.textOnly = textRows
-            categoryAdapter.notifyDataSetChanged()
+            if (categoryAdapter.itemCount > 0) {
+                categoryAdapter.notifyItemRangeChanged(0, categoryAdapter.itemCount)
+            }
         }
         binding.channelHeader.visibility = View.VISIBLE
         if (titanRails) {
@@ -2414,7 +2435,7 @@ internal fun BrowseActivity.loadVisibleGuidePrograms() {
         if (section != GuideSection.TV || binding.programPane.visibility != View.VISIBLE) return
         val channels = onScreenChannels()
         if (channels.isEmpty()) return
-        val stamp = channels.joinToString(",") { it.id }
+        val stamp = "${epgRepo.guideLinkEpoch()}:" + channels.joinToString(",") { it.id }
         val covered = stamp == guideEpgStamp &&
             (guideJob?.isActive == true || channels.none {
                 it.kind == ContentKind.LIVE && programAdapter.programsFor(it.id) == null
@@ -2453,6 +2474,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
         guideJob?.cancel()
         guideJob = lifecycleScope.launch {
             try {
+                withContext(Dispatchers.IO) { epgRepo.refreshVisibleGuideIds(saved.id, missing) }
                 if (epgRepo.guideInMemory()) {
                     fetchGuidePrograms(saved, missing)
                 } else {
@@ -2496,7 +2518,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                 }
                 if (generation != guideEpgStamp || isDestroyed) return@launch
                 for ((channel, display) in displays) {
-                    epgCache[channel.id] = com.olympus.iptv.playlist.EpgUtils.nowNext(display)
+                    rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(display))
                     programAdapter.put(channel.id, display)
                     guideEpgBusy.remove(channel.id)
                 }
@@ -2539,7 +2561,7 @@ internal suspend fun BrowseActivity.fetchGuidePrograms(saved: SavedPlaylist, cha
                 val id = channel.id
                 val list = displays[id] ?: pulled[id].orEmpty()
                 val nowNext = com.olympus.iptv.playlist.EpgUtils.nowNext(list)
-                epgCache[id] = nowNext
+                rememberEpg(id, nowNext)
                 val slot = currentFocus?.tag as? ProgramGuideAdapter.Slot
                 val keep = slot != null && visibleChannels.getOrNull(slot.row)?.id == id
                 programAdapter.put(id, list)

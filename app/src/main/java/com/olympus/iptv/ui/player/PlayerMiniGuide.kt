@@ -42,12 +42,20 @@ class PlayerMiniGuide(
     fun isOpen(): Boolean = panel.visibility == View.VISIBLE
 
     fun show(currentId: String?) {
+        val previous = rows.size
+        val next = channels().sortedByDescending { sameShow(it) && it.id != currentId }
         rows.clear()
-        rows.addAll(channels().sortedByDescending { sameShow(it) && it.id != currentId })
-        if (rows.isEmpty()) return
+        rows.addAll(next)
+        if (rows.isEmpty()) {
+            if (previous > 0) adapter.notifyItemRangeRemoved(0, previous)
+            return
+        }
         selected = rows.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
         playingId = currentId
-        adapter.notifyDataSetChanged()
+        val shared = minOf(previous, rows.size)
+        if (shared > 0) adapter.notifyItemRangeChanged(0, shared)
+        if (rows.size > previous) adapter.notifyItemRangeInserted(previous, rows.size - previous)
+        else if (previous > rows.size) adapter.notifyItemRangeRemoved(rows.size, previous - rows.size)
         panel.visibility = View.VISIBLE
         list.scrollToPosition(selected)
         list.post {
@@ -74,7 +82,8 @@ class PlayerMiniGuide(
     }
 
     fun refresh() {
-        adapter.notifyDataSetChanged()
+        if (rows.isEmpty()) return
+        adapter.notifyItemRangeChanged(0, rows.size)
     }
 
     fun tune() {

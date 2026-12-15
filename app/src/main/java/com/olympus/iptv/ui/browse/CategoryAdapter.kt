@@ -136,10 +136,14 @@ class CategoryAdapter(
             matchesText && matchesGenre(category, genre)
         }
         val old = items.toList()
-        if (textOnly || old.isEmpty() || next.isEmpty()) {
+        if (old.isEmpty() || next.isEmpty()) {
+            val previous = items.size
             items.clear()
             items.addAll(next)
-            notifyDataSetChanged()
+            val shared = minOf(previous, items.size)
+            if (shared > 0) notifyItemRangeChanged(0, shared)
+            if (items.size > previous) notifyItemRangeInserted(previous, items.size - previous)
+            else if (previous > items.size) notifyItemRangeRemoved(items.size, previous - items.size)
             return
         }
         val token = submitGeneration.incrementAndGet()

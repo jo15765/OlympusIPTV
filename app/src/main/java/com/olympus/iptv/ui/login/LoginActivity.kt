@@ -24,7 +24,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
@@ -61,11 +60,18 @@ class LoginActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val saved = runBlocking { store.session.first() }
-        if (saved != null && !saved.email.isNullOrBlank()) {
-            openBrowse(saved.id)
-            return
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) { store.session.first() }
+            if (isFinishing) return@launch
+            if (saved != null && !saved.email.isNullOrBlank()) {
+                openBrowse(saved.id)
+                return@launch
+            }
+            showLogin()
         }
+    }
+
+    private fun showLogin() {
         binding = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(binding.root)
         com.olympus.iptv.ui.DeviceCompat.applySafeInsets(binding.root)

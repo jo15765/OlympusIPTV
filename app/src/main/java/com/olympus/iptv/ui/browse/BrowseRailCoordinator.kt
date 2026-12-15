@@ -1572,7 +1572,9 @@ internal fun BrowseActivity.relayoutBrowseGrids(onlyIfChanged: Boolean = false) 
             binding.categoryList.layoutManager =
                 androidx.recyclerview.widget.GridLayoutManager(this, categorySpan)
             binding.categoryList.layoutManager?.onRestoreInstanceState(categoryState)
-            categoryAdapter.notifyDataSetChanged()
+            if (categoryAdapter.itemCount > 0) {
+                categoryAdapter.notifyItemRangeChanged(0, categoryAdapter.itemCount)
+            }
             binding.categoryList.requestLayout()
         }
         if (chanNeedsSwap || !onlyIfChanged) {
@@ -1584,7 +1586,9 @@ internal fun BrowseActivity.relayoutBrowseGrids(onlyIfChanged: Boolean = false) 
                 androidx.recyclerview.widget.LinearLayoutManager(this)
             }
             binding.channelList.layoutManager?.onRestoreInstanceState(channelState)
-            channelAdapter.notifyDataSetChanged()
+            if (channelAdapter.itemCount > 0) {
+                channelAdapter.notifyItemRangeChanged(0, channelAdapter.itemCount)
+            }
             binding.channelList.requestLayout()
         }
         binding.guideRow.requestLayout()

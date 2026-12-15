@@ -201,6 +201,7 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
     internal var favoritesLoaded = false
 
     internal val epgCache = java.util.concurrent.ConcurrentHashMap<String, EpgNowNext>()
+    internal val epgRecent = ArrayDeque<String>()
     internal val groupClockFormat = SimpleDateFormat("MM/dd/yyyy  hh:mm a", Locale.US)
     internal val welcomeDateFormat = SimpleDateFormat("MM/dd/yyyy", Locale.US)
     internal val welcomeTimeFormat = SimpleDateFormat("h:mm:ss a", Locale.US)
@@ -523,6 +524,17 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
             var seen = epgRepo.guideEpoch.value
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 epgRepo.guideEpoch.collect { epoch ->
+                    if (epoch == seen) return@collect
+                    seen = epoch
+                    if (isDestroyed || !viewReady() || !guideReady()) return@collect
+                    loadVisibleGuidePrograms()
+                }
+            }
+        }
+        lifecycleScope.launch {
+            var seen = epgRepo.guideLinkEpoch()
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                epgRepo.guideLinksEpoch.collect { epoch ->
                     if (epoch == seen) return@collect
                     seen = epoch
                     if (isDestroyed || !viewReady() || !guideReady()) return@collect

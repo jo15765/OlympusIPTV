@@ -367,16 +367,21 @@ class FreshFragment : Fragment() {
             usable.add(row)
         }
         if (usable.isEmpty()) {
+            val previous = rows.size
             rows.clear()
-            adapter.notifyDataSetChanged()
+            if (previous > 0) adapter.notifyItemRangeRemoved(0, previous)
             showStatus(R.string.fresh_none_this_week)
             return
         }
         val same = rows.size == usable.size && rows.indices.all { rows[it] == usable[it] }
         if (!same) {
+            val previous = rows.size
             rows.clear()
             rows.addAll(usable)
-            adapter.notifyDataSetChanged()
+            val shared = minOf(previous, rows.size)
+            if (shared > 0) adapter.notifyItemRangeChanged(0, shared)
+            if (rows.size > previous) adapter.notifyItemRangeInserted(previous, rows.size - previous)
+            else if (previous > rows.size) adapter.notifyItemRangeRemoved(rows.size, previous - rows.size)
         }
         binding.freshStatus.visibility = View.GONE
         binding.freshList.post {
@@ -957,7 +962,10 @@ class FreshFragment : Fragment() {
         val key = if (title.bucket == CatalogDb.SERIES) "series:${title.id}" else "vod:${title.id}"
         val adding = key !in favoriteKeys
         if (adding) favoriteKeys.add(key) else favoriteKeys.remove(key)
-        adapter.notifyDataSetChanged()
+        val index = rows.indexOfFirst { it.id == title.id && it.bucket == title.bucket }
+        if (index >= 0) adapter.notifyItemChanged(index) else if (rows.isNotEmpty()) {
+            adapter.notifyItemRangeChanged(0, rows.size)
+        }
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             app.playlistStore.setFavorite(playlistId, key, adding)
         }
@@ -1062,9 +1070,13 @@ class FreshFragment : Fragment() {
         private val numbers = ArrayList<Int>()
 
         fun submit(list: List<Int>) {
+            val previous = numbers.size
             numbers.clear()
             numbers.addAll(list)
-            notifyDataSetChanged()
+            val shared = minOf(previous, numbers.size)
+            if (shared > 0) notifyItemRangeChanged(0, shared)
+            if (numbers.size > previous) notifyItemRangeInserted(previous, numbers.size - previous)
+            else if (previous > numbers.size) notifyItemRangeRemoved(numbers.size, previous - numbers.size)
         }
 
         fun refreshSelection() {
@@ -1108,9 +1120,13 @@ class FreshFragment : Fragment() {
         private val items = ArrayList<Channel>()
 
         fun submit(list: List<Channel>) {
+            val previous = items.size
             items.clear()
             items.addAll(list)
-            notifyDataSetChanged()
+            val shared = minOf(previous, items.size)
+            if (shared > 0) notifyItemRangeChanged(0, shared)
+            if (items.size > previous) notifyItemRangeInserted(previous, items.size - previous)
+            else if (previous > items.size) notifyItemRangeRemoved(items.size, previous - items.size)
         }
 
         override fun getItemId(position: Int): Long =

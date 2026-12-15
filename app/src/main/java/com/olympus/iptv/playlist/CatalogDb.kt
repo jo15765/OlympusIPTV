@@ -3779,6 +3779,30 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         out
     }
 
+    fun epgIdsFor(playlistId: String, channelIds: Collection<String>): Map<String, String> = read {
+        if (playlistId.isBlank() || channelIds.isEmpty()) return@read emptyMap()
+        val out = HashMap<String, String>()
+        val db = readableDatabase
+        for (chunk in channelIds.asSequence().filter { it.isNotBlank() }.distinct().chunked(40)) {
+            val marks = chunk.joinToString(",") { "?" }
+            val args = ArrayList<String>(chunk.size + 2)
+            args.add(playlistId)
+            args.add(LIVE)
+            args.addAll(chunk)
+            db.rawQuery(
+                "SELECT id, epg_channel_id FROM channels WHERE playlist_id=? AND bucket=? AND id IN ($marks)",
+                args.toTypedArray()
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0) ?: continue
+                    val epgId = cursor.getString(1) ?: continue
+                    if (epgId.isNotBlank()) out[id] = epgId
+                }
+            }
+        }
+        out
+    }
+
     fun epgChannelId(playlistId: String, channelId: String): String? = read {
         if (playlistId.isBlank() || channelId.isBlank()) return@read null
         runCatching {
