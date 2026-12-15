@@ -2459,7 +2459,7 @@ internal fun BrowseActivity.warmFavoriteAndRecentEpg() {
                     if (!seen.add(id)) continue
                     val row = db.readChannel(saved.id, CatalogDb.LIVE, id) ?: continue
                     if (row.kind == ContentKind.LIVE && row.seriesId.isNullOrBlank()) out.add(row)
-                    if (out.size >= 12) break
+                    if (out.size >= 60) break
                 }
                 for (entry in recentEntries) {
                     if (entrySection(entry) != "live") continue
@@ -2472,6 +2472,15 @@ internal fun BrowseActivity.warmFavoriteAndRecentEpg() {
                 out
             }
             if (channels.isEmpty() || isDestroyed) return@launch
+            delay(1_500L)
+            if (isDestroyed) return@launch
+            withContext(Dispatchers.IO) {
+                for (batch in channels.chunked(12)) {
+                    if (!isActive) return@withContext
+                    runCatching { epgRepo.fillVisible(saved, batch) }.let { }
+                }
+            }
+            if (isDestroyed) return@launch
             prefetchEpg(channels)
         }
     }

@@ -3,7 +3,9 @@ package com.olympus.iptv.playlist
 import android.os.Process
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 enum class CatalogKind { LIVE, MOVIES, SHOWS }
 
@@ -83,13 +85,20 @@ object CatalogLanes {
         priority: Int,
         kind: CatalogKind
     ): CoroutineDispatcher {
-        val threads = Executors.newFixedThreadPool(size) { runnable ->
+        val threads = ThreadPoolExecutor(
+            size,
+            size,
+            30L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue()
+        ) { runnable ->
             Thread({
                 runCatching { Process.setThreadPriority(priority) }
                 kindLocal.set(kind)
                 runnable.run()
             }, name).apply { isDaemon = true }
         }
+        threads.allowCoreThreadTimeOut(true)
         return threads.asCoroutineDispatcher()
     }
 }

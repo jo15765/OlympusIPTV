@@ -1387,6 +1387,9 @@ internal fun BrowseActivity.hostOnResume() {
         paintNowPlayingBar()
         paintFreshCount()
         lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { (application as OlympusIptvApp).catalogDb.restoreMemory() }.let { }
+            }
             val store = (application as OlympusIptvApp).playlistStore
             val prefs = withContext(Dispatchers.IO) { store.devicePrefs() }
             pipGestures = withContext(Dispatchers.IO) { store.pipSwipeHome() }
@@ -2432,11 +2435,16 @@ internal fun BrowseActivity.loadVisibleGuidePrograms() {
         val channels = onScreenChannels()
         if (channels.isEmpty()) return
         val stamp = "${epgRepo.guideLinkEpoch()}:" + channels.joinToString(",") { it.id }
-        val covered = stamp == guideEpgStamp &&
-            (guideJob?.isActive == true || channels.none {
-                it.kind == ContentKind.LIVE && programAdapter.programsFor(it.id) == null
-            })
-        if (covered) return
+        val waiting = channels.filter { channel ->
+            channel.kind == ContentKind.LIVE && programAdapter.programsFor(channel.id).isNullOrEmpty()
+        }
+        if (waiting.isEmpty()) {
+            if (stamp == guideEpgStamp) return
+            guideEpgStamp = stamp
+            loadGuidePrograms(channels)
+            return
+        }
+        if (waiting.all { it.id in guideEpgBusy }) return
         guideEpgStamp = stamp
         loadGuidePrograms(channels)
     }
@@ -2448,9 +2456,10 @@ internal fun BrowseActivity.nameOnlyGuideGroup(): Boolean {
     }
 
 internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
-        guideEpgBusy.clear()
         val missing = channels.filter { channel ->
-            channel.kind == ContentKind.LIVE && programAdapter.programsFor(channel.id).isNullOrEmpty()
+            channel.kind == ContentKind.LIVE &&
+                programAdapter.programsFor(channel.id).isNullOrEmpty() &&
+                channel.id !in guideEpgBusy
         }
         missing.forEach { guideEpgBusy.add(it.id) }
         if (missing.isEmpty()) {
@@ -2466,8 +2475,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
             guideEpgStamp = ""
             return
         }
-        val generation = guideEpgStamp
-        guideJob?.cancel()
+        val focusId = focusedGuideChannel(missing)?.id
         guideJob = lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) { epgRepo.refreshVisibleGuideIds(saved.id, missing) }
@@ -2485,7 +2493,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                         nowMs + 14L * 3_600_000L
                     )
                 }
-                if (generation != guideEpgStamp || isDestroyed) return@launch
+                if (isDestroyed) return@launch
                 val now = com.olympus.iptv.playlist.EpgUtils.now()
                 val still = ArrayList<Channel>()
                 val ready = ArrayList<Pair<Channel, List<com.olympus.iptv.data.EpgProgram>>>()
@@ -2498,7 +2506,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                         continue
                     }
                     val upcoming = list.filter { it.endMillis > now }.sortedBy { it.startMillis }.take(96)
-                    if (!com.olympus.iptv.data.NameStrip.hasAiringListing(channel, upcoming)) {
+                    if (upcoming.isEmpty()) {
                         still.add(channel)
                         continue
                     }
@@ -2512,7 +2520,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                         ready
                     )
                 }
-                if (generation != guideEpgStamp || isDestroyed) return@launch
+                if (isDestroyed) return@launch
                 val warmChannels = ArrayList<Channel>(displays.size)
                 for ((channel, display) in displays) {
                     rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(display))
@@ -2521,13 +2529,22 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                     warmChannels.add(channel)
                 }
                 withContext(Dispatchers.Default) { programAdapter.warmCells(warmChannels) }
-                if (generation != guideEpgStamp || isDestroyed) return@launch
+                if (isDestroyed) return@launch
                 programAdapter.redrawOpenGroup()
-                if (still.isNotEmpty() && generation == guideEpgStamp && !isDestroyed) {
-                    withContext(Dispatchers.IO) { epgRepo.fillVisible(saved, still) }
-                    fetchGuidePrograms(saved, still)
+                if (still.isNotEmpty() && !isDestroyed) {
+                    val ordered = ArrayList<Channel>(still.size)
+                    if (focusId != null) still.filterTo(ordered) { it.id == focusId }
+                    still.filterTo(ordered) { it.id != focusId }
+                    val lead = ordered.take(1)
+                    val rest = ordered.drop(1)
+                    withContext(Dispatchers.IO) { epgRepo.fillVisible(saved, lead) }
+                    if (!isDestroyed) fetchGuidePrograms(saved, lead)
+                    if (rest.isNotEmpty() && !isDestroyed) {
+                        withContext(Dispatchers.IO) { epgRepo.fillVisible(saved, rest) }
+                        if (!isDestroyed) fetchGuidePrograms(saved, rest)
+                    }
                 }
-                if (generation == guideEpgStamp && !isDestroyed && previewReady()) {
+                if (!isDestroyed && previewReady()) {
                     maybeShowGuidePip()
                 }
                 }
@@ -2536,7 +2553,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
             } catch (error: Throwable) {
                 com.olympus.iptv.AppLog.error("Guide", "The program guide failed to load", error)
             } finally {
-                if (generation == guideEpgStamp) missing.forEach { guideEpgBusy.remove(it.id) }
+                missing.forEach { guideEpgBusy.remove(it.id) }
             }
             if (isDestroyed) return@launch
             binding.programList.post {
@@ -2852,6 +2869,17 @@ internal fun BrowseActivity.indexedPool(data: LoadedPlaylist, sectionNow: GuideS
         }
         if (map.isEmpty()) return null
         return map[categoryId].orEmpty()
+    }
+
+internal fun BrowseActivity.focusedGuideChannel(channels: List<Channel>): Channel? {
+        val slot = currentFocus?.tag as? ProgramGuideAdapter.Slot
+        val fromGuide = slot?.let { visibleChannels.getOrNull(it.row) }
+        if (fromGuide != null && channels.any { it.id == fromGuide.id }) return fromGuide
+        val child = binding.channelList.focusedChild
+        val pos = if (child != null) binding.channelList.getChildAdapterPosition(child) else -1
+        val fromList = if (pos >= 0) visibleChannels.getOrNull(pos) else null
+        if (fromList != null && channels.any { it.id == fromList.id }) return fromList
+        return channels.firstOrNull()
     }
 
 internal fun BrowseActivity.onScreenChannels(): List<Channel> {

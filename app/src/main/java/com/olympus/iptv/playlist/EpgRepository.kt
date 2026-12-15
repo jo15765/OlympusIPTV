@@ -373,8 +373,14 @@ class EpgRepository(
         if (playlist.type != PlaylistType.XTREAM) return
     }
 
+    private val visibleFillGate = Mutex()
+
     suspend fun fillVisible(playlist: SavedPlaylist, channels: List<Channel>) {
         if (playlist.type != PlaylistType.XTREAM || channels.isEmpty()) return
+        visibleFillGate.withLock { fillVisibleLocked(playlist, channels) }
+    }
+
+    private suspend fun fillVisibleLocked(playlist: SavedPlaylist, channels: List<Channel>) {
         refreshVisibleGuideIds(playlist.id, channels)
         val ids = LinkedHashSet<String>()
         for (channel in channels) {

@@ -1242,7 +1242,32 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         dashHold = null
         liveCountryHold = null
         fastCountryHold = null
-        runCatching { readableDatabase.rawQuery("PRAGMA shrink_memory", null).use { } }.let { }
+        tuneCache(playing = true)
+    }
+
+    fun restoreMemory() {
+        tuneCache(playing = false)
+    }
+
+    private fun tuneCache(playing: Boolean) {
+        val cacheKb = when {
+            playing && lowRamDevice -> 2_048
+            playing -> 4_096
+            lowRamDevice -> 6_144
+            else -> 16_384
+        }
+        val mmapBytes = when {
+            playing && lowRamDevice -> 4_194_304
+            playing -> 8_388_608
+            lowRamDevice -> 16_777_216
+            else -> 33_554_432
+        }
+        runCatching {
+            val db = readableDatabase
+            db.rawQuery("PRAGMA cache_size=-$cacheKb", null).use { }
+            db.rawQuery("PRAGMA mmap_size=$mmapBytes", null).use { }
+            if (playing) db.rawQuery("PRAGMA shrink_memory", null).use { }
+        }.let { }
     }
 
     fun exportSearchCatalog(playlistId: String): Pair<List<Map<String, String>>, List<Map<String, String>>> {
