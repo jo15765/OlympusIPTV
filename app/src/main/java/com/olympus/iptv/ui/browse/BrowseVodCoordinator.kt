@@ -429,59 +429,74 @@ internal fun BrowseActivity.refreshPlaylist(quiet: Boolean = false) {
             if (saved.type == PlaylistType.XTREAM) {
                 coroutineScope {
                     var liveAdded = 0
-                    val liveKnown = HashSet<String>()
                     var liveFromCloud = false
-                    val liveJob = async(com.olympus.iptv.playlist.CatalogLanes.dispatcher(com.olympus.iptv.playlist.CatalogKind.LIVE)) {
-                        val cloud = com.olympus.iptv.playlist.CatalogIngest.syncBucket(app, saved, CatalogDb.LIVE)
-                        if (cloud.state != com.olympus.iptv.playlist.CatalogIngest.CloudSyncState.UNAVAILABLE) {
-                            liveFromCloud = true
-                            liveAdded += cloud.added
-                            if (quiet) newLive.addAll(cloud.categories)
-                            else if (cloud.categories.isNotEmpty()) {
-                                publishAdded(CatalogDb.Added(cloud.categories, emptyList()), CatalogDb.LIVE)
-                            }
-                            return@async null
-                        }
-                        com.olympus.iptv.AppLog.info("Catalog", "Cloud live catalog was not ready; kept the saved channels")
-                        return@async null
-                    }
                     var showAdded = 0
-                    val showKnown = HashSet<String>()
                     var showFromCloud = false
-                    val showJob = async(com.olympus.iptv.playlist.CatalogLanes.dispatcher(com.olympus.iptv.playlist.CatalogKind.SHOWS)) {
-                        val cloud = com.olympus.iptv.playlist.CatalogIngest.syncBucket(app, saved, CatalogDb.SERIES)
-                        if (cloud.state != com.olympus.iptv.playlist.CatalogIngest.CloudSyncState.UNAVAILABLE) {
-                            showFromCloud = true
-                            showAdded += cloud.added
-                            if (quiet) newSeries.addAll(cloud.categories)
-                            else if (cloud.categories.isNotEmpty()) {
-                                publishAdded(CatalogDb.Added(cloud.categories, emptyList()), CatalogDb.SERIES)
-                            }
-                            return@async null
-                        }
-                        com.olympus.iptv.AppLog.info("Catalog", "Cloud shows catalog was not ready; kept the saved shows")
-                        return@async null
-                    }
                     var movieAdded = 0
-                    val movieKnown = HashSet<String>()
                     var movieFromCloud = false
-                    val movieJob = async(com.olympus.iptv.playlist.CatalogLanes.dispatcher(com.olympus.iptv.playlist.CatalogKind.MOVIES)) {
-                        val cloud = com.olympus.iptv.playlist.CatalogIngest.syncBucket(app, saved, CatalogDb.VOD)
-                        if (cloud.state != com.olympus.iptv.playlist.CatalogIngest.CloudSyncState.UNAVAILABLE) {
-                            movieFromCloud = true
-                            movieAdded += cloud.added
-                            if (quiet) newVod.addAll(cloud.categories)
-                            else if (cloud.categories.isNotEmpty()) {
-                                publishAdded(CatalogDb.Added(cloud.categories, emptyList()), CatalogDb.VOD)
+                    suspend fun pullCloudLane(bucket: String) {
+                        val cloud = com.olympus.iptv.playlist.CatalogIngest.syncBucket(app, saved, bucket)
+                        if (cloud.state == com.olympus.iptv.playlist.CatalogIngest.CloudSyncState.UNAVAILABLE) {
+                            val kept = when (bucket) {
+                                CatalogDb.LIVE -> "channels"
+                                CatalogDb.SERIES -> "shows"
+                                else -> "movies"
                             }
-                            return@async null
+                            com.olympus.iptv.AppLog.info("Catalog", "Cloud $bucket catalog was not ready; kept the saved $kept")
+                            return
                         }
-                        com.olympus.iptv.AppLog.info("Catalog", "Cloud movie catalog was not ready; kept the saved movies")
-                        return@async null
+                        when (bucket) {
+                            CatalogDb.LIVE -> {
+                                liveFromCloud = true
+                                liveAdded += cloud.added
+                                if (quiet) newLive.addAll(cloud.categories)
+                                else if (cloud.categories.isNotEmpty()) {
+                                    publishAdded(CatalogDb.Added(cloud.categories, emptyList()), CatalogDb.LIVE)
+                                }
+                            }
+                            CatalogDb.SERIES -> {
+                                showFromCloud = true
+                                showAdded += cloud.added
+                                if (quiet) newSeries.addAll(cloud.categories)
+                                else if (cloud.categories.isNotEmpty()) {
+                                    publishAdded(CatalogDb.Added(cloud.categories, emptyList()), CatalogDb.SERIES)
+                                }
+                            }
+                            else -> {
+                                movieFromCloud = true
+                                movieAdded += cloud.added
+                                if (quiet) newVod.addAll(cloud.categories)
+                                else if (cloud.categories.isNotEmpty()) {
+                                    publishAdded(CatalogDb.Added(cloud.categories, emptyList()), CatalogDb.VOD)
+                                }
+                            }
+                        }
                     }
-                    liveJob.await()
-                    showJob.await()
-                    movieJob.await()
+                    val lowRam = com.olympus.iptv.ui.DeviceForm.isLowRam(app)
+                    if (lowRam) {
+                        withContext(com.olympus.iptv.playlist.CatalogLanes.dispatcher(com.olympus.iptv.playlist.CatalogKind.LIVE)) {
+                            pullCloudLane(CatalogDb.LIVE)
+                        }
+                        withContext(com.olympus.iptv.playlist.CatalogLanes.dispatcher(com.olympus.iptv.playlist.CatalogKind.SHOWS)) {
+                            pullCloudLane(CatalogDb.SERIES)
+                        }
+                        withContext(com.olympus.iptv.playlist.CatalogLanes.dispatcher(com.olympus.iptv.playlist.CatalogKind.MOVIES)) {
+                            pullCloudLane(CatalogDb.VOD)
+                        }
+                    } else {
+                        val liveJob = async(com.olympus.iptv.playlist.CatalogLanes.dispatcher(com.olympus.iptv.playlist.CatalogKind.LIVE)) {
+                            pullCloudLane(CatalogDb.LIVE)
+                        }
+                        val showJob = async(com.olympus.iptv.playlist.CatalogLanes.dispatcher(com.olympus.iptv.playlist.CatalogKind.SHOWS)) {
+                            pullCloudLane(CatalogDb.SERIES)
+                        }
+                        val movieJob = async(com.olympus.iptv.playlist.CatalogLanes.dispatcher(com.olympus.iptv.playlist.CatalogKind.MOVIES)) {
+                            pullCloudLane(CatalogDb.VOD)
+                        }
+                        liveJob.await()
+                        showJob.await()
+                        movieJob.await()
+                    }
                     if (liveFromCloud) {
                         added += liveAdded
                         reached = true

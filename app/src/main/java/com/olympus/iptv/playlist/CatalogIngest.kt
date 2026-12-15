@@ -187,9 +187,14 @@ object CatalogIngest {
     )
 
     suspend fun syncBucket(app: OlympusIptvApp, playlist: SavedPlaylist, bucket: String): CloudSync =
-        pullCloudSync(app, playlist, bucket)
+        pullCloudSync(app, playlist, bucket, full = false)
 
-    private suspend fun pullCloudSync(app: OlympusIptvApp, playlist: SavedPlaylist, bucket: String): CloudSync {
+    private suspend fun pullCloudSync(
+        app: OlympusIptvApp,
+        playlist: SavedPlaylist,
+        bucket: String,
+        full: Boolean
+    ): CloudSync {
         val email = app.playlistStore.session.first()?.email?.trim().orEmpty()
         if (email.isBlank()) {
             report("Cloud $bucket catalog skipped: no signed-in email")
@@ -203,7 +208,7 @@ object CatalogIngest {
         val stampKey = "${playlist.id}:$bucket"
         val lastStamp = stampPrefs.getLong(stampKey, 0L)
         val savedEtag = if (known.isNotEmpty()) stampPrefs.getString("$stampKey:etag", null) else null
-        val since = if (bucket == CatalogDb.LIVE || known.isEmpty()) 0L else lastStamp
+        val since = if (full || bucket == CatalogDb.LIVE || known.isEmpty()) 0L else lastStamp
         val fetched = runCatching {
             withContext(Dispatchers.IO) {
                 client.fetchCloudCatalog(email, deviceId, bucket, since, savedEtag)
@@ -240,8 +245,12 @@ object CatalogIngest {
         val inserted = db.insertMissing(playlist.id, bucket, cloud.categories, emptyList())
         val added = store(db, playlist.id, bucket, cloud.channels, bucket != CatalogDb.SERIES, known, hashes)
         if (!cloud.delta && cloud.channels.isNotEmpty()) db.dropUnusedCategories(playlist.id, bucket)
-        if (!cloud.delta && bucket == CatalogDb.LIVE && cloud.channels.size >= 100) {
-            db.pruneMissingLiveChannels(playlist.id, cloud.channels.mapTo(HashSet(cloud.channels.size)) { it.id })
+        if (!cloud.delta && cloud.channels.size >= 100) {
+            db.pruneMissingChannels(
+                playlist.id,
+                bucket,
+                cloud.channels.mapTo(HashSet(cloud.channels.size)) { it.id }
+            )
         }
         cache.writeHashes(playlist.id, bucket, hashes)
         return CloudSync(CloudSyncState.UPDATED, added, inserted.categories)
@@ -306,7 +315,7 @@ object CatalogIngest {
         db: CatalogDb,
         playlist: SavedPlaylist
     ): Boolean {
-        if (pullCloudSync(app, playlist, CatalogDb.LIVE).state != CloudSyncState.UNAVAILABLE) {
+        if (pullCloudSync(app, playlist, CatalogDb.LIVE, full = true).state != CloudSyncState.UNAVAILABLE) {
             progress.live = 100
             return true
         }
@@ -319,7 +328,7 @@ object CatalogIngest {
         db: CatalogDb,
         playlist: SavedPlaylist,
     ): Boolean {
-        if (pullCloudSync(app, playlist, CatalogDb.VOD).state != CloudSyncState.UNAVAILABLE) {
+        if (pullCloudSync(app, playlist, CatalogDb.VOD, full = true).state != CloudSyncState.UNAVAILABLE) {
             progress.movies = 100
             return true
         }
@@ -332,7 +341,7 @@ object CatalogIngest {
         db: CatalogDb,
         playlist: SavedPlaylist,
     ): Boolean {
-        if (pullCloudSync(app, playlist, CatalogDb.SERIES).state != CloudSyncState.UNAVAILABLE) {
+        if (pullCloudSync(app, playlist, CatalogDb.SERIES, full = true).state != CloudSyncState.UNAVAILABLE) {
             progress.shows = 100
             return true
         }

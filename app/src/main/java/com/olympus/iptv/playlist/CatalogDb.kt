@@ -1312,13 +1312,16 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         ).use { it.moveToFirst() }
     }
 
-    fun pruneMissingLiveChannels(playlistId: String, activeIds: Set<String>): Int = write {
+    fun pruneMissingLiveChannels(playlistId: String, activeIds: Set<String>): Int =
+        pruneMissingChannels(playlistId, LIVE, activeIds)
+
+    fun pruneMissingChannels(playlistId: String, bucket: String, activeIds: Set<String>): Int = write {
         if (activeIds.size < 100) return@write 0
         val db = writableDatabase
         val stale = ArrayList<String>()
         db.rawQuery(
             "SELECT id FROM channels WHERE playlist_id=? AND bucket=?",
-            arrayOf(playlistId, LIVE)
+            arrayOf(playlistId, bucket)
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.getString(0) ?: continue
@@ -1334,13 +1337,15 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             for (id in stale) {
                 delChan.clearBindings()
                 delChan.bindString(1, playlistId)
-                delChan.bindString(2, LIVE)
+                delChan.bindString(2, bucket)
                 delChan.bindString(3, id)
                 deleted += delChan.executeUpdateDelete()
-                delEpg.clearBindings()
-                delEpg.bindString(1, playlistId)
-                delEpg.bindString(2, id)
-                delEpg.executeUpdateDelete()
+                if (bucket == LIVE) {
+                    delEpg.clearBindings()
+                    delEpg.bindString(1, playlistId)
+                    delEpg.bindString(2, id)
+                    delEpg.executeUpdateDelete()
+                }
             }
             if (deleted > 0) {
                 touchLibrary(db, playlistId)

@@ -469,7 +469,7 @@ class LineupClient(
     fun fetchCloudGuide(email: String, deviceId: String, etag: String? = null): XmltvLoad {
         val token = ensureDeviceToken(email, deviceId)
         val builder = Request.Builder()
-            .url("${baseUrl()}/api/guide?email=${enc(email)}&deviceId=${enc(deviceId)}")
+            .url("${baseUrl()}/api/catalog/epg?email=${enc(email)}&deviceId=${enc(deviceId)}")
             .header("X-Device-Id", deviceId)
         if (!token.isNullOrBlank()) builder.header("X-Device-Token", token)
         if (!etag.isNullOrBlank()) builder.header("If-None-Match", etag)
@@ -477,7 +477,7 @@ class LineupClient(
             catalogHttp.newCall(builder.get().build()).execute().use { resp ->
                 val returned = resp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() } ?: etag
                 if (resp.code == 304) return@use XmltvLoad(unchanged = true, etag = returned)
-                if (!resp.isSuccessful) return@use XmltvLoad()
+                if (!resp.isSuccessful) throw java.io.IOException("Guide HTTP ${resp.code}")
                 val grouped = LinkedHashMap<String, MutableList<EpgProgram>>()
                 JsonReader(resp.body.charStream()).use { reader ->
                     if (reader.peek() != JsonToken.BEGIN_OBJECT) return@use XmltvLoad()
@@ -497,10 +497,10 @@ class LineupClient(
                             reader.beginObject()
                             while (reader.hasNext()) {
                                 when (reader.nextName()) {
-                                    "channelId" -> channelId = reader.nextStringOrEmpty()
+                                    "channelId", "channel_id" -> channelId = reader.nextStringOrEmpty()
                                     "title" -> title = reader.nextStringOrEmpty()
-                                    "startMillis" -> start = runCatching { reader.nextLong() }.getOrDefault(0L)
-                                    "endMillis" -> end = runCatching { reader.nextLong() }.getOrDefault(0L)
+                                    "startMillis", "start_millis", "start" -> start = reader.nextMillis()
+                                    "endMillis", "end_millis", "stop" -> end = reader.nextMillis()
                                     "description" -> {
                                         description = if (reader.peek() == JsonToken.NULL) {
                                             reader.nextNull()
@@ -697,6 +697,22 @@ class LineupClient(
             tvArchiveDuration = tvArchiveDuration
         )
     }
+
+    private fun JsonReader.nextMillis(): Long =
+        when (peek()) {
+            JsonToken.NULL -> {
+                nextNull()
+                0L
+            }
+            JsonToken.STRING -> nextString().trim().toLongOrNull() ?: 0L
+            JsonToken.NUMBER -> runCatching { nextLong() }.getOrElse {
+                runCatching { nextDouble().toLong() }.getOrDefault(0L)
+            }
+            else -> {
+                skipValue()
+                0L
+            }
+        }
 
     private fun JsonReader.nextStringOrEmpty(): String =
         when (peek()) {

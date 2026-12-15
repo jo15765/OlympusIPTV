@@ -389,38 +389,6 @@ class EpgRepository(
             if (started < retryAt) return@withLock null
             if (started - guideStamp(playlist.id) < GUIDE_REFRESH_MS) return@withLock null
             val db = disk
-            if (db != null) {
-                kotlinx.coroutines.withTimeoutOrNull(45_000L) { awaitGuideIds?.invoke() }
-                rememberEpgIds(playlist.id)
-                linkGuideIdsByStreamKey(db, playlist.id)
-                absorbStoredGuideIds(db, playlist.id)
-                linkGuideIdsByStreamKey(db, playlist.id)
-            }
-            val keep = HashSet<String>((liveEpgIds.size + 1024) * 2)
-            for (epgId in liveEpgIds.values) {
-                if (epgId.isBlank()) continue
-                keep.add(epgId)
-                keep.add(XmltvIndex.foldKey(epgId))
-            }
-            if (db != null) {
-                var afterId = ""
-                while (true) {
-                    val rows = db.liveGuideRows(playlist.id, afterId, GUIDE_PAGE)
-                    if (rows.isEmpty()) break
-                    afterId = rows.last().id
-                    for (row in rows) {
-                        if (row.id.isNotBlank()) keep.add(row.id)
-                        row.streamKey?.let { if (it.isNotBlank()) keep.add(it) }
-                    }
-                }
-            }
-            if (keep.isEmpty()) {
-                com.olympus.iptv.AppLog.info(
-                    "Guide",
-                    "No guide ids yet; visible channels use the short guide"
-                )
-                return@withLock null
-            }
             val fetched = try {
                 cloudGuide?.invoke(db?.guideEtag(playlist.id)) ?: XmltvLoad()
             } catch (cancelled: CancellationException) {
@@ -438,8 +406,17 @@ class EpgRepository(
                 return@withLock null
             }
             if (fetched.programs.isEmpty()) {
+                retryAt = System.currentTimeMillis() + 15L * 60_000L
                 com.olympus.iptv.AppLog.info("Guide", "Cloud guide has no listings yet; kept the saved guide")
+                scheduleRetry(playlist)
                 return@withLock null
+            }
+            if (db != null) {
+                kotlinx.coroutines.withTimeoutOrNull(45_000L) { awaitGuideIds?.invoke() }
+                rememberEpgIds(playlist.id)
+                linkGuideIdsByStreamKey(db, playlist.id)
+                absorbStoredGuideIds(db, playlist.id)
+                linkGuideIdsByStreamKey(db, playlist.id)
             }
             failures = 0
             retryAt = 0L
@@ -668,8 +645,6 @@ class EpgRepository(
                         break
                     }
                 }
-                val matchedId = programs.isNotEmpty()
-                if (!matchedId) programs = index.programmesFor(channel)
                 if (programs.isEmpty()) {
                     if (epgId.isNullOrBlank()) noId += 1 else idMiss += 1
                     continue
@@ -684,8 +659,9 @@ class EpgRepository(
                     }
                 }
                 if (real.isEmpty()) continue
-                if (matchedId) exact += 1 else named += 1
+                exact += 1
                 pending.add(row.id to real)
+                if (!epgId.isNullOrBlank() && epgId != row.id) pending.add(epgId to real)
                 if (pending.size >= GUIDE_BATCH) {
                     db.writeGuideRows(playlistId, pending)
                     stored += pending.size
