@@ -5,6 +5,8 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.olympus.iptv.ui.browse.ListDiff
+import java.util.concurrent.atomic.AtomicInteger
 import coil3.load
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
@@ -24,11 +26,24 @@ class MusicShelfAdapter(
     private val onClick: (MusicCard) -> Unit
 ) : RecyclerView.Adapter<MusicShelfAdapter.Holder>() {
     private val shelves = ArrayList<MusicShelf>()
+    private val submitGeneration = AtomicInteger()
 
     fun submit(next: List<MusicShelf>) {
-        shelves.clear()
-        shelves.addAll(next)
-        notifyDataSetChanged()
+        val old = shelves.toList()
+        if (old == next) return
+        val token = submitGeneration.incrementAndGet()
+        ListDiff.dispatch(
+            submitGeneration,
+            token,
+            old,
+            next,
+            sameItem = { left, right -> left.title == right.title },
+            sameContent = { left, right -> left == right }
+        ) { diff, rows ->
+            shelves.clear()
+            shelves.addAll(rows)
+            diff.dispatchUpdatesTo(this)
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
@@ -60,11 +75,24 @@ class MusicCardAdapter(
     private val onClick: (MusicCard) -> Unit
 ) : RecyclerView.Adapter<MusicCardAdapter.Holder>() {
     private val cards = ArrayList<MusicCard>()
+    private val submitGeneration = AtomicInteger()
 
     fun submit(next: List<MusicCard>) {
-        cards.clear()
-        cards.addAll(next)
-        notifyDataSetChanged()
+        val old = cards.toList()
+        if (old == next) return
+        val token = submitGeneration.incrementAndGet()
+        ListDiff.dispatch(
+            submitGeneration,
+            token,
+            old,
+            next,
+            sameItem = { left, right -> left.videoId == right.videoId && left.browseId == right.browseId && left.title == right.title },
+            sameContent = { left, right -> left == right }
+        ) { diff, rows ->
+            cards.clear()
+            cards.addAll(rows)
+            diff.dispatchUpdatesTo(this)
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
@@ -194,11 +222,24 @@ class GameCardAdapter(
     private val onHold: (SportsGame) -> Unit
 ) : RecyclerView.Adapter<GameCardAdapter.Holder>() {
     private val games = ArrayList<SportsGame>()
+    private val submitGeneration = AtomicInteger()
 
     fun submit(next: List<SportsGame>) {
-        games.clear()
-        games.addAll(next)
-        notifyDataSetChanged()
+        val old = games.toList()
+        if (old == next) return
+        val token = submitGeneration.incrementAndGet()
+        ListDiff.dispatch(
+            submitGeneration,
+            token,
+            old,
+            next,
+            sameItem = { left, right -> left.id == right.id },
+            sameContent = { left, right -> left == right }
+        ) { diff, rows ->
+            games.clear()
+            games.addAll(rows)
+            diff.dispatchUpdatesTo(this)
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {

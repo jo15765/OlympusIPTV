@@ -138,7 +138,8 @@ class FreshActivity : AppCompatActivity() {
         val key = cardKey(card)
         val adding = key !in favoriteKeys
         if (adding) favoriteKeys.add(key) else favoriteKeys.remove(key)
-        adapter.notifyDataSetChanged()
+        val index = adapter.indexOf(card)
+        if (index >= 0) adapter.notifyItemChanged(index)
         lifecycleScope.launch(Dispatchers.IO) {
             app.playlistStore.setFavorite(playlistId, key, adding)
         }
@@ -189,11 +190,27 @@ class FreshActivity : AppCompatActivity() {
         private val onMore: (CatalogDb.FreshTitle) -> Unit
     ) : RecyclerView.Adapter<FreshAdapter.Holder>() {
         private val items = ArrayList<CatalogDb.FreshTitle>()
+        private val submitGeneration = java.util.concurrent.atomic.AtomicInteger()
+
+        fun indexOf(card: CatalogDb.FreshTitle): Int =
+            items.indexOfFirst { it.id == card.id && it.bucket == card.bucket }
 
         fun submit(next: List<CatalogDb.FreshTitle>) {
-            items.clear()
-            items.addAll(next)
-            notifyDataSetChanged()
+            val old = items.toList()
+            if (old == next) return
+            val token = submitGeneration.incrementAndGet()
+            ListDiff.dispatch(
+                submitGeneration,
+                token,
+                old,
+                next,
+                sameItem = { left, right -> left.id == right.id && left.bucket == right.bucket },
+                sameContent = { left, right -> left == right }
+            ) { diff, rows ->
+                items.clear()
+                items.addAll(rows)
+                diff.dispatchUpdatesTo(this)
+            }
         }
 
         override fun getItemCount(): Int = items.size

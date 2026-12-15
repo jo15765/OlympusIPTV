@@ -346,11 +346,27 @@ class EpisodesActivity : AppCompatActivity() {
 
     private inner class EpisodeSeasons : RecyclerView.Adapter<EpisodeSeasons.Holder>() {
         private val numbers = ArrayList<Int>()
+        private val submitGeneration = java.util.concurrent.atomic.AtomicInteger()
 
         fun submit(list: List<Int>) {
-            numbers.clear()
-            numbers.addAll(list)
-            notifyDataSetChanged()
+            if (numbers == list) {
+                if (numbers.isNotEmpty()) notifyItemRangeChanged(0, numbers.size)
+                return
+            }
+            val old = numbers.toList()
+            val token = submitGeneration.incrementAndGet()
+            ListDiff.dispatch(
+                submitGeneration,
+                token,
+                old,
+                list,
+                sameItem = { left, right -> left == right },
+                sameContent = { left, right -> left == right }
+            ) { diff, rows ->
+                numbers.clear()
+                numbers.addAll(rows)
+                diff.dispatchUpdatesTo(this)
+            }
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
@@ -398,11 +414,31 @@ class EpisodesActivity : AppCompatActivity() {
 
     private inner class EpisodeAdapter : RecyclerView.Adapter<EpisodeAdapter.Holder>() {
         private val items = ArrayList<Channel>()
+        private val submitGeneration = java.util.concurrent.atomic.AtomicInteger()
 
         fun submit(list: List<Channel>) {
-            items.clear()
-            items.addAll(list)
-            notifyDataSetChanged()
+            val sameIds = items.size == list.size && items.indices.all { items[it].id == list[it].id }
+            if (sameIds) {
+                if (list.isNotEmpty()) {
+                    for (index in list.indices) items[index] = list[index]
+                    notifyItemRangeChanged(0, list.size)
+                }
+                return
+            }
+            val old = items.toList()
+            val token = submitGeneration.incrementAndGet()
+            ListDiff.dispatch(
+                submitGeneration,
+                token,
+                old,
+                list,
+                sameItem = { left, right -> left.id == right.id },
+                sameContent = { left, right -> left.id == right.id && left.name == right.name && left.streamUrl == right.streamUrl }
+            ) { diff, rows ->
+                items.clear()
+                items.addAll(rows)
+                diff.dispatchUpdatesTo(this)
+            }
         }
 
         fun indexOf(id: String): Int = items.indexOfFirst { it.id == id }

@@ -382,9 +382,7 @@ object CatalogIngest {
         }
         val result = try {
             read { batch ->
-                while (!incoming.trySend(batch).isSuccess) {
-                    Thread.sleep(2L)
-                }
+                kotlinx.coroutines.runBlocking { incoming.send(batch) }
             }
         } finally {
             incoming.close()

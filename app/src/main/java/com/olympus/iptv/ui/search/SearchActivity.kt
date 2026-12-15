@@ -462,7 +462,8 @@ class SearchActivity : AppCompatActivity() {
             favoriteIds.remove(Favorites.key(channel))
             if (section == Favorites.LIVE) favoriteIds.remove(channel.id)
         }
-        adapter.notifyDataSetChanged()
+        val index = adapter.indexOf(channel, section)
+        if (index >= 0) adapter.notifyItemChanged(index)
         val app = application as OlympusIptvApp
         lifecycleScope.launch {
             val base = app.playlistStore.favoritesRevision(id)

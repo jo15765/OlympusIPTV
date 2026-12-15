@@ -67,6 +67,9 @@ class SearchTileAdapter(
 
     fun isHeader(position: Int): Boolean = items.getOrNull(position)?.header != null
 
+    fun indexOf(channel: Channel, section: String): Int =
+        items.indexOfFirst { it.channel?.id == channel.id && it.sectionKey == section }
+
     override fun getItemViewType(position: Int): Int =
         if (isHeader(position)) VIEW_HEADER else VIEW_TILE
 

@@ -443,6 +443,9 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
         AppLog.install(this)
         playlistStore = PlaylistStore(this)
         appScope.launch(Dispatchers.IO) {
+            runCatching { playlistStore.devicePrefs() }
+        }
+        appScope.launch(Dispatchers.IO) {
             val saved = runCatching { playlistStore.session.first() }.getOrNull() ?: return@launch
             runCatching { com.olympus.iptv.playlist.CatalogIngest.repairSavedStreams(this@OlympusIptvApp, saved.id) }
                 .onFailure { AppLog.error("Catalog", "Channel address repair failed", it) }

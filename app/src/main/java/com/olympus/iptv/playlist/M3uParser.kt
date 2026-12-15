@@ -18,7 +18,6 @@ object M3uParser {
         val lines = content.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-            .toList()
 
         var epgUrl: String? = null
         val channels = mutableListOf<Channel>()
