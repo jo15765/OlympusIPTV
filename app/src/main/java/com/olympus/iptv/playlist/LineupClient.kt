@@ -495,6 +495,7 @@ class LineupClient(
                 val returned = resp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() } ?: etag
                 if (resp.code == 304) return@use XmltvLoad(unchanged = true, etag = returned)
                 if (!resp.isSuccessful) throw java.io.IOException("Guide HTTP ${resp.code}")
+                val keep = ids.toHashSet()
                 val grouped = LinkedHashMap<String, MutableList<EpgProgram>>()
                 JsonReader(resp.body.charStream()).use { reader ->
                     if (reader.peek() != JsonToken.BEGIN_OBJECT) return@use XmltvLoad()
@@ -531,8 +532,9 @@ class LineupClient(
                             }
                             reader.endObject()
                             if (channelId.isBlank() || title.isBlank() || end <= start) continue
-                            grouped.getOrPut(channelId) { ArrayList() }
-                                .add(EpgProgram(title, start, end, description))
+                            if (keep.isNotEmpty() && channelId !in keep) continue
+                            val bucket = grouped.getOrPut(channelId) { ArrayList() }
+                            if (bucket.size < 96) bucket.add(EpgProgram(title, start, end, description))
                         }
                         reader.endArray()
                     }

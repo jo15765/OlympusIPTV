@@ -39,8 +39,32 @@ class BrowsePreviewController(
     private var previewChannel: Channel? = null
     private var previewJob: Job? = null
 
+    private var armedId: String? = null
+
+    /** First click starts the preview. The next click on that same channel plays it full screen. */
+    fun previewOnClick(channel: Channel): Boolean {
+        if (channel.kind != ContentKind.LIVE) return false
+        if (binding.channelList.scrollState != androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE ||
+            binding.programList.scrollState != androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE
+        ) {
+            return true
+        }
+        if (armedId == channel.id) {
+            armedId = null
+            return false
+        }
+        armedId = channel.id
+        queue(channel, liveSection = true)
+        return true
+    }
+
     fun queue(channel: Channel, liveSection: Boolean) {
         if (!liveSection || channel.kind != ContentKind.LIVE) return
+        if (binding.channelList.scrollState != androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE ||
+            binding.programList.scrollState != androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE
+        ) {
+            return
+        }
         updateCaption(channel)
         if (channel.id != previewChannelId) {
             pause()

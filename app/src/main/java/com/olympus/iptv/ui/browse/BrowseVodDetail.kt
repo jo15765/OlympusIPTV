@@ -1,5 +1,6 @@
 package com.olympus.iptv.ui.browse
 
+import android.view.View
 import com.olympus.iptv.OlympusIptvApp
 import com.olympus.iptv.data.Channel
 import com.olympus.iptv.data.ContentKind
@@ -27,9 +28,12 @@ internal fun BrowseActivity.glowFrom(url: String?) {
 
 internal fun BrowseActivity.showChannelDetail(channel: Channel) {
     focusedChannel = channel
-    queuePreview(channel)
     epgWait?.let { focusHandler.removeCallbacks(it) }
     epgWait = null
+    if (section == BrowseActivity.GuideSection.TV && binding.programPane.visibility == View.VISIBLE) {
+        if (epgCache.containsKey(channel.id)) channelAdapter.notifyEpgChanged(channel.id)
+        return
+    }
     if (channel.kind != ContentKind.LIVE) {
         loadTitleLine(channel)
         glowFrom(channel.logoUrl)
@@ -49,7 +53,6 @@ internal fun BrowseActivity.showChannelDetail(channel: Channel) {
             if (focusedChannel?.id != channel.id) return@launch
             rememberEpg(channel.id, nowNext)
             channelAdapter.notifyEpgChanged(channel.id)
-            queuePreview(channel)
         }
     }
     epgWait = run

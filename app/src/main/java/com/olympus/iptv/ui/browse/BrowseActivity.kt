@@ -178,7 +178,9 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
     internal var vodById: Map<String, Channel> = emptyMap()
     internal var seriesById: Map<String, Channel> = emptyMap()
     internal val visibleChannels = ArrayList<Channel>()
+    internal val sectionPanes = HashMap<GuideSection, ChannelPane>()
     internal var pageCursor: CatalogDb.PageCursor? = null
+    internal var namePageCursor: CatalogDb.PageCursor? = null
     internal var pageExhausted = false
     internal var emptyPageSkips = 0
     internal var pendingChannelFocus = -1

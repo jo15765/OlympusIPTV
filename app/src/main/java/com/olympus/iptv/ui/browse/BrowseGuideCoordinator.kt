@@ -468,7 +468,9 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
                                                 programAdapter.put(ch.id, updated)
                                             }
                                         }
-                                        if (!isDestroyed) programAdapter.redrawOpenGroup()
+                                        if (!isDestroyed) {
+                                            programAdapter.redrawChannels(staleChannels.map { it.id })
+                                        }
                                     }
                                 }
                             }
@@ -476,10 +478,15 @@ internal fun BrowseActivity.hostOnCreate(savedInstanceState: Bundle?) {
                     }
 
                     if (section == GuideSection.TV && selectedCategoryId != null && selectedCategoryId != PlaylistLoader.FAVORITES_ID) {
-                        val beforeCount = visibleChannels.size
-                        val refreshed = prepareGroup(visibleChannels.toList(), activeConfig)
-                        if (refreshed.size != beforeCount) {
-                            showChannels()
+                        val snapshot = visibleChannels.toList()
+                        val beforeCount = snapshot.size
+                        val categoryId = selectedCategoryId
+                        lifecycleScope.launch {
+                            val refreshed = withContext(Dispatchers.Default) {
+                                prepareGroup(snapshot, activeConfig)
+                            }
+                            if (isDestroyed || selectedCategoryId != categoryId) return@launch
+                            if (refreshed.size != beforeCount) showChannels()
                         }
                     }
                 }
@@ -2439,9 +2446,7 @@ internal fun BrowseActivity.loadVisibleGuidePrograms() {
             channel.kind == ContentKind.LIVE && programAdapter.programsFor(channel.id).isNullOrEmpty()
         }
         if (waiting.isEmpty()) {
-            if (stamp == guideEpgStamp) return
             guideEpgStamp = stamp
-            loadGuidePrograms(channels)
             return
         }
         if (waiting.all { it.id in guideEpgBusy }) return
@@ -2530,18 +2535,57 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                 }
                 withContext(Dispatchers.Default) { programAdapter.warmCells(warmChannels) }
                 if (isDestroyed) return@launch
-                programAdapter.redrawOpenGroup()
+                programAdapter.redrawChannels(warmChannels.map { it.id })
                 if (still.isNotEmpty() && !isDestroyed) {
                     val ordered = ArrayList<Channel>(still.size)
                     if (focusId != null) still.filterTo(ordered) { it.id == focusId }
                     still.filterTo(ordered) { it.id != focusId }
-                    val lead = ordered.take(1)
-                    val rest = ordered.drop(1)
-                    withContext(Dispatchers.IO) { epgRepo.fillVisible(saved, lead) }
-                    if (!isDestroyed) fetchGuidePrograms(saved, lead)
-                    if (rest.isNotEmpty() && !isDestroyed) {
-                        withContext(Dispatchers.IO) { epgRepo.fillVisible(saved, rest) }
-                        if (!isDestroyed) fetchGuidePrograms(saved, rest)
+                    val missed = ArrayList<Channel>()
+                    val found = ArrayList<Channel>()
+                    val listed = coroutineScope {
+                        ordered.map { channel ->
+                            async(Dispatchers.IO) {
+                                channel to runCatching {
+                                    epgRepo.quickProviderListing(saved, channel)
+                                }.getOrDefault(emptyList())
+                            }
+                        }.awaitAll()
+                    }
+                    withContext(Dispatchers.IO) {
+                        val db = (application as OlympusIptvApp).catalogDb
+                        for ((channel, programs) in listed) {
+                            if (programs.isEmpty()) {
+                                missed.add(channel)
+                            } else {
+                                db.writeEpg(saved.id, channel.id, programs)
+                                channel.epgChannelId?.takeIf { it.isNotBlank() && it != channel.id }?.let {
+                                    db.writeEpg(saved.id, it, programs)
+                                }
+                                found.add(channel)
+                            }
+                        }
+                    }
+                    if (!isDestroyed && found.isNotEmpty()) {
+                        val byId = listed.associate { it.first.id to it.second }
+                        val paintedLists = withContext(Dispatchers.IO) {
+                            com.olympus.iptv.playlist.ShowGuide.decorate(
+                                (application as OlympusIptvApp).catalogDb,
+                                saved.id,
+                                found.map { channel -> channel to byId[channel.id].orEmpty() }
+                            )
+                        }
+                        val painted = ArrayList<String>(paintedLists.size)
+                        for ((channel, display) in paintedLists) {
+                            rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(display))
+                            programAdapter.put(channel.id, display)
+                            guideEpgBusy.remove(channel.id)
+                            painted.add(channel.id)
+                        }
+                        programAdapter.redrawChannels(painted)
+                    }
+                    if (!isDestroyed && missed.isNotEmpty()) {
+                        withContext(Dispatchers.IO) { epgRepo.fillVisible(saved, missed) }
+                        if (!isDestroyed) fetchGuidePrograms(saved, missed)
                     }
                 }
                 if (!isDestroyed && previewReady()) {
@@ -2599,7 +2643,7 @@ internal suspend fun BrowseActivity.fetchGuidePrograms(saved: SavedPlaylist, cha
             }
             withContext(Dispatchers.Default) { programAdapter.warmCells(batch) }
             if (isDestroyed) return
-            programAdapter.redrawOpenGroup()
+            programAdapter.redrawChannels(batch.map { it.id })
         }
     }
 
@@ -2902,7 +2946,12 @@ internal fun BrowseActivity.prefetchEpg(channels: List<Channel>) {
         }
         epgPrefetchJob?.cancel()
         val window = onScreenChannels().ifEmpty { channels.take(8) }
-        val pending = window.filter { it.kind == ContentKind.LIVE && !epgCache.containsKey(it.id) }.take(8)
+        val pending = window.filter {
+            it.kind == ContentKind.LIVE &&
+                it.id !in guideEpgBusy &&
+                programAdapter.programsFor(it.id) == null &&
+                !epgCache.containsKey(it.id)
+        }.take(8)
         if (pending.isEmpty()) return
         epgPrefetchJob = lifecycleScope.launch {
             val loaded = coroutineScope {
@@ -3140,6 +3189,12 @@ internal fun BrowseActivity.playFromGuide(channel: Channel, program: EpgProgram?
         val now = System.currentTimeMillis()
         if (program != null && program.endMillis <= now && channel.supportsCatchup()) {
             playCatchup(channel, program)
+            return
+        }
+        if (section == GuideSection.TV &&
+            channel.kind == ContentKind.LIVE &&
+            previewCtl.previewOnClick(channel)
+        ) {
             return
         }
         play(channel)

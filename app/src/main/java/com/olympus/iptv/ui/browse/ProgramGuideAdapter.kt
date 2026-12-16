@@ -208,11 +208,16 @@ class ProgramGuideAdapter(
         programs[id] = list
     }
 
-    /** Redraw every row in the open group once, after a batch of programme updates. */
-    fun redrawOpenGroup() {
-        if (channels.isEmpty()) return
+    /** Redraw only the rows whose listings just changed. */
+    fun redrawChannels(ids: Collection<String>) {
+        if (ids.isEmpty() || channels.isEmpty()) return
         val listView = host
-        val redraw = Runnable { notifyItemRangeChanged(0, channels.size, PAYLOAD_EPG) }
+        val redraw = Runnable {
+            for (id in ids) {
+                val index = indexById[id] ?: continue
+                notifyItemChanged(index, PAYLOAD_EPG)
+            }
+        }
         if (listView != null && listView.isComputingLayout) listView.post(redraw) else redraw.run()
     }
 

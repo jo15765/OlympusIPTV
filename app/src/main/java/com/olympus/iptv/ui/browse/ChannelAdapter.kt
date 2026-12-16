@@ -112,12 +112,13 @@ class ChannelAdapter(
     var continueProgress: (Channel) -> Int? = { null }
     var posterRating: (Channel) -> String? = { null }
     var posterMeta: (Channel) -> String? = { null }
+    var rebindForViewType = false
     var posterMode = false
         set(value) {
             if (field == value) return
             field = value
+            rebindForViewType = true
             rebuildIndex()
-            notifyDataSetChanged()
         }
     var plainRows = false
         set(value) {
@@ -165,6 +166,16 @@ class ChannelAdapter(
     }
 
     fun submit(list: List<Channel>, groupLabel: String? = null, sequentialNumbers: Boolean = false) {
+        if (rebindForViewType) {
+            rebindForViewType = false
+            this.groupLabel = groupLabel
+            this.sequentialNumbers = sequentialNumbers
+            items.clear()
+            items.addAll(list)
+            rebuildIndex()
+            notifyDataSetChanged()
+            return
+        }
         val replaceAll = this.groupLabel != groupLabel ||
             this.sequentialNumbers != sequentialNumbers ||
             items.isEmpty() ||

@@ -400,22 +400,25 @@ class EpgRepository(
             return
         }
         if (fetched.programs.isEmpty()) return
-        val index = XmltvIndex.Guide.from(fetched.programs, indexNames = false)
+        val now = System.currentTimeMillis()
+        val horizon = now + GUIDE_AHEAD_MS
         val pending = ArrayList<Pair<String, List<EpgProgram>>>()
-        val horizon = System.currentTimeMillis() + GUIDE_AHEAD_MS
         for (channel in channels) {
             var programs = emptyList<EpgProgram>()
             for (id in guideKeys(channel)) {
-                val hit = index.byExact(id)
-                if (hit.isNotEmpty()) {
+                val hit = fetched.programs[id]
+                if (!hit.isNullOrEmpty()) {
                     programs = hit
                     break
                 }
             }
             if (programs.isEmpty()) continue
-            val real = programmesFor(channel, programs).mapNotNull { program ->
-                if (program.startMillis >= horizon) return@mapNotNull null
-                program
+            val real = ArrayList<EpgProgram>(programs.size.coerceAtMost(96))
+            for (program in programs) {
+                if (program.startMillis >= horizon || program.endMillis <= now - 3_600_000L) continue
+                if (program.title.isBlank()) continue
+                real.add(program)
+                if (real.size == 96) break
             }
             if (real.isEmpty()) continue
             pending.add(channel.id to real)
@@ -561,13 +564,26 @@ class EpgRepository(
     }
 
     @Volatile private var streamLinksPlaylist: String? = null
+    @Volatile private var streamLinkRunning = false
 
     internal fun refreshVisibleGuideIds(playlistId: String, channels: List<Channel>) {
         rememberEpgIds(playlistId)
         val db = disk
-        if (db != null && streamLinksPlaylist != playlistId) {
-            linkGuideIdsByStreamKey(db, playlistId)
-            streamLinksPlaylist = playlistId
+        if (db != null && streamLinksPlaylist != playlistId && !streamLinkRunning) {
+            streamLinkRunning = true
+            val scope = refreshScope
+            if (scope == null) {
+                streamLinkRunning = false
+            } else {
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        linkGuideIdsByStreamKey(db, playlistId)
+                        streamLinksPlaylist = playlistId
+                    } finally {
+                        streamLinkRunning = false
+                    }
+                }
+            }
         }
         val epoch = guideLinkEpochValue
         val need = ArrayList<String>()
@@ -969,6 +985,11 @@ class EpgRepository(
         }
         if (named != null && hasListing(channel, named)) return named
         return emptyList()
+    }
+
+    suspend fun quickProviderListing(playlist: SavedPlaylist, channel: Channel): List<EpgProgram> {
+        if (channel.kind != ContentKind.LIVE || channel.id.isBlank()) return emptyList()
+        return kotlinx.coroutines.withTimeoutOrNull(3_000L) { askStream(playlist, channel) }.orEmpty()
     }
 
     private suspend fun askStream(playlist: SavedPlaylist?, channel: Channel): List<EpgProgram> {

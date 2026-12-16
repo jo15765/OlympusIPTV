@@ -1789,6 +1789,46 @@ internal fun BrowseActivity.render(restoreFocus: Boolean = false, reloadChannels
         if (restoreFocus) focusGroups()
     }
 
+internal class ChannelPane(
+    val categoryId: String?,
+    val channels: List<Channel>,
+    val scroll: Int,
+    val cursor: CatalogDb.PageCursor?,
+    val exhausted: Boolean
+)
+
+internal fun BrowseActivity.captureChannelPane() {
+    if (!viewReady() || visibleChannels.isEmpty()) return
+    val layout = binding.channelList.layoutManager as? LinearLayoutManager
+    val scroll = layout?.findFirstVisibleItemPosition()?.coerceAtLeast(0) ?: 0
+    sectionPanes[section] = ChannelPane(
+        selectedCategoryId,
+        visibleChannels.toList(),
+        scroll,
+        pageCursor,
+        pageExhausted
+    )
+}
+
+internal fun BrowseActivity.restoreChannelPane(pane: ChannelPane) {
+    pageCursor = pane.cursor
+    pageExhausted = pane.exhausted
+    pageLoading = false
+    emptyPageSkips = 0
+    binding.libraryStatus.visibility = View.GONE
+    visibleChannels.clear()
+    visibleChannels.addAll(pane.channels)
+    channelAdapter.submit(
+        pane.channels,
+        groupLabel(pane.categoryId),
+        sequentialNumbers = pane.categoryId == PlaylistLoader.FAVORITES_ID
+    )
+    scrollGuideTogether(pane.scroll)
+    finishChannelPane(pane.channels)
+    syncProgramGuide()
+    markChannelsReady()
+}
+
 internal fun BrowseActivity.showChannels() {
         val catalog = source ?: return
         val query = ++channelQuery
@@ -1949,12 +1989,6 @@ internal fun BrowseActivity.publishChannels(channels: List<Channel>, scrollTop: 
             restorePlaybackFocus = false
             binding.channelList.post { restoreAfterPlayer() }
         }
-        if (binding.previewCard.visibility == View.VISIBLE &&
-            !focusIsIn(binding.channelList) &&
-            !focusIsIn(binding.programPane)
-        ) {
-            channels.firstOrNull { it.kind == ContentKind.LIVE && it.streamUrl.isNotBlank() }?.let { queuePreview(it) }
-        }
     }
 
 internal fun BrowseActivity.rememberGroupScroll() {
@@ -2021,6 +2055,7 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
         }
         if (reset) {
             pageCursor = null
+            namePageCursor = null
             pageExhausted = false
             pageLoading = false
 
@@ -2042,6 +2077,8 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
         val query = channelQuery
         val config = activeConfig
         val cursor = pageCursor
+        val already = if (cursor == null) emptySet() else visibleChannels.mapTo(HashSet()) { it.id }
+        var nextNameCursor: CatalogDb.PageCursor? = null
         val bucket = libraryBucket(sectionNow)
         val hiddenChannels = config.hiddenChannels.orEmpty().toSet()
         val hiddenGroups = config.hiddenGroups.orEmpty().toSet()
@@ -2076,10 +2113,11 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
                             pageBucket,
                             groupName,
                             pageLimit,
-                            cursor,
+                            namePageCursor,
                             hiddenChannels,
                             keepEnded = keepEnded
                         )
+                        if (named.cursor != null) nextNameCursor = named.cursor
                         if (named.channels.isNotEmpty()) {
                             val seen = HashSet<String>(opened.channels.size + named.channels.size)
                             val merged = ArrayList<com.olympus.iptv.data.Channel>(opened.channels.size + named.channels.size)
@@ -2094,6 +2132,9 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
                                 exhausted = opened.exhausted && named.exhausted
                             )
                         }
+                    }
+                    if (already.isNotEmpty()) {
+                        opened = opened.copy(channels = opened.channels.filter { it.id !in already })
                     }
                     opened
                 } else {
@@ -2110,7 +2151,8 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
                     )
                 }
             }
-            val named = prepareGroup(page.channels, config)
+            if (nextNameCursor != null) namePageCursor = nextNameCursor
+            val named = withContext(Dispatchers.Default) { prepareGroup(page.channels, config) }
             if (!stillShowing(query, sectionNow, categoryId)) {
                 pageLoading = false
                 return@launch
@@ -2195,7 +2237,11 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
                     revealPendingChannel()
                 }
             }
-            if (sectionNow == GuideSection.TV && named.isNotEmpty() && stillShowing(query, sectionNow, categoryId)) {
+            if (sectionNow == GuideSection.TV &&
+                named.isNotEmpty() &&
+                binding.programPane.visibility != View.VISIBLE &&
+                stillShowing(query, sectionNow, categoryId)
+            ) {
                 fillCachedEpg(named.take(16), categoryId)
             }
             if (section == GuideSection.TV && binding.programPane.visibility == View.VISIBLE) {
@@ -2278,7 +2324,9 @@ internal fun BrowseActivity.finishChannelPane(channels: List<Channel>) {
             binding.errorText.setOnClickListener(null)
             binding.errorText.isClickable = false
             binding.errorText.isFocusable = false
-            schedulePrefetch(channels)
+            val guideOwnsListings = section == GuideSection.TV &&
+                binding.programPane.visibility == View.VISIBLE
+            if (!guideOwnsListings) schedulePrefetch(channels)
             scheduleEpisodePrefetch()
             showChannelDetail(channels.first())
         }
@@ -2472,15 +2520,6 @@ internal fun BrowseActivity.warmFavoriteAndRecentEpg() {
                 out
             }
             if (channels.isEmpty() || isDestroyed) return@launch
-            delay(1_500L)
-            if (isDestroyed) return@launch
-            withContext(Dispatchers.IO) {
-                for (batch in channels.chunked(12)) {
-                    if (!isActive) return@withContext
-                    runCatching { epgRepo.fillVisible(saved, batch) }.let { }
-                }
-            }
-            if (isDestroyed) return@launch
             prefetchEpg(channels)
         }
     }

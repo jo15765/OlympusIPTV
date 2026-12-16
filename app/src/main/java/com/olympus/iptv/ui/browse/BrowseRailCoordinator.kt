@@ -281,6 +281,7 @@ internal fun BrowseActivity.setSection(next: GuideSection, moveFocus: Boolean = 
         if (moveFocus) armGroupFocus() else landOnGroups = false
 
         landOnContinue = next != GuideSection.TV
+        if (next != section) captureChannelPane()
         section = next
         if (next != GuideSection.SHOWS) {
             episodePrefetchJob?.cancel()
@@ -299,7 +300,12 @@ internal fun BrowseActivity.setSection(next: GuideSection, moveFocus: Boolean = 
         }
         applyChannelLayout()
         kind = if (next == GuideSection.TV) ContentKind.LIVE else ContentKind.VOD
-        selectedCategoryId = PlaylistLoader.FAVORITES_ID
+        val returning = sectionPanes[next]
+        selectedCategoryId = if (returning != null && returning.channels.isNotEmpty()) {
+            returning.categoryId
+        } else {
+            PlaylistLoader.FAVORITES_ID
+        }
         skipGuideTransition = true
         deferProgramGuide = true
         if (renderedSection != next || categoryAdapter.itemCount == 0) {
@@ -315,7 +321,12 @@ internal fun BrowseActivity.setSection(next: GuideSection, moveFocus: Boolean = 
         val opened = next
         binding.categoryList.post {
             if (isDestroyed || section != opened) return@post
-            if (binding.contentColumn.visibility == View.VISIBLE) showChannels()
+            val pane = sectionPanes[opened]
+            if (pane != null && pane.channels.isNotEmpty() && selectedCategoryId == pane.categoryId) {
+                restoreChannelPane(pane)
+            } else if (binding.contentColumn.visibility == View.VISIBLE) {
+                showChannels()
+            }
         }
         if (moveFocus) {
             if (landOnContinue && binding.homeContinue.visibility == View.VISIBLE) {
@@ -1229,7 +1240,6 @@ internal fun BrowseActivity.focusCurrentProgram(row: Int) {
             scrollProgramGuide(0)
             syncProgramRowHeight()
             focusProgram(safe, programAdapter.columnAt(channel, now))
-            queuePreview(channel)
         }
     }
 
@@ -1577,7 +1587,7 @@ internal fun BrowseActivity.relayoutBrowseGrids(onlyIfChanged: Boolean = false) 
             }
             binding.categoryList.requestLayout()
         }
-        if (chanNeedsSwap || !onlyIfChanged) {
+        if (chanNeedsSwap) {
             val channelState = binding.channelList.layoutManager?.onSaveInstanceState()
             binding.channelList.recycledViewPool.clear()
             binding.channelList.layoutManager = if (posters) {
