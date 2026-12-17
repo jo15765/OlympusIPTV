@@ -131,26 +131,119 @@ object YtmApi {
 
     fun playbackAgent(): String = playbackAgent
 
+    @Volatile
+    private var playbackArt: String? = null
+
+    fun playbackArt(): String? = playbackArt
+
     fun audio(videoId: String): String {
         if (videoId.length != 11) throw SourceException("That song has no stream")
-        val clients = listOf(
-            Client("3", "20.10.35", "com.google.android.youtube/20.10.35 (Linux; U; Android 14; en_US) gzip",
-                """"clientName":"ANDROID","clientVersion":"20.10.35","osName":"Android","osVersion":"14","platform":"MOBILE","androidSdkVersion":34"""),
-            Client("101", "1.02", "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-                """"clientName":"VISIONOS","clientVersion":"1.02","deviceMake":"Apple","deviceModel":"RealityDevice17,1","osName":"visionOS","osVersion":"26.5.23O471","platform":"MOBILE"""")
+        val client = Client(
+            "101",
+            "1.02",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            """"clientName":"VISIONOS","clientVersion":"1.02","deviceMake":"Apple","deviceModel":"RealityDevice17,1","osName":"visionOS","osVersion":"26.5.23O471","platform":"MOBILE""""
         )
+        var visitor = visitorId(false)
         var last = "YouTube Music did not return audio for that song"
-        for (client in clients) {
-            val found = runCatching { stream(videoId, client) }.getOrElse {
+        repeat(2) { attempt ->
+            val root = runCatching { player(videoId, client, visitor) }.getOrElse {
                 last = it.message ?: last
                 null
             }
-            if (!found.isNullOrBlank()) {
+            val playlist = root?.let { hlsAudio(it) }
+            if (!playlist.isNullOrBlank()) {
                 playbackAgent = client.agent
-                return found
+                return playlist
+            }
+            val reason = root?.getAsJsonObject("playabilityStatus")?.get("reason")?.asString.orEmpty()
+            if (reason.isNotBlank()) last = reason
+            if (attempt == 0 && reason.contains("not a bot", ignoreCase = true)) {
+                visitor = visitorId(true)
             }
         }
         throw SourceException(last)
+    }
+
+    private fun hlsAudio(root: JsonObject): String? {
+        val status = root.getAsJsonObject("playabilityStatus")?.get("status")?.asString
+        if (status != null && status != "OK") return null
+        rememberArt(root)
+        val master = root.getAsJsonObject("streamingData")?.get("hlsManifestUrl")?.asString
+            ?: return null
+        if (!master.startsWith("https://")) return null
+        return master
+    }
+
+    private fun rememberArt(root: JsonObject) {
+        val thumbs = root.getAsJsonObject("videoDetails")
+            ?.getAsJsonObject("thumbnail")
+            ?.getAsJsonArray("thumbnails") ?: return
+        var best: String? = null
+        var width = -1
+        for (element in thumbs) {
+            val item = element.asJsonObject
+            val url = item.get("url")?.asString ?: continue
+            val wide = item.get("width")?.asInt ?: 0
+            if (wide >= width && url.startsWith("https://")) {
+                width = wide
+                best = url
+            }
+        }
+        if (!best.isNullOrBlank()) playbackArt = best
+    }
+
+    @Volatile private var visitor: String? = null
+    @Volatile private var visitorUntil = 0L
+
+    private fun visitorId(force: Boolean): String? {
+        val now = System.currentTimeMillis()
+        if (!force && visitor != null && visitorUntil > now) return visitor
+        val body = runCatching {
+            Net.get(
+                "https://www.youtube.com/sw.js_data?hl=en",
+                mapOf(
+                    "User-Agent" to "Mozilla/5.0 (Linux; Android 12; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
+                    "Referer" to "https://www.youtube.com/sw.js",
+                    "Accept-Language" to "en-US,en;q=0.9"
+                )
+            )
+        }.getOrNull()
+        val found = body?.let { visitorFrom(it) }
+        if (!found.isNullOrBlank()) {
+            visitor = found
+            visitorUntil = now + 60L * 60L * 1000L
+        }
+        return visitor
+    }
+
+    private fun visitorFrom(body: String): String? {
+        var text = body.trimStart()
+        if (text.startsWith(")]}'")) text = text.substring(4)
+        val root = runCatching { JsonParser.parseString(text) }.getOrNull()?.takeIf { it.isJsonArray } ?: return null
+        val value = runCatching {
+            root.asJsonArray[0].asJsonArray[2].asJsonArray[0].asJsonArray[0].asJsonArray[13]
+        }.getOrNull() ?: return null
+        return value.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
+    }
+
+    private fun player(videoId: String, client: Client, visitor: String?): JsonObject {
+        val visitorField = if (visitor.isNullOrBlank()) "" else ""","visitorData":${json(visitor)}"""
+        val body = """{"videoId":${json(videoId)},"contentCheckOk":true,"racyCheckOk":true,"context":{"client":{${client.fields},"hl":"en","gl":"US","userAgent":${json(client.agent)}$visitorField}},"playbackContext":{"contentPlaybackContext":{"html5Preference":"HTML5_PREF_WANTS"}}}"""
+        val headers = linkedMapOf(
+            "Origin" to "https://www.youtube.com",
+            "Accept-Language" to "en-US,en;q=0.9",
+            "User-Agent" to client.agent,
+            "X-YouTube-Client-Name" to client.id,
+            "X-YouTube-Client-Version" to client.version
+        )
+        if (!visitor.isNullOrBlank()) headers["X-Goog-Visitor-Id"] = visitor
+        val text = Net.post(
+            "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            body,
+            headers
+        )
+        return JsonParser.parseString(text).asJsonObject
     }
 
     private fun browse(id: String): JsonElement = post("browse", """{"browseId":${json(id)}}""")
@@ -206,8 +299,9 @@ object YtmApi {
                 val url = item.get("url")?.asString ?: continue
                 if (!url.startsWith("https://") || !mime.startsWith("audio/")) continue
                 val rate = item.get("bitrate")?.asInt ?: 0
-                if (rate > bestRate) {
-                    bestRate = rate
+                val score = rate + if (mime.startsWith("audio/mp4")) 10_000_000 else 0
+                if (score > bestRate) {
+                    bestRate = score
                     bestUrl = url
                 }
             }

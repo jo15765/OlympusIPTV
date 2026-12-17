@@ -389,10 +389,7 @@ class ChannelAdapter(
             }
             syncPosterHeight()
             binding.name.text = displayName(item)
-            val resume = continueLabel(item)
-            val detail = detailOf(item.id)
-            val group = com.olympus.iptv.data.NameImages.strip(groupLabel ?: item.groupTitle.orEmpty())
-            val sub = listOfNotNull(resume, detail).joinToString(" · ").ifBlank { group }
+            val sub = posterMeta(item)?.substringBefore(" · ")?.trim().orEmpty()
             binding.group.text = sub
             binding.group.visibility = if (sub.isBlank()) View.GONE else View.VISIBLE
 
@@ -413,7 +410,7 @@ class ChannelAdapter(
             }
             binding.playTarget.setOnLongClickListener { onLongClick(item) }
             binding.playTarget.setOnFocusChangeListener { _, hasFocus ->
-                binding.posterHoverOverlay.visibility = if (hasFocus) View.VISIBLE else View.GONE
+                binding.posterHoverOverlay.visibility = if (touch && hasFocus) View.VISIBLE else View.GONE
                 if (!touch) FocusMotion.animate(binding.playTarget, hasFocus)
                 if (hasFocus) onFocused(item)
             }
@@ -421,24 +418,13 @@ class ChannelAdapter(
 
         private fun bindPosterChrome(item: Channel) {
             val rating = posterRating(item)
-            when {
-                !rating.isNullOrBlank() -> {
-                    binding.ratingBadge.text = rating.replace("★", "").trim()
-                    binding.ratingBadge.visibility = View.VISIBLE
-                }
-                !item.seriesId.isNullOrBlank() -> {
-                    binding.ratingBadge.text = "TV"
-                    binding.ratingBadge.visibility = View.VISIBLE
-                }
-                else -> binding.ratingBadge.visibility = View.GONE
-            }
-            val meta = posterMeta(item)
-            if (meta.isNullOrBlank()) {
-                binding.posterMeta.visibility = View.GONE
+            if (!rating.isNullOrBlank()) {
+                binding.ratingBadge.text = rating.replace("★", "").trim()
+                binding.ratingBadge.visibility = View.VISIBLE
             } else {
-                binding.posterMeta.text = meta
-                binding.posterMeta.visibility = View.VISIBLE
+                binding.ratingBadge.visibility = View.GONE
             }
+            binding.posterMeta.visibility = View.GONE
             val progress = continueProgress(item)
             if (progress == null || progress <= 0) {
                 binding.watchProgress.visibility = View.GONE
@@ -449,7 +435,7 @@ class ChannelAdapter(
         }
 
         override fun bindLogo(item: Channel) {
-            loadLogo(binding.logo, item.logoUrl, 240, poster = true, cornerPx = 0f)
+            loadLogo(binding.logo, item.logoUrl, 360, poster = true, cornerPx = 0f)
         }
 
         override fun bindFavorite(item: Channel) {
@@ -459,10 +445,7 @@ class ChannelAdapter(
         }
 
         override fun bindEpg(item: Channel) {
-            val resume = continueLabel(item)
-            val detail = detailOf(item.id)
-            val group = com.olympus.iptv.data.NameImages.strip(groupLabel ?: item.groupTitle.orEmpty())
-            val sub = listOfNotNull(resume, detail).joinToString(" · ").ifBlank { group }
+            val sub = posterMeta(item)?.substringBefore(" · ")?.trim().orEmpty()
             binding.group.text = sub
             binding.group.visibility = if (sub.isBlank()) View.GONE else View.VISIBLE
             bindPosterChrome(item)

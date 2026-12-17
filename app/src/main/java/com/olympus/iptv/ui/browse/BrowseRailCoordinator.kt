@@ -1576,8 +1576,10 @@ internal fun BrowseActivity.relayoutBrowseGrids(onlyIfChanged: Boolean = false) 
             com.olympus.iptv.ui.DeviceForm.categoryColumns(this)
         }
         val posters = channelAdapter.posterMode || section != GuideSection.TV
-        val posterSpan = if (channelPx > 0 && density > 0f) {
-            com.olympus.iptv.ui.DeviceForm.contentColumnsFor((channelPx / density).toInt())
+        val posterSpan = if (com.olympus.iptv.ui.DeviceForm.isTelevision(this)) {
+            5
+        } else if (channelPx > 0 && density > 0f) {
+            com.olympus.iptv.ui.DeviceForm.posterColumns((channelPx / density).toInt())
         } else {
             com.olympus.iptv.ui.DeviceForm.contentColumns(this)
         }

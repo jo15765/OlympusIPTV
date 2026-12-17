@@ -1315,10 +1315,23 @@ internal fun BrowseActivity.applyChannelLayout() {
         if (channelAdapter.posterMode != posters) binding.channelList.recycledViewPool.clear()
         channelAdapter.plainRows = false
         channelAdapter.posterMode = posters
-        binding.contentHint.visibility = if (posters) View.VISIBLE else View.GONE
+        binding.contentHint.visibility = if (posters && touchPrimary) View.VISIBLE else View.GONE
         val manager = binding.channelList.layoutManager
 
-        val posterSpan = com.olympus.iptv.ui.DeviceForm.contentColumns(this)
+        val density = resources.displayMetrics.density
+        val measured = binding.channelList.width
+        val availableDp = if (measured > 0 && density > 0f) {
+            (measured / density).toInt()
+        } else {
+            val window = com.olympus.iptv.ui.DeviceForm.windowWidthDp(this)
+            val rail = if (binding.groupColumn.visibility == View.VISIBLE) 230 else 48
+            window - rail
+        }
+        val posterSpan = if (com.olympus.iptv.ui.DeviceForm.isTelevision(this)) {
+            5
+        } else {
+            com.olympus.iptv.ui.DeviceForm.posterColumns(availableDp)
+        }
         if (posters && manager !is androidx.recyclerview.widget.GridLayoutManager) {
             binding.channelList.layoutManager = androidx.recyclerview.widget.GridLayoutManager(this, posterSpan).apply {
                 initialPrefetchItemCount = posterSpan * 2

@@ -343,6 +343,16 @@ class PlayerActivity : AppCompatActivity() {
         player = newPlayer().also { exo ->
             binding.playerView.player = exo
         }
+        if (musicPlayback) {
+            binding.playerView.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+            binding.playerView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            val art = current?.logoUrl
+            if (!art.isNullOrBlank()) {
+                binding.musicArt.load(art)
+                binding.musicArt.visibility = View.VISIBLE
+                binding.musicScrim.visibility = View.VISIBLE
+            }
+        }
         if (musicPlayback && com.olympus.iptv.ui.DeviceForm.isTelevision(this)) {
             holdMusicSession(playing = true)
             player?.addListener(object : Player.Listener {
@@ -1081,6 +1091,14 @@ class PlayerActivity : AppCompatActivity() {
                 androidx.media3.common.MediaMetadata.Builder().setTitle(title).build()
             )
         sidecar?.let { builder.setSubtitleConfigurations(listOf(it)) }
+        val musicAudio = channel.httpReferer?.contains("youtube.com") == true
+        if (musicAudio && (channel.streamUrl.contains("manifest/hls") || channel.streamUrl.contains(".m3u8"))) {
+            builder.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+        } else if (musicAudio && (channel.streamUrl.contains("audio%2Fmp4") || channel.streamUrl.contains("audio/mp4"))) {
+            builder.setMimeType(androidx.media3.common.MimeTypes.AUDIO_MP4)
+        } else if (musicAudio && (channel.streamUrl.contains("audio%2Fwebm") || channel.streamUrl.contains("audio/webm"))) {
+            builder.setMimeType(androidx.media3.common.MimeTypes.AUDIO_WEBM)
+        }
         val path = channel.streamUrl.substringBefore('?').substringBefore('#')
         if (channel.kind == ContentKind.LIVE && !path.endsWith(".ts", ignoreCase = true)) {
             builder.setLiveConfiguration(PlayerBuffers.liveConfig())
@@ -1104,7 +1122,7 @@ class PlayerActivity : AppCompatActivity() {
                 return if (base == androidx.media3.common.C.TIME_UNSET) base else base.coerceAtMost(2_500L)
             }
         }
-        val mediaSourceFactory = DefaultMediaSourceFactory(this)
+        val mediaSourceFactory = DefaultMediaSourceFactory(this, PlayerBuffers.extractors())
             .setDataSourceFactory(http)
             .setLoadErrorHandlingPolicy(loadPolicy)
         val adaptiveFactory = androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection.Factory(
@@ -1464,6 +1482,12 @@ class PlayerActivity : AppCompatActivity() {
         override fun onTracksChanged(tracks: Tracks) {
             refreshStreamTracks()
             matchFrameRate()
+            if (!musicPlayback) return
+            val hasVideo = tracks.groups.any { group ->
+                group.type == androidx.media3.common.C.TRACK_TYPE_VIDEO && group.isSelected
+            }
+            binding.musicArt.visibility = if (hasVideo) View.GONE else View.VISIBLE
+            binding.musicScrim.visibility = if (hasVideo) View.GONE else View.VISIBLE
         }
     }
 

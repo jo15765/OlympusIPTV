@@ -588,7 +588,18 @@ class XtreamClient(
                 "container_extension" -> ext = reader.nextText()?.ifBlank { "mp4" } ?: "mp4"
                 "episode_num" -> number = reader.nextText()?.toIntOrNull()
                 "num" -> if (number == null) number = reader.nextText()?.toIntOrNull() else reader.skipValue()
-                "info" -> info = readEpisodeInfo(reader)
+                "plot", "description", "overview" -> {
+                    val text = plainText(reader.nextText())
+                    if (info.plot.isNullOrBlank() && text != null) info = info.copy(plot = text)
+                }
+                "info" -> {
+                    val parsed = readEpisodeInfo(reader)
+                    info = if (parsed.plot.isNullOrBlank() && !info.plot.isNullOrBlank()) {
+                        parsed.copy(plot = info.plot)
+                    } else {
+                        parsed
+                    }
+                }
                 "movie_image", "cover", "cover_big" -> if (still.isNullOrBlank()) still = httpPicture(reader.nextText()) else reader.skipValue()
                 else -> reader.skipValue()
             }
@@ -619,8 +630,7 @@ class XtreamClient(
 
     private fun readEpisodeInfo(reader: JsonReader): EpisodeInfo {
         if (reader.peek() == JsonToken.STRING) {
-            val text = reader.nextString().trim()
-            return EpisodeInfo(plot = text.takeIf { it.isNotBlank() })
+            return EpisodeInfo(plot = plainText(reader.nextString()))
         }
         if (reader.peek() != JsonToken.BEGIN_OBJECT) {
             reader.skipValue()
@@ -633,7 +643,7 @@ class XtreamClient(
         reader.beginObject()
         while (reader.hasNext()) {
             when (reader.nextName()) {
-                "plot", "description" -> plot = reader.nextText()
+                "plot", "description", "overview" -> if (plot.isNullOrBlank()) plot = reader.nextText() else reader.skipValue()
                 "movie_image", "cover", "cover_big" -> if (still.isNullOrBlank()) still = httpPicture(reader.nextText()) else reader.skipValue()
                 "releasedate", "releaseDate", "release_date", "air_date" -> if (aired.isNullOrBlank()) aired = reader.nextText() else reader.skipValue()
                 "duration" -> if (runtime.isNullOrBlank()) runtime = reader.nextText() else reader.skipValue()
@@ -646,7 +656,7 @@ class XtreamClient(
         }
         reader.endObject()
         return EpisodeInfo(
-            plot = plot?.trim()?.takeIf { it.isNotBlank() },
+            plot = plainText(plot),
             still = still,
             aired = prettyDate(aired),
             runtime = prettyRuntime(runtime)
@@ -722,6 +732,79 @@ class XtreamClient(
             titleLineCache[cacheKey] = System.currentTimeMillis() to line
         }
         line
+    }
+
+    suspend fun synopsis(playlist: SavedPlaylist, series: Boolean, id: String): String = withContext(Dispatchers.IO) {
+        if (id.isBlank()) return@withContext ""
+        val action = if (series) "get_series_info" else "get_vod_info"
+        val key = if (series) "series_id" else "vod_id"
+        val request = Request.Builder()
+            .url(buildApiUrl(playlist, action, mapOf(key to id)))
+            .get()
+            .build()
+        runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use ""
+                JsonReader(InputStreamReader(response.body.byteStream(), Charsets.UTF_8)).use { reader ->
+                    if (reader.peek() != JsonToken.BEGIN_OBJECT) return@use ""
+                    reader.beginObject()
+                    var plot = ""
+                    while (reader.hasNext()) {
+                        when (reader.nextName()) {
+                            "info" -> {
+                                val found = readSynopsis(reader)
+                                if (plot.isBlank()) plot = found
+                            }
+                            "plot", "description", "overview" -> {
+                                val found = plainText(reader.nextText()).orEmpty()
+                                if (plot.isBlank()) plot = found
+                            }
+                            else -> reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+                    plot
+                }
+            }
+        }.getOrDefault("")
+    }
+
+    private fun readSynopsis(reader: JsonReader): String {
+        if (reader.peek() == JsonToken.STRING) return plainText(reader.nextString()).orEmpty()
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+            reader.skipValue()
+            return ""
+        }
+        var plot: String? = null
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "plot", "description", "overview", "plot_outline" -> {
+                    val text = plainText(reader.nextText())
+                    if (!text.isNullOrBlank() && text.length > (plot?.length ?: 0)) plot = text
+                }
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        return plot.orEmpty()
+    }
+
+    private fun plainText(raw: String?): String? {
+        val text = raw?.trim().orEmpty()
+        if (text.isBlank()) return null
+        val stripped = text
+            .replace(Regex("(?i)<br\\s*/?>"), "\n")
+            .replace(Regex("<[^>]+>"), " ")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " ")
+            .replace(Regex("[ \\t]{2,}"), " ")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+        return stripped.takeIf { it.isNotBlank() }
     }
 
     private fun readTitleLine(reader: JsonReader): String {

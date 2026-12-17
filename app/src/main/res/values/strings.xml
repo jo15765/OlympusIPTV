@@ -525,7 +525,7 @@
     <string name="cast_started">Casting…</string>
     <string name="cast_unavailable">Cast is not available on this device</string>
     <string name="trailer">Trailer</string>
-    <string name="trailer_missing">No YouTube trailer found</string>
+    <string name="trailer_missing">No YouTube trailer is listed for this title. Some movies and shows do not have one.</string>
     <string name="tmdb_missing_key">Add tmdb.apiKey to local.properties and rebuild</string>
     <string name="tmdb_rating_line">TMDB %1$s (%2$d)</string>
     <string name="top_watched">Top 10 watched</string>

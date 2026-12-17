@@ -670,7 +670,7 @@ class HubActivity : AppCompatActivity() {
                 return@launch
             }
             binding.hubStatus.text = ""
-            play(row.title, url, false, music = true)
+            play(row.title, url, false, music = true, art = YtmApi.playbackArt(), caption = row.detail)
         }
     }
 
@@ -964,17 +964,25 @@ class HubActivity : AppCompatActivity() {
         }
     }
 
-    private fun play(title: String, url: String, vod: Boolean, music: Boolean = false) {
+    private fun play(
+        title: String,
+        url: String,
+        vod: Boolean,
+        music: Boolean = false,
+        art: String? = null,
+        caption: String = ""
+    ) {
         val channel = Channel(
             id = "source",
             name = title,
             streamUrl = url,
+            logoUrl = art,
             kind = if (vod || music) ContentKind.VOD else ContentKind.LIVE,
             userAgent = if (music) YtmApi.playbackAgent() else null,
-            httpReferer = if (music) "https://music.youtube.com/" else null
+            httpReferer = if (music) "https://www.youtube.com/" else null
         )
         if (music) (application as OlympusIptvApp).playbackQueue = listOf(channel)
-        startActivity(PlayerActivity.intent(this, channel, "", "", 0, playlistId.ifBlank { null }, music = music))
+        startActivity(PlayerActivity.intent(this, channel, caption, "", 0, playlistId.ifBlank { null }, music = music))
     }
 
     private fun focusFirst() {

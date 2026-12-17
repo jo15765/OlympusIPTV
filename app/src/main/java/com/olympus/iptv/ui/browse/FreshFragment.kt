@@ -43,6 +43,7 @@ import com.olympus.iptv.ui.player.PlayerActivity
 import com.olympus.iptv.ui.player.SeriesPlay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -330,7 +331,16 @@ class FreshFragment : Fragment() {
             val job = app.freshJob
             if (job != null) {
                 viewLifecycleOwner.lifecycleScope.launch {
-                    job.join()
+                    val started = android.os.SystemClock.elapsedRealtime()
+                    while (job.isActive && viewActive() && android.os.SystemClock.elapsedRealtime() - started < 20_000L) {
+                        val latest = withContext(Dispatchers.IO) { app.freshCards(playlistId) }
+                        if (!latest.isNullOrEmpty()) {
+                            showCards(latest)
+                            break
+                        }
+                        delay(400)
+                    }
+                    if (job.isActive) job.join()
                     if (!viewActive()) return@launch
                     val latest = withContext(Dispatchers.IO) { app.freshCards(playlistId) }
                     if (!viewActive()) return@launch

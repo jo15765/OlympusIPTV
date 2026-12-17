@@ -4,6 +4,9 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import androidx.media3.extractor.ts.TsExtractor
 
 object PlayerBuffers {
     const val MIN_MS = 8_000
@@ -52,6 +55,11 @@ object PlayerBuffers {
             .setPrioritizeTimeOverSizeThresholds(false)
         return builder.build()
     }
+
+    fun extractors(): DefaultExtractorsFactory =
+        DefaultExtractorsFactory()
+            .setTsExtractorMode(TsExtractor.MODE_SINGLE_PMT)
+            .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES)
 
     fun liveConfig(): MediaItem.LiveConfiguration =
         MediaItem.LiveConfiguration.Builder()

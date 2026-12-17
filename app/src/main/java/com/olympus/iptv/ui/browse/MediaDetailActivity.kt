@@ -2,8 +2,9 @@ package com.olympus.iptv.ui.browse
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -26,9 +27,12 @@ import com.olympus.iptv.data.Favorites
 import com.olympus.iptv.data.Titles
 import com.olympus.iptv.databinding.ActivityMediaDetailBinding
 import com.olympus.iptv.playlist.CatalogDb
+import com.olympus.iptv.playlist.EpisodeCache
 import com.olympus.iptv.playlist.EpisodeSequence
 import com.olympus.iptv.playlist.MediaDetailMetadata
+import com.olympus.iptv.playlist.XtreamClient
 import com.olympus.iptv.ui.cast.CastBridge
+import com.olympus.iptv.sources.YtmApi
 import com.olympus.iptv.ui.player.PlayerActivity
 import com.olympus.iptv.ui.player.SeriesPlay
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +59,7 @@ class MediaDetailActivity : AppCompatActivity() {
     private var episodeMeta: Map<Int, MediaDetailMetadata.EpisodeInfo> = emptyMap()
     private var isFavorite = false
     private var isWatched = false
+    private var playReadyAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,8 +120,48 @@ class MediaDetailActivity : AppCompatActivity() {
         binding.btnHeroMore.setOnClickListener { showMoreMenu() }
         binding.seasonDropdownBtn.setOnClickListener { pickSeason() }
 
+        playReadyAt = SystemClock.elapsedRealtime() + 700L
         binding.btnHeroPlay.requestFocus()
         loadAll()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && episodeFocusMove(event.keyCode)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun episodeFocusMove(keyCode: Int): Boolean {
+        val focused = currentFocus ?: return false
+        val holder = binding.episodeCarousel.findContainingViewHolder(focused)
+        val onSeason = focused.parent === binding.seasonRow
+        val count = binding.episodeCarousel.adapter?.itemCount ?: 0
+        if (holder != null) {
+            val pos = holder.bindingAdapterPosition
+            if (pos < 0) return false
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (pos < count - 1) focusEpisode(pos + 1)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (pos > 0) focusEpisode(pos - 1)
+                    else binding.seasonRow.getChildAt(0)?.requestFocus()
+                    return true
+                }
+            }
+        }
+        if (onSeason && keyCode == KeyEvent.KEYCODE_DPAD_DOWN && count > 0) {
+            focusEpisode(0)
+            return true
+        }
+        return false
+    }
+
+    private fun focusEpisode(index: Int) {
+        binding.episodeCarousel.scrollToPosition(index)
+        binding.episodeCarousel.post {
+            binding.episodeCarousel.findViewHolderForAdapterPosition(index)?.itemView?.requestFocus()
+        }
     }
 
     private fun loadAll() {
@@ -145,25 +190,48 @@ class MediaDetailActivity : AppCompatActivity() {
                 binding.heroBackdrop.load(loadedChannel.logoUrl)
             }
             val favKey = Favorites.keyFor(loadedChannel, if (isSeries) Favorites.SERIES else Favorites.VOD)
-            val episodesDeferred: kotlinx.coroutines.Deferred<List<Channel>>? = if (isSeries) {
+            val savedPlaylist = withContext(Dispatchers.IO) {
+                app.playlistStore.session.first()?.takeIf { it.id == playlistId }
+                    ?: app.playlistStore.playlists.first().firstOrNull { it.id == playlistId }
+            }
+            val lookupName = rawName.ifBlank { loadedChannel.name }
+            val plotDeferred = async(Dispatchers.IO) {
+                if (savedPlaylist == null) "" else XtreamClient().synopsis(savedPlaylist, isSeries, itemId)
+            }
+            val episodesDeferred: kotlinx.coroutines.Deferred<List<Channel>>? = if (isSeries && savedPlaylist != null) {
                 async(Dispatchers.IO) {
-                    val saved = app.playlistStore.session.first()?.takeIf { it.id == playlistId }
-                        ?: app.playlistStore.playlists.first().firstOrNull { it.id == playlistId }
-                    if (saved == null) emptyList() else EpisodeSequence.ordered(
-                        EpisodeSequence.load(filesDir, saved, itemId, app.appScope)
-                    )
+                    var eps = EpisodeSequence.load(filesDir, savedPlaylist, itemId, app.appScope)
+                    if (eps.isNotEmpty() && eps.none { !it.blurb.isNullOrBlank() }) {
+                        val fresh = EpisodeSequence.fetch(savedPlaylist, itemId)
+                        if (fresh.any { !it.blurb.isNullOrBlank() }) {
+                            EpisodeCache.store(filesDir, savedPlaylist.id, itemId, fresh)
+                            eps = fresh
+                        }
+                    }
+                    EpisodeSequence.ordered(eps)
                 }
             } else {
                 null
             }
             val metaDeferred = async(Dispatchers.IO) {
-                MediaDetailMetadata.loadDetail(rawName.ifBlank { loadedChannel.name }, isSeries)
+                runCatching { MediaDetailMetadata.loadDetail(lookupName, isSeries) }.getOrNull()
             }
             isFavorite = withContext(Dispatchers.IO) {
                 favKey in app.playlistStore.favoriteIds(playlistId)
             }
             if (isDestroyed) return@launch
             paintFavoriteIcon()
+            val providerPlot = plotDeferred.await()
+            if (!isDestroyed && providerPlot.isNotBlank()) {
+                binding.heroOverview.text = providerPlot
+            }
+            val meta = metaDeferred.await()
+            if (isDestroyed) return@launch
+            detail = meta
+            if (meta != null) paintHeroMeta(meta, providerPlot)
+            else if (providerPlot.isBlank()) {
+                binding.heroOverview.text = "No synopsis came back for this title."
+            }
             if (episodesDeferred != null) {
                 val eps = episodesDeferred.await()
                 if (isDestroyed) return@launch
@@ -175,20 +243,13 @@ class MediaDetailActivity : AppCompatActivity() {
                         0 in seasons -> 0
                         else -> seasons.first()
                     }
-                    bindSeason(selectedSeason, remote = false)
+                    bindSeason(selectedSeason, remote = (meta?.tmdbId ?: 0) > 0)
                 }
-            }
-            val meta = metaDeferred.await()
-            if (isDestroyed) return@launch
-            detail = meta
-            if (meta != null) paintHeroMeta(meta)
-            if (isSeries && seasons.isNotEmpty() && (meta?.tmdbId ?: 0) > 0) {
-                bindSeason(selectedSeason, remote = true)
             }
         }
     }
 
-    private fun paintHeroMeta(meta: MediaDetailMetadata.MediaDetail) {
+    private fun paintHeroMeta(meta: MediaDetailMetadata.MediaDetail, providerPlot: String) {
         if (!meta.backdropUrl.isNullOrBlank()) {
             binding.heroBackdrop.load(meta.backdropUrl)
         }
@@ -208,9 +269,14 @@ class MediaDetailActivity : AppCompatActivity() {
             binding.heroTitleText.text = meta.title
         }
 
-        if (!meta.rating.isNullOrBlank()) {
+        if (meta.scores.isNotEmpty()) {
+            binding.scoreLine.visibility = View.VISIBLE
+            binding.scoreLine.text = meta.scores.joinToString("   ·   ") { "${it.source} ${it.value}" }
+            binding.metaRating.visibility = View.GONE
+        } else if (!meta.rating.isNullOrBlank()) {
+            binding.scoreLine.visibility = View.GONE
             binding.metaRating.visibility = View.VISIBLE
-            binding.metaRating.text = "★ ${meta.rating}"
+            binding.metaRating.text = "TMDB ${meta.rating}/10"
         }
         val parts = ArrayList<String>()
         meta.years?.let { parts.add(it) }
@@ -225,8 +291,8 @@ class MediaDetailActivity : AppCompatActivity() {
         if (meta.genres.isNotEmpty()) {
             binding.metaGenres.text = meta.genres.take(3).joinToString(", ")
         }
-        if (meta.overview.isNotBlank()) {
-            binding.heroOverview.text = meta.overview
+        binding.heroOverview.text = meta.overview.ifBlank {
+            providerPlot.ifBlank { "No synopsis came back for this title." }
         }
 
         if (meta.cast.isNotEmpty()) {
@@ -238,15 +304,19 @@ class MediaDetailActivity : AppCompatActivity() {
     private var episodeListHeight = 0
 
     private fun sizeEpisodeList() {
-        val button = binding.seasonDropdownBtn
-        if (!button.isShown) {
-            if (binding.episodesSection.visibility == View.VISIBLE) button.post { sizeEpisodeList() }
+        val anchor = if (binding.episodeSynopsis.visibility == View.VISIBLE) {
+            binding.episodeSynopsis
+        } else {
+            binding.episodeCarousel
+        }
+        if (!anchor.isShown) {
+            if (binding.episodesSection.visibility == View.VISIBLE) anchor.post { sizeEpisodeList() }
             return
         }
         val loc = IntArray(2)
-        button.getLocationInWindow(loc)
+        anchor.getLocationInWindow(loc)
         val pad = (24 * resources.displayMetrics.density).toInt()
-        val available = (resources.displayMetrics.heightPixels - loc[1] - button.height - pad)
+        val available = (resources.displayMetrics.heightPixels - loc[1] - anchor.height - pad)
             .coerceAtLeast((280 * resources.displayMetrics.density).toInt())
         if (episodeListHeight == available) return
         episodeListHeight = available
@@ -257,6 +327,11 @@ class MediaDetailActivity : AppCompatActivity() {
 
     private suspend fun bindSeason(season: Int, remote: Boolean = true) {
         selectedSeason = season
+        val carouselParams = binding.episodeCarousel.layoutParams
+        if (carouselParams.height <= 0) {
+            carouselParams.height = (420 * resources.displayMetrics.density).toInt()
+            binding.episodeCarousel.layoutParams = carouselParams
+        }
         binding.episodesSection.visibility = View.VISIBLE
         val seasonEps = allEpisodes.filter { (it.season ?: 1) == season }
         val countLabel = if (seasonEps.size == 1) "1 episode" else "${seasonEps.size} episodes"
@@ -277,6 +352,9 @@ class MediaDetailActivity : AppCompatActivity() {
             emptyMap()
         }
         if (isDestroyed) return
+        paintSeasonChips()
+        val first = seasonEps.firstOrNull()
+        showEpisodeSynopsis(first, first?.let { episodeMeta[it.number ?: 1] })
         sizeEpisodeList()
         binding.episodeCarousel.adapter = EpisodeCarouselAdapter(
             episodes = seasonEps,
@@ -285,8 +363,56 @@ class MediaDetailActivity : AppCompatActivity() {
             fallbackBackdrop = detail?.backdropUrl ?: posterUrl,
             onPlayEpisode = { ep ->
                 SeriesPlay.open(this, playlistId, allEpisodes, ep)
-            }
+            },
+            onFocusEpisode = { ep, info -> showEpisodeSynopsis(ep, info) }
         )
+    }
+
+    private fun showEpisodeSynopsis(episode: Channel?, info: MediaDetailMetadata.EpisodeInfo?) {
+        if (episode == null) {
+            binding.episodeSynopsis.visibility = View.GONE
+            return
+        }
+        val text = info?.overview?.takeIf { it.isNotBlank() } ?: episode.blurb.orEmpty()
+        binding.episodeSynopsis.visibility = View.VISIBLE
+        val code = "S${(episode.season ?: 1).toString().padStart(2, '0')}E${(episode.number ?: 1).toString().padStart(2, '0')}"
+        binding.episodeSynopsis.text = if (text.isBlank()) {
+            "$code  ·  No description for this episode."
+        } else {
+            "$code  ·  $text"
+        }
+    }
+
+    private fun paintSeasonChips() {
+        val row = binding.seasonRow
+        row.removeAllViews()
+        if (seasons.size <= 1) {
+            binding.seasonRowScroll.visibility = View.GONE
+            binding.seasonDropdownBtn.visibility = View.GONE
+            return
+        }
+        binding.seasonDropdownBtn.visibility = View.GONE
+        binding.seasonRowScroll.visibility = View.VISIBLE
+        val density = resources.displayMetrics.density
+        seasons.forEachIndexed { index, number ->
+            val chip = android.widget.TextView(this)
+            chip.text = if (number == 0) "Specials" else "Season $number"
+            chip.textSize = 14f
+            chip.setTextColor(getColor(R.color.text_primary))
+            chip.setPadding((14 * density).toInt(), (8 * density).toInt(), (14 * density).toInt(), (8 * density).toInt())
+            chip.isFocusable = true
+            chip.isClickable = true
+            chip.isSelected = number == selectedSeason
+            chip.setBackgroundResource(R.drawable.bg_emby_pill)
+            chip.setOnClickListener { lifecycleScope.launch { bindSeason(number) } }
+            val params = android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            if (index > 0) params.marginStart = (8 * density).toInt()
+            chip.layoutParams = params
+            row.addView(chip)
+        }
     }
 
     private fun pickSeason() {
@@ -307,6 +433,7 @@ class MediaDetailActivity : AppCompatActivity() {
     }
 
     private fun playPrimary() {
+        if (SystemClock.elapsedRealtime() < playReadyAt) return
         val ch = channel ?: return
         if (bucket == CatalogDb.SERIES) {
             val target = allEpisodes.firstOrNull { (it.season ?: 1) == selectedSeason } ?: allEpisodes.firstOrNull()
@@ -332,14 +459,49 @@ class MediaDetailActivity : AppCompatActivity() {
     }
 
     private fun openTrailer() {
-        val key = detail?.trailerKey
+        val key = detail?.trailerKey?.takeIf { it.length == 11 }
+            ?: detail?.trailerUrl?.let { youtubeId(it) }
         if (key.isNullOrBlank()) {
-            Toast.makeText(this, R.string.trailer_missing, Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.trailer_missing, Toast.LENGTH_LONG).show()
             return
         }
-        val ytApp = Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$key"))
-        val ytWeb = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$key"))
-        runCatching { startActivity(ytApp) }.recoverCatching { startActivity(ytWeb) }.let { }
+        val title = detail?.title?.ifBlank { null } ?: channel?.name ?: "Trailer"
+        binding.btnHeroTrailer.isEnabled = false
+        lifecycleScope.launch {
+            val url = withContext(Dispatchers.IO) { runCatching { YtmApi.audio(key) }.getOrNull() }
+            if (isDestroyed) return@launch
+            binding.btnHeroTrailer.isEnabled = true
+            if (url.isNullOrBlank()) {
+                Toast.makeText(this@MediaDetailActivity, R.string.trailer_missing, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val trailer = Channel(
+                id = "trailer-$key",
+                name = "$title trailer",
+                streamUrl = url,
+                logoUrl = detail?.backdropUrl ?: posterUrl,
+                kind = ContentKind.VOD,
+                userAgent = YtmApi.playbackAgent(),
+                httpReferer = "https://www.youtube.com/"
+            )
+            val app = application as OlympusIptvApp
+            app.playbackQueue = listOf(trailer)
+            startActivity(
+                PlayerActivity.intent(
+                    this@MediaDetailActivity,
+                    channel = trailer,
+                    channelMeta = "Trailer",
+                    channelNext = "",
+                    startIndex = 0,
+                    playlistId = playlistId
+                )
+            )
+        }
+    }
+
+    private fun youtubeId(url: String): String? {
+        Regex("""[?&]v=([\w-]{11})""").find(url)?.groupValues?.getOrNull(1)?.let { return it }
+        return Regex("""youtu\.be/([\w-]{11})""").find(url)?.groupValues?.getOrNull(1)
     }
 
     private fun toggleFavorite() {
@@ -402,7 +564,8 @@ class MediaDetailActivity : AppCompatActivity() {
         private val metaByNumber: Map<Int, MediaDetailMetadata.EpisodeInfo>,
         private val watchedIds: Set<String>,
         private val fallbackBackdrop: String?,
-        private val onPlayEpisode: (Channel) -> Unit
+        private val onPlayEpisode: (Channel) -> Unit,
+        private val onFocusEpisode: (Channel, MediaDetailMetadata.EpisodeInfo?) -> Unit
     ) : RecyclerView.Adapter<EpisodeCarouselAdapter.VH>() {
 
         class VH(view: View) : RecyclerView.ViewHolder(view) {
@@ -445,7 +608,9 @@ class MediaDetailActivity : AppCompatActivity() {
             info?.runtimeMinutes?.takeIf { it > 0 }?.let { metaParts.add("${it}m") }
                 ?: ep.runtime?.takeIf { it.isNotBlank() }?.let { metaParts.add(it) }
             holder.meta.text = metaParts.joinToString("   ")
-            holder.overview.text = info?.overview?.takeIf { it.isNotBlank() } ?: ep.blurb.orEmpty()
+            val overview = info?.overview?.takeIf { it.isNotBlank() } ?: ep.blurb.orEmpty()
+            holder.overview.text = overview
+            holder.overview.visibility = if (overview.isBlank()) View.GONE else View.VISIBLE
             holder.watched.visibility = if (ep.id in watchedIds) View.VISIBLE else View.GONE
 
             val img = info?.stillUrl ?: ep.logoUrl ?: fallbackBackdrop
@@ -455,6 +620,7 @@ class MediaDetailActivity : AppCompatActivity() {
             }
             holder.itemView.setOnFocusChangeListener { _, hasFocus ->
                 holder.hoverOverlay?.visibility = if (hasFocus) View.VISIBLE else View.GONE
+                if (hasFocus) onFocusEpisode(ep, info)
             }
             holder.itemView.setOnClickListener { onPlayEpisode(ep) }
         }

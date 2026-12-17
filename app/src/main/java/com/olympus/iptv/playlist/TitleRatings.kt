@@ -281,32 +281,26 @@ object TitleRatings {
         hasReviews: Boolean
     ): TitleRatingsBundle {
         val ratings = ArrayList<SourceRating>(4)
+        if (watch?.criticScore != null && watch.criticScore > 0) {
+            ratings += SourceRating(
+                source = "Rotten Tomatoes",
+                scoreLabel = "${watch.criticScore}%",
+                detail = "Rotten Tomatoes"
+            )
+        }
+        val imdb = watch?.imdbRating ?: watch?.userRating
+        if (imdb != null && imdb > 0.0) {
+            ratings += SourceRating(
+                source = "IMDb",
+                scoreLabel = String.format(Locale.US, "%.1f/10", imdb),
+                detail = watch?.imdbId?.let { "tt$it" }.orEmpty()
+            )
+        }
         if (tmdb != null && tmdb.voteAverage > 0.0) {
             ratings += SourceRating(
                 source = "TMDB",
                 scoreLabel = String.format(Locale.US, "%.1f/10", tmdb.voteAverage),
                 detail = "${tmdb.voteCount} votes"
-            )
-        }
-        if (watch?.userRating != null && watch.userRating > 0.0) {
-            ratings += SourceRating(
-                source = "Watchmode",
-                scoreLabel = String.format(Locale.US, "%.1f/10", watch.userRating),
-                detail = "user rating"
-            )
-        }
-        if (watch?.criticScore != null && watch.criticScore > 0) {
-            ratings += SourceRating(
-                source = "Critics",
-                scoreLabel = "${watch.criticScore}%",
-                detail = "Watchmode critic score"
-            )
-        }
-        if (watch?.imdbRating != null && watch.imdbRating > 0.0) {
-            ratings += SourceRating(
-                source = "IMDb",
-                scoreLabel = String.format(Locale.US, "%.1f/10", watch.imdbRating),
-                detail = watch.imdbId?.let { "tt$it" }.orEmpty()
             )
         }
         val overview = tmdb?.overview?.takeIf { it.isNotBlank() } ?: watch?.plot.orEmpty()

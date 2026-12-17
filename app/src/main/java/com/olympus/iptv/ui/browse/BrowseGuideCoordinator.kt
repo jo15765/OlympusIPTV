@@ -134,6 +134,7 @@ internal fun BrowseActivity.refreshUnhealthy() {
     }
 
 internal fun BrowseActivity.rememberEpg(channelId: String, epg: EpgNowNext) {
+        if (epg.now == null && epg.next == null) return
         epgCache[channelId] = epg
         epgRecent.remove(channelId)
         epgRecent.addLast(channelId)
@@ -746,7 +747,6 @@ internal suspend fun BrowseActivity.bootstrap(savedIn: SavedPlaylist) {
             val favoritesJob = async(Dispatchers.IO) { store.favorites(saved.id) }
             val deviceJob = async(Dispatchers.IO) { store.deviceId() }
             val lineupJob = async(Dispatchers.IO) { store.lineup(saved.id) }
-            val lastSectionJob = async(Dispatchers.IO) { store.lastGuideSection() }
             val hideEmptyJob = async(Dispatchers.IO) {
                 store.hideEmptyGroups().also { hideEmptyGroups = it }
             }
@@ -838,13 +838,6 @@ internal suspend fun BrowseActivity.bootstrap(savedIn: SavedPlaylist) {
                             if (!isDestroyed && savedBucketsLoaded) ensureSavedBuckets(true)
                         }
                     }
-                }
-            }
-            val lastKey = lastSectionJob.await()
-            if (!isDestroyed && !intent.getBooleanExtra(BrowseActivity.EXTRA_SKIP_RESUME, false)) {
-                when (GuideFeel.sectionFromKey(lastKey)) {
-                    "vod" -> setSection(GuideSection.MOVIES)
-                    "series" -> setSection(GuideSection.SHOWS)
                 }
             }
         }
@@ -1495,6 +1488,7 @@ internal fun BrowseActivity.hostDispatchKey(event: KeyEvent): Boolean {
         }
         if ((event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN || event.keyCode == KeyEvent.KEYCODE_DPAD_UP) &&
             focusIsIn(binding.channelList) &&
+            section == GuideSection.TV &&
             visibleChannels.size > 40
         ) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0 && lowRamDevice) {
@@ -1660,7 +1654,7 @@ internal fun BrowseActivity.hostDispatchKey(event: KeyEvent): Boolean {
                         return true
                     }
                     if (!staysIn(binding.channelList, View.FOCUS_RIGHT)) {
-                        if (visibleChannels.size > 40) showLetterJump()
+                        moveWithin(binding.channelList, 1, channelHasMore())
                         return true
                     }
                 }

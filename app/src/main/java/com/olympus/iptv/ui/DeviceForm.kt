@@ -88,8 +88,19 @@ object DeviceForm {
 
     fun contentColumns(context: Context): Int {
         val width = windowWidthDp(context)
-        if (isTelevision(context)) return ((width - 48) / 96).coerceIn(6, 14)
+        if (isTelevision(context)) return posterColumns(width - 230)
         return contentColumnsFor(width)
+    }
+
+    /** Portrait posters. A TV row is fixed at five so the title under each cover can be read. */
+    fun posterColumns(availableDp: Int): Int {
+        val width = availableDp.coerceAtLeast(240)
+        return when {
+            width >= 640 -> 8
+            width >= 480 -> 6
+            width >= 360 -> 4
+            else -> 2
+        }
     }
 
     fun contentColumnsFor(widthDp: Int): Int = when {

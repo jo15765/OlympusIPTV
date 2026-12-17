@@ -80,7 +80,26 @@ internal fun BrowseActivity.libraryFavorites(sectionNow: GuideSection, config: L
     for (channel in providerFavorites) {
         if (seen.add(channel.id)) ordered.add(channel)
     }
-    return prepareGroup(sortByChannelNumber(ordered), config, allowHideOffAir = false)
+    val linked = if (sectionNow == GuideSection.TV) {
+        val db = (application as OlympusIptvApp).catalogDb
+        val donors = db.exactGuideDonors(saved.id, ordered.map { it.name })
+        if (donors.isEmpty()) {
+            ordered
+        } else {
+            ordered.map { channel ->
+                val own = channel.epgChannelId
+                if (!own.isNullOrBlank() && !com.olympus.iptv.data.NameStrip.isDummyEpgId(own)) {
+                    channel
+                } else {
+                    val donor = donors[channel.name.trim().lowercase(java.util.Locale.US)]
+                    if (donor.isNullOrBlank() || donor == own) channel else channel.copy(epgChannelId = donor)
+                }
+            }
+        }
+    } else {
+        ordered
+    }
+    return prepareGroup(sortByChannelNumber(linked), config, allowHideOffAir = false)
 }
 
 internal fun sortByChannelNumber(channels: List<Channel>): List<Channel> {
@@ -124,7 +143,6 @@ internal fun BrowseActivity.visibleGroups(categories: List<com.olympus.iptv.data
 }
 
 internal fun BrowseActivity.withoutEmptyGroups(categories: List<com.olympus.iptv.data.Category>): List<com.olympus.iptv.data.Category> {
-    if (section == GuideSection.TV) return categories
     if (!hideEmptyGroups || groupCounts.isEmpty()) return categories
     val stillLoading = (section == GuideSection.MOVIES && moviesPending) ||
         (section == GuideSection.SHOWS && showsPending)
@@ -138,6 +156,7 @@ internal fun BrowseActivity.withoutEmptyGroups(categories: List<com.olympus.iptv
             category.id == PlaylistLoader.LIVE_EVENTS_ID ||
             category.id == PlaylistLoader.CONTINUE_ID ||
             category.id == PlaylistLoader.TOP_WATCHED_ID ||
+            category.id == PlaylistLoader.FRESH_ID ||
             (groupCounts[category.id] ?: 0) > 0
     }
 }

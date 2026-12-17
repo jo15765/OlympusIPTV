@@ -21,6 +21,7 @@ val mailgunKey = localProperty("mailgun.apiKey")
 val mailgunDomain = localProperty("mailgun.domain")
 val mailgunFrom = localProperty("mailgun.fromEmail")
 val tmdbKey = localProperty("tmdb.apiKey")
+val omdbKey = localProperty("omdb.apiKey")
 val portalCloudUrl = localProperty("portal.cloudUrl").ifBlank {
     "https://stream-me-service-api.getjohnathan.com"
 }
@@ -57,6 +58,7 @@ android {
         buildConfigField("String", "MAILGUN_DOMAIN", "\"$mailgunDomain\"")
         buildConfigField("String", "MAILGUN_FROM_EMAIL", "\"$mailgunFrom\"")
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbKey\"")
+        buildConfigField("String", "OMDB_API_KEY", "\"$omdbKey\"")
         buildConfigField("String", "PORTAL_CLOUD_URL", "\"$portalCloudUrl\"")
         buildConfigField("String", "PORTAL_API_KEY", "\"$portalApiKey\"")
         buildConfigField("String", "GOOGLE_DRIVE_CLIENT_ID", "\"$googleDriveClientId\"")

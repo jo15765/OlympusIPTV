@@ -904,6 +904,57 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         }
     }
 
+    fun exactGuideDonors(playlistId: String, names: Collection<String>): Map<String, String> {
+        val wanted = LinkedHashSet<String>()
+        for (name in names) {
+            val key = name.trim().lowercase(java.util.Locale.US)
+            if (key.length >= 4) wanted.add(key)
+        }
+        if (playlistId.isBlank() || wanted.isEmpty()) return emptyMap()
+        return read {
+            val hits = HashMap<String, LinkedHashSet<String>>()
+            val db = readableDatabase
+            wanted.chunked(80).forEach { chunk ->
+                val marks = chunk.joinToString(",") { "?" }
+                val args = ArrayList<String>(2 + chunk.size)
+                args.add(playlistId)
+                args.add(LIVE)
+                args.addAll(chunk)
+                db.rawQuery(
+                    """
+                    SELECT lower(trim(name)),
+                           CASE
+                             WHEN trim(IFNULL(epg_channel_id, '')) != '' THEN trim(epg_channel_id)
+                             ELSE id
+                           END
+                    FROM channels
+                    WHERE playlist_id=? AND bucket=? AND lower(trim(name)) IN ($marks)
+                      AND (
+                        trim(IFNULL(epg_channel_id, '')) != ''
+                        OR id IN (
+                          SELECT channel_id FROM epg_cache WHERE playlist_id=?
+                        )
+                      )
+                    """.trimIndent(),
+                    (args + playlistId).toTypedArray()
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val key = cursor.getString(0)?.trim().orEmpty()
+                        val guide = cursor.getString(1)?.trim().orEmpty()
+                        if (key.isBlank() || guide.isBlank()) continue
+                        if (com.olympus.iptv.data.NameStrip.isDummyEpgId(guide)) continue
+                        hits.getOrPut(key) { LinkedHashSet() }.add(guide)
+                    }
+                }
+            }
+            val out = HashMap<String, String>()
+            for ((key, guides) in hits) {
+                if (guides.size == 1) out[key] = guides.first()
+            }
+            out
+        }
+    }
+
     fun readDispatcharrFavorites(playlistId: String): List<com.olympus.iptv.data.Channel> {
         val stamp = libraryStamp(playlistId)
         favoritesHold?.let { held ->
@@ -1753,6 +1804,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 val shown = NameImages.strip(cursor.getString(1) ?: "")
                 val label = shown.ifBlank { id }
                 seenIds.add(id)
+                if (bucket != LIVE && label.all { it.isDigit() }) continue
                 if (bucket == LIVE && DispatcharrGroups.isFavorites(label)) continue
                 if (bucket == LIVE && TwentyFourSeven.mergesCategory(label)) {
                     has247 = true
@@ -1771,6 +1823,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             val groupId = id ?: return
             if (groupId == PlaylistLoader.ALL_ID || !seenIds.add(groupId)) return
             val title = NameImages.strip(rawTitle ?: "").ifBlank { groupId }
+            if (bucket != LIVE && title.all { it.isDigit() }) return
             if (bucket == LIVE && DispatcharrGroups.isFavorites(title)) return
             if (bucket == LIVE && TwentyFourSeven.mergesCategory(title)) {
                 has247 = true
@@ -1788,13 +1841,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             WHERE playlist_id=? AND bucket=?
               AND category_id IS NOT NULL AND category_id != ''
             GROUP BY category_id
-            """.trimIndent(),
-            arrayOf(playlistId, bucket)
-        ).use { cursor ->
-            while (cursor.moveToNext()) takeGroup(cursor.getString(0), cursor.getString(1))
-        }
-        db.rawQuery(
-            """
+            UNION ALL
             SELECT group_title, group_title
             FROM channels
             WHERE playlist_id=? AND bucket=?
@@ -1802,7 +1849,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
               AND group_title IS NOT NULL AND group_title != ''
             GROUP BY group_title
             """.trimIndent(),
-            arrayOf(playlistId, bucket)
+            arrayOf(playlistId, bucket, playlistId, bucket)
         ).use { cursor ->
             while (cursor.moveToNext()) takeGroup(cursor.getString(0), cursor.getString(1))
         }

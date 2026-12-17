@@ -152,9 +152,13 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
             }
             val catalog = catalogDb.titlesForPremieres(playlistId, Watchmode.lookupPrefixes(premieres))
             val matched = if (catalog.isEmpty()) emptyList() else Watchmode.match(premieres, catalog)
+            val preview = FreshHold(playlistId, stamp, week, matched)
+            freshHold = preview
+            freshFailure = null
+            writeFreshFile(preview)
             val account = runCatching { playlistStore.account(playlistId) }.getOrNull()
             val cards = if (account == null || matched.isEmpty()) {
-                emptyList()
+                matched
             } else {
                 FreshPlayable.filter(filesDir, account, catalogDb, matched)
             }

@@ -149,7 +149,8 @@ class BrowsePreviewController(
             )
             .setLivePlaybackSpeedControl(com.olympus.iptv.ui.player.PlayerBuffers.liveSpeedControl())
             .setMediaSourceFactory(
-                DefaultMediaSourceFactory(activity).setDataSourceFactory(
+                DefaultMediaSourceFactory(activity, com.olympus.iptv.ui.player.PlayerBuffers.extractors())
+                    .setDataSourceFactory(
                     com.olympus.iptv.playlist.StreamHeaders.httpFactory(
                         activity,
                         { (activity as? BrowseActivity)?.playlist?.id },
