@@ -10,6 +10,7 @@ object CatalogDelta {
         hash = 31 * hash + (channel.logoUrl?.hashCode() ?: 0)
         hash = 31 * hash + (channel.categoryId?.hashCode() ?: 0)
         hash = 31 * hash + (channel.epgChannelId?.hashCode() ?: 0)
+        hash = 31 * hash + (channel.number ?: 0)
         return hash
     }
 

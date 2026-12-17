@@ -42,6 +42,7 @@
     <string name="refresh_interval">Refresh interval</string>
     <string name="refresh_interval_body">Runs in the background and does not interrupt playback. Press OK to change.</string>
     <string name="refresh_every">Every %1$s</string>
+    <string name="refresh_15">15 minutes</string>
     <string name="refresh_30">30 minutes</string>
     <string name="refresh_60">1 hour</string>
     <string name="refresh_120">2 hours</string>
@@ -92,6 +93,9 @@
     <string name="sports_follow_empty">Hold a game to follow those teams.</string>
     <string name="music_picks_note">Play a few songs: your quick picks are made from what you listen to.</string>
     <string name="music_none">No albums came back from the music server.</string>
+    <string name="music_album_empty">That album did not return any songs.</string>
+    <string name="music_play_failed">That song did not start. Music does not use your TV account.</string>
+    <string name="library_loading">Loading</string>
     <string name="music_sign_in">Add a Navidrome or Subsonic address to play music.</string>
     <string name="music_youtube">YouTube Music</string>
     <string name="music_v">Music</string>
@@ -200,6 +204,7 @@
     <string name="device_remove_playlist_message">This clears the account on this TV, the channel library, favorites, lineup edits, recordings list, watch history, queue, and reminders. The device ID stays. You will sign in again.</string>
     <string name="device_remove_playlist_confirm">Remove</string>
     <string name="guide_now">Now</string>
+    <string name="epg_refresh_standby">Refreshing the EPG, standby</string>
     <string name="last_channel">Last</string>
     <string name="last_channel_none">No previous channel yet</string>
     <string name="record_overlap_title">Recording overlap</string>

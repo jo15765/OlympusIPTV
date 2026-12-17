@@ -161,6 +161,50 @@ internal fun BrowseActivity.ensureSavedBuckets(force: Boolean) {
         loadSavedBuckets(id, (application as OlympusIptvApp).catalogDb)
     }
 
+internal fun BrowseActivity.ensureLibrary(sectionNow: GuideSection) {
+        if (sectionNow == GuideSection.TV) return
+        val saved = playlist ?: return
+        if (saved.type != PlaylistType.XTREAM) return
+        val shows = sectionNow == GuideSection.SHOWS
+        val running = if (shows) showFill else movieFill
+        if (running?.isActive == true) {
+            if (section == sectionNow && viewReady()) showChannelWait(getString(R.string.library_loading))
+            return
+        }
+        val job = lifecycleScope.launch {
+            val app = application as OlympusIptvApp
+            val bucket = if (shows) CatalogDb.SERIES else CatalogDb.VOD
+            val count = withContext(Dispatchers.IO) {
+                app.catalogDb.categoryCounts(saved.id, bucket)[PlaylistLoader.ALL_ID] ?: 0
+            }
+            if (count > 0) return@launch
+            if (shows) showsPending = true else moviesPending = true
+            val named = if (shows) source?.seriesCategories.orEmpty() else source?.vodCategories.orEmpty()
+            if (section == sectionNow && viewReady() && named.isEmpty()) {
+                showChannelWait(getString(R.string.library_loading))
+            }
+            val client = XtreamClient()
+            val library = if (shows) client.loadShows(saved) else client.loadMovies(saved)
+            val failed = if (shows) library.seriesFailed else library.vodFailed
+            val categories = if (shows) library.seriesCategories.orEmpty() else library.vodCategories
+            val channels = if (shows) library.seriesChannels.orEmpty() else library.vodChannels
+            if (categories.isNotEmpty() || channels.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    app.catalogDb.insertMissing(saved.id, bucket, categories, channels)
+                }
+            }
+            if (shows) showsPending = false else moviesPending = false
+            if (isDestroyed) return@launch
+            val stored = withContext(Dispatchers.IO) { app.catalogDb.readCategoriesOnly(saved.id, bucket) }
+            replaceBucket(bucket, stored, emptyList())
+            if (failed && stored.isEmpty() && section == sectionNow && viewReady()) {
+                val message = if (shows) library.seriesError else library.vodError
+                showChannelWait(message?.takeIf { it.isNotBlank() } ?: getString(R.string.error_load))
+            }
+        }
+        if (shows) showFill = job else movieFill = job
+    }
+
 internal fun BrowseActivity.loadSavedBuckets(playlistId: String, db: CatalogDb) {
         lifecycleScope.launch {
             coroutineScope {
@@ -1583,7 +1627,7 @@ internal fun BrowseActivity.armGroupFocus() {
     }
 
 internal fun BrowseActivity.focusGroups() {
-        if (landOnOpened) return
+        if (landOnOpened && section == GuideSection.TV) return
         if (categoryAdapter.itemCount == 0) {
             if (landOnGroups) retryGroupFocus()
             return
@@ -1975,6 +2019,9 @@ internal fun BrowseActivity.publishChannels(channels: List<Channel>, scrollTop: 
         }
         visibleChannels.clear()
         visibleChannels.addAll(channels)
+        if (section == GuideSection.TV && channels.isNotEmpty()) {
+            loadGuidePrograms(channels.filter { it.kind == ContentKind.LIVE })
+        }
         channelAdapter.submit(
             channels,
             groupLabel(selectedCategoryId),
@@ -2156,6 +2203,9 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
             if (!stillShowing(query, sectionNow, categoryId)) {
                 pageLoading = false
                 return@launch
+            }
+            if (sectionNow == GuideSection.TV && named.isNotEmpty()) {
+                loadGuidePrograms(named.filter { it.kind == ContentKind.LIVE })
             }
             if (page.cursor != null) pageCursor = page.cursor
             if (page.exhausted) pageExhausted = true
@@ -2354,7 +2404,7 @@ internal fun BrowseActivity.moveFavorite(channel: Channel, direction: Int) {
             runCatching { app.playlistStore.replaceFavorites(savedId, snapshot) }.let { }
             pushFavorites(app, savedId, base)
         }
-        val channels = Favorites.ordered(snapshot, idIndex(section), favoriteIds)
+        val channels = sortByChannelNumber(Favorites.ordered(snapshot, idIndex(section), favoriteIds))
         publishChannels(channels, scrollTop = false)
         val index = channels.indexOfFirst { it.id == channel.id }
         if (index < 0) return
@@ -2435,10 +2485,16 @@ internal fun BrowseActivity.selectCategory(category: Category, immediate: Boolea
             paintLastGroupChip()
         }
         showChannels()
-        if (railBrowse() && section == GuideSection.TV) {
-            enterAiringProgram()
-        } else if (!(railBrowse() && binding.programPane.visibility == View.VISIBLE)) {
-            openFullGuide()
+        when {
+            railBrowse() && section == GuideSection.TV -> enterAiringProgram()
+            section != GuideSection.TV -> {
+                openStamp += 1
+                channelsStamp = -1
+                landOnOpened = true
+                openFocusTries = 0
+                focusOpenedGuide()
+            }
+            !(railBrowse() && binding.programPane.visibility == View.VISIBLE) -> openFullGuide()
         }
     }
 
@@ -2493,34 +2549,36 @@ internal fun BrowseActivity.prefetchEpisodeLists(seriesIds: List<String>) {
 
 internal fun BrowseActivity.warmFavoriteAndRecentEpg() {
         val saved = playlist ?: return
-        lifecycleScope.launch {
-            val channels = withContext(Dispatchers.IO) {
-                val db = (application as OlympusIptvApp).catalogDb
-                val out = ArrayList<Channel>(24)
-                val seen = HashSet<String>()
-                for (key in favoriteIds) {
-                    val id = when {
-                        key.startsWith("live:") -> key.removePrefix("live:")
-                        ':' in key -> continue
-                        else -> key
-                    }
-                    if (!seen.add(id)) continue
-                    val row = db.readChannel(saved.id, CatalogDb.LIVE, id) ?: continue
-                    if (row.kind == ContentKind.LIVE && row.seriesId.isNullOrBlank()) out.add(row)
-                    if (out.size >= 60) break
+        favoriteGuideJob?.cancel()
+        favoriteGuideJob = lifecycleScope.launch(Dispatchers.IO) {
+            val db = (application as OlympusIptvApp).catalogDb
+            val ids = ArrayList<String>()
+            val seen = HashSet<String>()
+            for (key in favoriteIds) {
+                val id = when {
+                    key.startsWith("live:") -> key.removePrefix("live:")
+                    ':' in key -> continue
+                    else -> key
                 }
-                for (entry in recentEntries) {
-                    if (entrySection(entry) != "live") continue
-                    val id = entry.channelId ?: continue
-                    if (!seen.add(id)) continue
-                    val row = db.readChannel(saved.id, CatalogDb.LIVE, id) ?: continue
-                    if (row.kind == ContentKind.LIVE && row.seriesId.isNullOrBlank()) out.add(row)
-                    if (out.size >= 20) break
-                }
-                out
+                if (seen.add(id)) ids.add(id)
             }
-            if (channels.isEmpty() || isDestroyed) return@launch
-            prefetchEpg(channels)
+            if (ids.isEmpty() || !isActive) return@launch
+            val byId = db.readChannelsByIds(saved.id, CatalogDb.LIVE, ids).associateBy { it.id }
+            val channels = ArrayList<Channel>(ids.size)
+            for (id in ids) {
+                val row = byId[id] ?: continue
+                if (row.kind == ContentKind.LIVE && row.seriesId.isNullOrBlank()) channels.add(row)
+            }
+            for (batch in channels.chunked(40)) {
+                if (!isActive || isDestroyed) return@launch
+                epgRepo.fillVisible(saved, batch)
+            }
+        }
+        lifecycleScope.launch {
+            favoriteGuideJob?.join()
+            val open = playlist ?: return@launch
+            if (isDestroyed) return@launch
+            epgRepo.warmShelf(open)
         }
     }
 

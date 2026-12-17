@@ -491,11 +491,11 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
         epgRepository.attach(catalogDb, appScope) {
             kotlinx.coroutines.withTimeoutOrNull(45_000L) { catalogLiveReady?.await() }
         }
-        epgRepository.useCloudGuide { etag, channelIds ->
+        epgRepository.useCloudGuide { etag, channelIds, retainAll ->
             val email = playlistStore.session.first()?.email?.trim().orEmpty()
             val deviceId = playlistStore.deviceId()
             if (email.isBlank() || deviceId.isBlank()) XmltvLoad()
-            else LineupClient(this).fetchCloudGuide(email, deviceId, etag, channelIds)
+            else LineupClient(this).fetchCloudGuide(email, deviceId, etag, channelIds, retainAll)
         }
         startCloudRealtimeSync()
         watchCloudLogin()

@@ -1004,8 +1004,8 @@ class PlaylistStore(private val context: Context) {
     }
 
     companion object {
-        val REFRESH_INTERVALS = intArrayOf(30, 60, 120, 360, 720, 1440)
-        const val DEFAULT_REFRESH_MINUTES = 60
+        val REFRESH_INTERVALS = intArrayOf(15, 30, 60, 120, 360, 720, 1440)
+        const val DEFAULT_REFRESH_MINUTES = 15
         const val PICTURE_FIT = "fit"
         const val PICTURE_FILL = "fill"
         const val PICTURE_STRETCH = "stretch"

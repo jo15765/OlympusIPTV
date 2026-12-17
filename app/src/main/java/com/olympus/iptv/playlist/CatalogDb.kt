@@ -11,6 +11,8 @@ import com.olympus.iptv.data.ContentKind
 import com.olympus.iptv.data.NameImages
 import com.olympus.iptv.data.NameStrip
 import java.io.File
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -19,6 +21,17 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     private val filesDir = appContext.filesDir
     private val lowRamDevice = com.olympus.iptv.ui.DeviceForm.isLowRam(appContext)
     private val writer = ReentrantLock()
+    private val guideReadLock = Any()
+    @Volatile private var guideRead: SQLiteDatabase? = null
+    private val epgGuide = Executors.newSingleThreadExecutor { task ->
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            task.run()
+        }, "epg-guide").apply {
+            isDaemon = true
+            priority = Thread.MAX_PRIORITY
+        }
+    }
     private val dashLock = Any()
     @Volatile private var dashHold: DashHold? = null
     @Volatile private var liveCountryHold: LiveCountryHold? = null
@@ -1554,12 +1567,10 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     category_id=COALESCE(?, category_id),
                     epg_channel_id=COALESCE(?, epg_channel_id), catchup_type=?, catchup_source=?, catchup_days=?,
                     tv_archive=?, tv_archive_duration=?,
-                    is_event_slot=?, event_start_ms=?, event_end_ms=?, is_247=?, sort_247=?
+                    is_event_slot=?, event_start_ms=?, event_end_ms=?, is_247=?, sort_247=?,
+                    number=?
                 WHERE playlist_id=? AND bucket=? AND id=?
                 """.trimIndent()
-            )
-            val clearStaleEpg = db.compileStatement(
-                "DELETE FROM epg_cache WHERE playlist_id=? AND (channel_id=? OR channel_id=?)"
             )
             var updatedAnyLive = false
             for (channel in channels) {
@@ -1636,21 +1647,17 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     updateExisting.bindLong(14, evEnd)
                     updateExisting.bindLong(15, is247Flag)
                     updateExisting.bindString(16, sort247Val)
-                    updateExisting.bindString(17, playlistId)
-                    updateExisting.bindString(18, bucket)
-                    updateExisting.bindString(19, channel.id)
+                    if (channel.number == null || channel.number <= 0) {
+                        updateExisting.bindNull(17)
+                    } else {
+                        updateExisting.bindLong(17, channel.number.toLong())
+                    }
+                    updateExisting.bindString(18, playlistId)
+                    updateExisting.bindString(19, bucket)
+                    updateExisting.bindString(20, channel.id)
                     if (updateExisting.executeUpdateDelete() > 0) {
                         newChannels.add(channel)
-                        if (bucket == LIVE) {
-                            updatedAnyLive = true
-                            if (evFlag == 1L) {
-                                clearStaleEpg.clearBindings()
-                                clearStaleEpg.bindString(1, playlistId)
-                                clearStaleEpg.bindString(2, channel.id)
-                                clearStaleEpg.bindString(3, channel.epgChannelId ?: channel.id)
-                                clearStaleEpg.executeUpdateDelete()
-                            }
-                        }
+                        if (bucket == LIVE) updatedAnyLive = true
                     }
                 }
             }
@@ -3773,20 +3780,116 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         ids: Collection<String>,
         fromMs: Long = Long.MIN_VALUE,
         toMs: Long = Long.MAX_VALUE
+    ): Map<String, List<com.olympus.iptv.data.EpgProgram>> {
+        if (playlistId.isBlank() || ids.isEmpty()) return emptyMap()
+        if (Thread.currentThread().name == "epg-guide") {
+            return readEpgForChannelsNow(playlistId, ids, fromMs, toMs)
+        }
+        return epgGuide.submit(Callable {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            readEpgForChannelsNow(playlistId, ids, fromMs, toMs)
+        }).get()
+    }
+
+    @Volatile private var warmRead: SQLiteDatabase? = null
+    private val warmReadLock = Any()
+
+    private fun warmConnection(): SQLiteDatabase {
+        warmRead?.takeIf { it.isOpen }?.let { return it }
+        val path = readableDatabase.path
+        synchronized(warmReadLock) {
+            warmRead?.takeIf { it.isOpen }?.let { return it }
+            val opened = SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY)
+            warmRead = opened
+            return opened
+        }
+    }
+
+    fun warmFreshEpgIds(playlistId: String, freshAfter: Long): HashSet<String> {
+        val out = HashSet<String>()
+        if (playlistId.isBlank()) return out
+        warmConnection().rawQuery(
+            "SELECT channel_id FROM epg_cache WHERE playlist_id=? AND fetched_at>=?",
+            arrayOf(playlistId, freshAfter.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0) ?: continue
+                if (id.isNotBlank()) out.add(id)
+            }
+        }
+        return out
+    }
+
+    fun warmLiveGuidePage(playlistId: String, afterId: String, limit: Int): List<LiveGuideRow> {
+        if (playlistId.isBlank() || limit <= 0) return emptyList()
+        val out = ArrayList<LiveGuideRow>(limit)
+        warmConnection().rawQuery(
+            "SELECT id, name, group_title, epg_channel_id, stream_url FROM channels " +
+                "WHERE playlist_id=? AND bucket=? AND id > ? ORDER BY id LIMIT $limit",
+            arrayOf(playlistId, LIVE, afterId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0) ?: continue
+                out.add(
+                    LiveGuideRow(
+                        id,
+                        cursor.getString(1).orEmpty(),
+                        cursor.getString(2),
+                        cursor.getString(3),
+                        streamKey(cursor.getString(4))
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    private fun guideConnection(): SQLiteDatabase {
+        guideRead?.takeIf { it.isOpen }?.let { return it }
+        val path = readableDatabase.path
+        synchronized(guideReadLock) {
+            guideRead?.takeIf { it.isOpen }?.let { return it }
+            val opened = SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY)
+            guideRead = opened
+            return opened
+        }
+    }
+
+    private fun readEpgForChannelsNow(
+        playlistId: String,
+        ids: Collection<String>,
+        fromMs: Long,
+        toMs: Long
     ): Map<String, List<com.olympus.iptv.data.EpgProgram>> = read {
         if (playlistId.isBlank() || ids.isEmpty()) return@read emptyMap()
         val out = HashMap<String, List<com.olympus.iptv.data.EpgProgram>>()
-        val db = readableDatabase
+        val db = guideConnection()
         val freshAfter = System.currentTimeMillis() - EPG_KEEP_MS
         for (chunk in ids.asSequence().filter { it.isNotBlank() }.distinct().chunked(200)) {
-            val loaded = runCatching { readEpgChunk(db, playlistId, chunk, freshAfter, fromMs, toMs) }
-                .getOrElse {
-                    chunk.mapNotNull { id ->
-                        val programs = readOneEpg(db, playlistId, id, freshAfter, fromMs, toMs) ?: return@mapNotNull null
-                        id to programs
-                    }.toMap()
+            var loaded: Map<String, List<com.olympus.iptv.data.EpgProgram>>? = null
+            var attempt = 0
+            while (loaded == null && attempt < 3) {
+                loaded = runCatching { readEpgChunk(db, playlistId, chunk, freshAfter, fromMs, toMs) }
+                    .getOrElse {
+                        if (attempt < 2) {
+                            null
+                        } else {
+                            chunk.mapNotNull { id ->
+                                val programs = readOneEpg(db, playlistId, id, freshAfter, fromMs, toMs) ?: return@mapNotNull null
+                                id to programs
+                            }.toMap()
+                        }
+                    }
+                if (loaded == null) {
+                    attempt += 1
+                    try {
+                        Thread.sleep(200L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
                 }
-            out.putAll(loaded)
+            }
+            if (loaded != null) out.putAll(loaded)
         }
         out
     }

@@ -274,7 +274,10 @@ internal fun BrowseActivity.openSection(next: GuideSection, moveFocus: Boolean =
     }
 
 internal fun BrowseActivity.setSection(next: GuideSection, moveFocus: Boolean = true) {
-        if (next != GuideSection.TV) ensureSavedBuckets(false)
+        if (next != GuideSection.TV) {
+            ensureSavedBuckets(false)
+            ensureLibrary(next)
+        }
         landOnOpened = false
         guideMenu = if (railBrowse()) GuideMenu.CHANNELS else GuideMenu.GROUPS
         previousMenu = guideMenu
@@ -1166,6 +1169,12 @@ internal fun BrowseActivity.focusOpenedGuide() {
             return
         }
         if (visibleChannels.isEmpty()) {
+            val libraryLoading = section != GuideSection.TV &&
+                (pageLoading || moviesPending || showsPending)
+            if (libraryLoading) {
+                retryOpenedFocus()
+                return
+            }
             landOnOpened = false
             openFocusTries = 0
             return
@@ -1214,7 +1223,12 @@ internal fun BrowseActivity.focusOpenedGuide() {
     }
 
 internal fun BrowseActivity.retryOpenedFocus() {
-        if (!landOnOpened || openFocusTries >= 80) return
+        if (!landOnOpened) return
+        if (openFocusTries >= 80) {
+            landOnOpened = false
+            openFocusTries = 0
+            return
+        }
         openFocusTries += 1
         focusHandler.postDelayed({ focusOpenedGuide() }, 40L)
     }

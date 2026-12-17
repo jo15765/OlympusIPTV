@@ -135,6 +135,8 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
     internal val returnToFull = Runnable { resumeHeldLive() }
     internal var moviesPending = false
     internal var showsPending = false
+    internal var movieFill: kotlinx.coroutines.Job? = null
+    internal var showFill: kotlinx.coroutines.Job? = null
     @Volatile internal var movieCount = 0
     @Volatile internal var showCount = 0
     @Volatile internal var moviePercent = -1
@@ -310,6 +312,7 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
     internal var groupCountriesLoaded = false
 
     internal var epgPrefetchJob: Job? = null
+    internal var favoriteGuideJob: Job? = null
 
     internal var episodePrefetchJob: Job? = null
 
@@ -416,6 +419,8 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
 
     internal var guideJob: Job? = null
     internal var guideEpgStamp: String = ""
+    internal var epgStatusToken: Int = 0
+    internal var epgStatusShow: Runnable? = null
     internal var savedBucketsLoaded = false
     internal val guideEpgBusy = HashSet<String>()
     internal val unhealthyIds = HashSet<String>()

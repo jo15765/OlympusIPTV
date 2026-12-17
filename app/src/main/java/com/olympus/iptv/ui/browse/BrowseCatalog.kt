@@ -80,7 +80,17 @@ internal fun BrowseActivity.libraryFavorites(sectionNow: GuideSection, config: L
     for (channel in providerFavorites) {
         if (seen.add(channel.id)) ordered.add(channel)
     }
-    return prepareGroup(ordered, config, allowHideOffAir = false)
+    return prepareGroup(sortByChannelNumber(ordered), config, allowHideOffAir = false)
+}
+
+internal fun sortByChannelNumber(channels: List<Channel>): List<Channel> {
+    return channels.withIndex().sortedWith(
+        compareBy<IndexedValue<Channel>>(
+            { (it.value.number ?: 0) <= 0 },
+            { it.value.number ?: Int.MAX_VALUE },
+            { it.index }
+        )
+    ).map { it.value }
 }
 
 internal fun BrowseActivity.topWatchedFavorites(sectionNow: GuideSection, config: LineupConfig): List<Channel> {
@@ -116,6 +126,10 @@ internal fun BrowseActivity.visibleGroups(categories: List<com.olympus.iptv.data
 internal fun BrowseActivity.withoutEmptyGroups(categories: List<com.olympus.iptv.data.Category>): List<com.olympus.iptv.data.Category> {
     if (section == GuideSection.TV) return categories
     if (!hideEmptyGroups || groupCounts.isEmpty()) return categories
+    val stillLoading = (section == GuideSection.MOVIES && moviesPending) ||
+        (section == GuideSection.SHOWS && showsPending)
+    if (stillLoading) return categories
+    if (categories.none { groupCounts.containsKey(it.id) }) return categories
     return categories.filter { category ->
         category.id == PlaylistLoader.ALL_ID ||
             category.id == PlaylistLoader.FAVORITES_ID ||

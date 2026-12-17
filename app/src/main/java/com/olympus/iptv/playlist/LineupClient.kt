@@ -470,7 +470,8 @@ class LineupClient(
         email: String,
         deviceId: String,
         etag: String? = null,
-        channelIds: List<String> = emptyList()
+        channelIds: List<String> = emptyList(),
+        retainAll: Boolean = false
     ): XmltvLoad {
         val token = ensureDeviceToken(email, deviceId)
         val ids = channelIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(40)
@@ -532,7 +533,7 @@ class LineupClient(
                             }
                             reader.endObject()
                             if (channelId.isBlank() || title.isBlank() || end <= start) continue
-                            if (keep.isNotEmpty() && channelId !in keep) continue
+                            if (!retainAll && keep.isNotEmpty() && channelId !in keep) continue
                             val bucket = grouped.getOrPut(channelId) { ArrayList() }
                             if (bucket.size < 96) bucket.add(EpgProgram(title, start, end, description))
                         }
@@ -664,6 +665,7 @@ class LineupClient(
         var season: Int? = null
         var tvArchive: Boolean? = null
         var tvArchiveDuration: Int? = null
+        var number: Int? = null
         reader.beginObject()
         while (reader.hasNext()) {
             when (reader.nextName()) {
@@ -697,6 +699,21 @@ class LineupClient(
                         tvArchiveDuration = runCatching { reader.nextInt() }.getOrNull()
                     }
                 }
+                "number", "channelNum", "num" -> {
+                    val parsed = when (reader.peek()) {
+                        JsonToken.NULL -> {
+                            reader.nextNull()
+                            null
+                        }
+                        JsonToken.STRING -> reader.nextString().trim().toIntOrNull()
+                        JsonToken.NUMBER -> runCatching { reader.nextInt() }.getOrNull()
+                        else -> {
+                            reader.skipValue()
+                            null
+                        }
+                    }
+                    if (parsed != null && parsed > 0) number = parsed
+                }
                 else -> reader.skipValue()
             }
         }
@@ -713,7 +730,8 @@ class LineupClient(
             seriesId = seriesId,
             season = season,
             tvArchive = tvArchive,
-            tvArchiveDuration = tvArchiveDuration
+            tvArchiveDuration = tvArchiveDuration,
+            number = number
         )
     }
 

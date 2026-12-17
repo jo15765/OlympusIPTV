@@ -1201,6 +1201,11 @@ class PlayerActivity : AppCompatActivity() {
         val listener = object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
                     if (player !== exo) return
+                    if (musicPlayback) {
+                        PlaybackTrace.error(current, error, recovering = false)
+                        android.widget.Toast.makeText(this@PlayerActivity, getString(R.string.music_play_failed), android.widget.Toast.LENGTH_LONG).show()
+                        return
+                    }
                     val channel = current
                     if (channel != null &&
                         channel.kind == ContentKind.LIVE &&

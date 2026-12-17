@@ -516,9 +516,6 @@ class HubActivity : AppCompatActivity() {
         row.addView(musicChip(getString(R.string.music_home)) { showMusicHome() })
         row.addView(musicChip(getString(R.string.music_new)) { showMusicFace { YtmApi.newFace() } })
         row.addView(musicChip(getString(R.string.search)) { showMusicSearch() })
-        row.addView(chip(getString(R.string.nav_settings)) {
-            startActivity(SourceFormActivity.intent(this, SourceFormActivity.KIND_MUSIC))
-        })
         selectMusic(row.getChildAt(0))
         showMusicHome()
     }
@@ -569,8 +566,15 @@ class HubActivity : AppCompatActivity() {
             }
             val face = result.getOrDefault(MusicFace())
             if (showMoods) showMoods(face.moods)
+            if (face.shelves.isEmpty()) {
+                binding.hubStatus.text = getString(
+                    if (musicHome) R.string.music_none else R.string.music_album_empty
+                )
+                if (musicHome) shelves.submit(emptyList())
+                return@launch
+            }
             shelves.submit(face.shelves)
-            binding.hubStatus.text = if (face.shelves.isEmpty()) getString(R.string.music_none) else ""
+            binding.hubStatus.text = ""
         }
     }
 
@@ -615,15 +619,16 @@ class HubActivity : AppCompatActivity() {
     }
 
     private fun openMusicCard(card: MusicCard) {
-        if (card.videoId.length == 11) {
-            playYtm(MediaRow(card.videoId, card.title, card.subtitle, "ytm"))
+        if (card.browseId.isNotBlank()) {
+            musicHome = false
+            binding.hubNotice.visibility = View.GONE
+            binding.hubMoods.visibility = View.GONE
+            showMusicFace { YtmApi.openFace(card.browseId, card.params) }
             return
         }
-        if (card.browseId.isBlank()) return
-        musicHome = false
-        binding.hubNotice.visibility = View.GONE
-        binding.hubMoods.visibility = View.GONE
-        showMusicFace { YtmApi.openFace(card.browseId, card.params) }
+        if (card.videoId.length == 11) {
+            playYtm(MediaRow(card.videoId, card.title, card.subtitle, "ytm"))
+        }
     }
 
     private fun showMusicSearch() {
@@ -964,8 +969,11 @@ class HubActivity : AppCompatActivity() {
             id = "source",
             name = title,
             streamUrl = url,
-            kind = if (vod) ContentKind.VOD else ContentKind.LIVE
+            kind = if (vod || music) ContentKind.VOD else ContentKind.LIVE,
+            userAgent = if (music) YtmApi.playbackAgent() else null,
+            httpReferer = if (music) "https://music.youtube.com/" else null
         )
+        if (music) (application as OlympusIptvApp).playbackQueue = listOf(channel)
         startActivity(PlayerActivity.intent(this, channel, "", "", 0, playlistId.ifBlank { null }, music = music))
     }
 

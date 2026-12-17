@@ -126,6 +126,11 @@ object YtmApi {
         return rows
     }
 
+    @Volatile
+    private var playbackAgent: String = AGENT
+
+    fun playbackAgent(): String = playbackAgent
+
     fun audio(videoId: String): String {
         if (videoId.length != 11) throw SourceException("That song has no stream")
         val clients = listOf(
@@ -140,7 +145,10 @@ object YtmApi {
                 last = it.message ?: last
                 null
             }
-            if (!found.isNullOrBlank()) return found
+            if (!found.isNullOrBlank()) {
+                playbackAgent = client.agent
+                return found
+            }
         }
         throw SourceException(last)
     }
@@ -276,7 +284,12 @@ object YtmApi {
             element.isJsonObject -> {
                 val obj = element.asJsonObject
                 val carousel = childObject(obj, "musicCarouselShelfRenderer")
-                val list = if (carousel == null) childObject(obj, "musicShelfRenderer") else null
+                val list = if (carousel == null) {
+                    childObject(obj, "musicShelfRenderer")
+                        ?: childObject(obj, "musicPlaylistShelfRenderer")
+                } else {
+                    null
+                }
                 val shelf = carousel ?: list
                 if (shelf != null) {
                     val cards = cardsOf(shelf.get("contents"))
@@ -558,6 +571,8 @@ object YtmApi {
     }
 
     private fun videoId(obj: JsonObject): String? {
+        val listed = childObject(obj, "playlistItemData")?.get("videoId")?.asString
+        if (listed != null && listed.length == 11) return listed
         val direct = childObject(obj, "watchEndpoint")?.get("videoId")?.asString
         if (direct != null && direct.length == 11) return direct
         val nested = childObject(obj, "navigationEndpoint")
