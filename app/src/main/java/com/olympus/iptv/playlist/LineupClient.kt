@@ -55,19 +55,26 @@ class LineupClient(
     private fun tokenKey(email: String, deviceId: String): String =
         "tok_${email.trim().lowercase()}_${deviceId.trim()}"
 
-    fun ensureDeviceToken(email: String, deviceId: String): String? {
+    fun ensureDeviceToken(email: String, deviceId: String, replaceRejected: Boolean = false): String? {
         val key = tokenKey(email, deviceId)
-        prefs.getString(key, null)?.takeIf { it.isNotBlank() }?.let { return it }
+        if (!replaceRejected) {
+            prefs.getString(key, null)?.takeIf { it.isNotBlank() }?.let { return it }
+        }
         val payload = JsonObject().apply {
             addProperty("email", email)
             addProperty("deviceId", deviceId)
             addProperty("platform", "android")
+            if (replaceRejected) addProperty("reissue", true)
         }
         val resp = runCatching { postJsonRaw("${baseUrl()}/api/register", payload, null, deviceId) }.getOrNull()
         val issued = resp?.get("deviceToken")?.takeIf { !it.isJsonNull }?.asString
         if (!issued.isNullOrBlank()) {
             prefs.edit().putString(key, issued).apply()
             return issued
+        }
+        if (replaceRejected) {
+            com.olympus.iptv.AppLog.info("Catalog", "Saved device credential was rejected and a replacement was not issued")
+            return prefs.getString(key, null)?.takeIf { it.isNotBlank() }
         }
         return null
     }
@@ -430,7 +437,8 @@ class LineupClient(
         deviceId: String,
         kind: String,
         sinceMs: Long = 0L,
-        etag: String? = null
+        etag: String? = null,
+        allowReissue: Boolean = true
     ): CloudCatalogResponse? {
         val token = ensureDeviceToken(email, deviceId)
         val url = buildString {
@@ -449,21 +457,53 @@ class LineupClient(
         val builder = Request.Builder()
             .url(url)
             .header("X-Device-Id", deviceId)
+            .header("Cache-Control", "no-cache")
+            .cacheControl(okhttp3.CacheControl.FORCE_NETWORK)
         if (!token.isNullOrBlank()) builder.header("X-Device-Token", token)
         if (!etag.isNullOrBlank()) builder.header("If-None-Match", etag)
-        return runCatching {
+        return try {
             catalogHttp.newCall(builder.get().build()).execute().use { resp ->
                 val returned = resp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() } ?: etag
                 if (resp.code == 304) {
                     return@use CloudCatalogResponse(unchanged = true, stamp = sinceMs, etag = returned)
                 }
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body
-                JsonReader(body.charStream()).use { reader ->
-                    parseCloudCatalog(reader)?.copy(etag = returned)
+                if (!resp.isSuccessful) {
+                    val reason = runCatching { resp.body.string() }
+                        .getOrDefault("")
+                        .replace(Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+"), "email")
+                        .take(120)
+                        .replace("\n", " ")
+                    com.olympus.iptv.AppLog.info(
+                        "Catalog",
+                        "Cloud $kind catalog HTTP ${resp.code} credential=${if (token.isNullOrBlank()) "missing" else "saved"} $reason"
+                    )
+                    if (allowReissue && resp.code == 401 && reason.contains("Invalid device token") &&
+                        reissueAttempted.compareAndSet(false, true)
+                    ) {
+                        val fresh = ensureDeviceToken(email, deviceId, replaceRejected = true)
+                        if (!fresh.isNullOrBlank() && fresh != token) {
+                            return@use fetchCloudCatalog(email, deviceId, kind, sinceMs, etag, allowReissue = false)
+                        }
+                    }
+                    return@use null
                 }
+                val body = resp.body
+                val parsed = JsonReader(body.charStream()).use { reader ->
+                    parseCloudCatalog(reader)
+                }
+                if (parsed == null) {
+                    com.olympus.iptv.AppLog.info("Catalog", "Cloud $kind catalog reply was not a catalog")
+                    return@use null
+                }
+                parsed.copy(etag = returned)
             }
-        }.getOrNull()
+        } catch (error: Exception) {
+            com.olympus.iptv.AppLog.info(
+                "Catalog",
+                "Cloud $kind catalog failed: ${error.javaClass.simpleName}"
+            )
+            null
+        }
     }
 
     fun fetchCloudGuide(
@@ -1068,6 +1108,7 @@ class LineupClient(
         private var fullGuideEtag: String? = null
         private var fullGuideDelivered = 0
         private var fullGuideAt = 0L
+        private val reissueAttempted = java.util.concurrent.atomic.AtomicBoolean(false)
 
         private val sharedGson get() = com.olympus.iptv.data.AppJson.gson
 
@@ -1102,6 +1143,7 @@ class LineupClient(
         private val catalogHttp by lazy {
             HttpClients.shared.newBuilder()
                 .addInterceptor(apiKeyInterceptor)
+                .cache(null)
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(90, TimeUnit.SECONDS)
                 .callTimeout(0, TimeUnit.SECONDS)

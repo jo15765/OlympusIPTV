@@ -1085,21 +1085,22 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     internal fun mediaItem(channel: Channel, title: String = lineupName(channel, channel)): MediaItem {
+        val playUrl = com.olympus.iptv.playlist.LiveStreamUrl.playable(channel)
         val builder = MediaItem.Builder()
-            .setUri(channel.streamUrl)
+            .setUri(playUrl)
             .setMediaMetadata(
                 androidx.media3.common.MediaMetadata.Builder().setTitle(title).build()
             )
         sidecar?.let { builder.setSubtitleConfigurations(listOf(it)) }
         val musicAudio = channel.httpReferer?.contains("youtube.com") == true
-        if (musicAudio && (channel.streamUrl.contains("manifest/hls") || channel.streamUrl.contains(".m3u8"))) {
+        if (musicAudio && (playUrl.contains("manifest/hls") || playUrl.contains(".m3u8"))) {
             builder.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
-        } else if (musicAudio && (channel.streamUrl.contains("audio%2Fmp4") || channel.streamUrl.contains("audio/mp4"))) {
+        } else if (musicAudio && (playUrl.contains("audio%2Fmp4") || playUrl.contains("audio/mp4"))) {
             builder.setMimeType(androidx.media3.common.MimeTypes.AUDIO_MP4)
-        } else if (musicAudio && (channel.streamUrl.contains("audio%2Fwebm") || channel.streamUrl.contains("audio/webm"))) {
+        } else if (musicAudio && (playUrl.contains("audio%2Fwebm") || playUrl.contains("audio/webm"))) {
             builder.setMimeType(androidx.media3.common.MimeTypes.AUDIO_WEBM)
         }
-        val path = channel.streamUrl.substringBefore('?').substringBefore('#')
+        val path = playUrl.substringBefore('?').substringBefore('#')
         if (channel.kind == ContentKind.LIVE && !path.endsWith(".ts", ignoreCase = true)) {
             builder.setLiveConfiguration(PlayerBuffers.liveConfig())
         }
@@ -1721,7 +1722,10 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun offerPlaylist(exo: ExoPlayer, channel: Channel, toPlaylist: Boolean): Boolean {
         if (playlistFallback || player !== exo || isDestroyed) return false
-        val next = playlistSibling(channel.streamUrl, toPlaylist) ?: return false
+        val playing = exo.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
+        val next = playlistSibling(playing, toPlaylist)
+            ?: playlistSibling(channel.streamUrl, toPlaylist)
+            ?: return false
         playlistFallback = true
         val swapped = channel.copy(streamUrl = next)
         current = swapped
@@ -2927,7 +2931,7 @@ class PlayerActivity : AppCompatActivity() {
             secondaryPlayer = it
         }
         binding.playerViewB.player = exo
-        if (exo.currentMediaItem?.localConfiguration?.uri?.toString() != channel.streamUrl) {
+        if (exo.currentMediaItem?.localConfiguration?.uri?.toString() != com.olympus.iptv.playlist.LiveStreamUrl.playable(channel)) {
             exo.setMediaItem(mediaItem(channel))
             exo.prepare()
         }

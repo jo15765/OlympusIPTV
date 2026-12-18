@@ -290,6 +290,12 @@ internal fun BrowseActivity.setSection(next: GuideSection, moveFocus: Boolean = 
 
         landOnContinue = next != GuideSection.TV
         if (next != section) captureChannelPane()
+        if (next == GuideSection.MOVIES || next == GuideSection.SHOWS) {
+            sectionOpenedAt = SystemClock.elapsedRealtime()
+            sectionOpened = next
+        } else {
+            sectionOpened = null
+        }
         section = next
         if (next != GuideSection.TV) {
             val saved = playlist

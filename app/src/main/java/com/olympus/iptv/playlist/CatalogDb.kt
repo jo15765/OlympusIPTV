@@ -750,6 +750,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     }
 
     fun readCategoriesOnly(playlistId: String, bucket: String): List<Category> {
+        val started = android.os.SystemClock.elapsedRealtime()
         val stamp = libraryStamp(playlistId)
         val held = when (bucket) {
             VOD -> vodCategoryHold
@@ -760,6 +761,13 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             return held.categories
         }
         val categories = read { readCategories(readableDatabase, playlistId, bucket) }
+        val elapsed = android.os.SystemClock.elapsedRealtime() - started
+        if (elapsed >= 1_000L) {
+            com.olympus.iptv.AppLog.info(
+                "Catalog",
+                "$bucket categories read in ${elapsed}ms, groups=${categories.size}"
+            )
+        }
         val next = CategoryHold(playlistId, bucket, stamp, categories)
         when (bucket) {
             VOD -> vodCategoryHold = next
@@ -3195,8 +3203,14 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     }
 
     fun categoryCounts(playlistId: String, bucket: String): Map<String, Int> = read {
+        val started = android.os.SystemClock.elapsedRealtime()
         if (bucket == LIVE) {
-            return@read activeLiveCategoryCounts(playlistId, emptySet())
+            val live = activeLiveCategoryCounts(playlistId, emptySet())
+            val elapsed = android.os.SystemClock.elapsedRealtime() - started
+            if (elapsed >= 1_000L) {
+                com.olympus.iptv.AppLog.info("Catalog", "LIVE category counts read in ${elapsed}ms")
+            }
+            return@read live
         }
         val map = HashMap<String, Int>()
         val db = readableDatabase
@@ -3211,6 +3225,10 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             arrayOf(playlistId, bucket)
         ).use { cursor ->
             if (cursor.moveToFirst()) map[PlaylistLoader.ALL_ID] = cursor.getInt(0)
+        }
+        val elapsed = android.os.SystemClock.elapsedRealtime() - started
+        if (elapsed >= 1_000L) {
+            com.olympus.iptv.AppLog.info("Catalog", "$bucket category counts read in ${elapsed}ms")
         }
         map
     }

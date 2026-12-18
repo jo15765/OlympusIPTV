@@ -165,8 +165,8 @@ class XtreamClient(
         val pass = playlist.xtreamPassword ?: playlist.password.orEmpty()
         val startedNs = System.nanoTime()
         val result = runCatching { loadVod(playlist, host, user, pass, onCount, onPercent, onBatch) }
-        if (com.olympus.iptv.BuildConfig.DEBUG) {
-            val ms = (System.nanoTime() - startedNs) / 1_000_000L
+        val ms = (System.nanoTime() - startedNs) / 1_000_000L
+        if (com.olympus.iptv.BuildConfig.DEBUG || ms >= 1_000L) {
             val count = result.getOrNull()?.second?.size ?: 0
             val failed = if (result.isFailure) " failed=${result.exceptionOrNull()?.message}" else ""
             com.olympus.iptv.AppLog.info("Catalog", "Movies loaded $count in ${ms}ms$failed")
@@ -192,8 +192,8 @@ class XtreamClient(
         if (!playlist.includeVod) return@withContext emptyLibrary()
         val startedNs = System.nanoTime()
         val result = runCatching { loadSeries(playlist, onCount, onPercent, onBatch) }
-        if (com.olympus.iptv.BuildConfig.DEBUG) {
-            val ms = (System.nanoTime() - startedNs) / 1_000_000L
+        val ms = (System.nanoTime() - startedNs) / 1_000_000L
+        if (com.olympus.iptv.BuildConfig.DEBUG || ms >= 1_000L) {
             val count = result.getOrNull()?.second?.size ?: 0
             val failed = if (result.isFailure) " failed=${result.exceptionOrNull()?.message}" else ""
             com.olympus.iptv.AppLog.info("Catalog", "Shows loaded $count in ${ms}ms$failed")

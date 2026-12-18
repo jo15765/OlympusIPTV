@@ -88,7 +88,7 @@ class PlaybackExtrasTest {
         val same = first.copy()
         val renamed = first.copy(name = "Two")
         val known = setOf("a")
-        assertTrue(CatalogDelta.writes(emptyMap(), listOf(first), known).isEmpty())
+        assertEquals("a", CatalogDelta.writes(emptyMap(), listOf(first), known).single().id)
         val hashes = mapOf("a" to CatalogDelta.rowHash(first))
         assertTrue(CatalogDelta.writes(hashes, listOf(same), known).isEmpty())
         assertEquals("a", CatalogDelta.writes(hashes, listOf(renamed), known).single().id)

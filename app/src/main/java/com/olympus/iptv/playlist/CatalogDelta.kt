@@ -15,7 +15,8 @@ object CatalogDelta {
     }
 
     fun writes(previous: Map<String, Int>, channels: List<Channel>, known: Set<String>): List<Channel> {
-        if (previous.isEmpty()) return channels.filter { it.id !in known }
+        if (previous.isEmpty()) return channels
+        if (known.isEmpty()) return channels
         return channels.filter { channel ->
             val prior = previous[channel.id]
             prior == null || prior != rowHash(channel)

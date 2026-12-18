@@ -183,14 +183,15 @@ class BrowsePreviewController(
         previewChannelId = channel.id
         player.volume = 1f
         attachSurface()
-        val path = channel.streamUrl.substringBefore('?').substringBefore('#')
+        val playUrl = com.olympus.iptv.playlist.LiveStreamUrl.playable(channel)
+        val path = playUrl.substringBefore('?').substringBefore('#')
         val media = if (channel.kind == ContentKind.LIVE && !path.endsWith(".ts", ignoreCase = true)) {
             MediaItem.Builder()
-                .setUri(channel.streamUrl)
+                .setUri(playUrl)
                 .setLiveConfiguration(com.olympus.iptv.ui.player.PlayerBuffers.liveConfig())
                 .build()
         } else {
-            MediaItem.fromUri(channel.streamUrl)
+            MediaItem.fromUri(playUrl)
         }
         player.setMediaItem(media)
         player.prepare()

@@ -135,6 +135,8 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
     internal val returnToFull = Runnable { resumeHeldLive() }
     internal var moviesPending = false
     internal var showsPending = false
+    internal var sectionOpenedAt = 0L
+    internal var sectionOpened: GuideSection? = null
     internal var movieFill: kotlinx.coroutines.Job? = null
     internal var showFill: kotlinx.coroutines.Job? = null
     @Volatile internal var movieCount = 0

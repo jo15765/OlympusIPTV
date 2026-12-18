@@ -207,11 +207,37 @@ internal fun BrowseActivity.ensureLibrary(sectionNow: GuideSection) {
 
 internal fun BrowseActivity.loadSavedBuckets(playlistId: String, db: CatalogDb) {
         lifecycleScope.launch {
+            val started = SystemClock.elapsedRealtime()
+            val movieReadMs = java.util.concurrent.atomic.AtomicLong()
+            val showReadMs = java.util.concurrent.atomic.AtomicLong()
+            val movieCategories: List<com.olympus.iptv.data.Category>
+            val showCategories: List<com.olympus.iptv.data.Category>
             coroutineScope {
-                val movieCategories = async(Dispatchers.IO) { db.readCategoriesOnly(playlistId, CatalogDb.VOD) }
-                val showCategories = async(Dispatchers.IO) { db.readCategoriesOnly(playlistId, CatalogDb.SERIES) }
-                launch { replaceBucket(CatalogDb.VOD, movieCategories.await(), emptyList()) }
-                launch { replaceBucket(CatalogDb.SERIES, showCategories.await(), emptyList()) }
+                val movies = async(Dispatchers.IO) {
+                    val readStarted = SystemClock.elapsedRealtime()
+                    db.readCategoriesOnly(playlistId, CatalogDb.VOD).also {
+                        movieReadMs.set(SystemClock.elapsedRealtime() - readStarted)
+                    }
+                }
+                val shows = async(Dispatchers.IO) {
+                    val readStarted = SystemClock.elapsedRealtime()
+                    db.readCategoriesOnly(playlistId, CatalogDb.SERIES).also {
+                        showReadMs.set(SystemClock.elapsedRealtime() - readStarted)
+                    }
+                }
+                movieCategories = movies.await()
+                showCategories = shows.await()
+                launch { replaceBucket(CatalogDb.VOD, movieCategories, emptyList()) }
+                launch { replaceBucket(CatalogDb.SERIES, showCategories, emptyList()) }
+            }
+            val elapsed = SystemClock.elapsedRealtime() - started
+            if (elapsed >= 1_000L || movieReadMs.get() >= 1_000L || showReadMs.get() >= 1_000L) {
+                com.olympus.iptv.AppLog.info(
+                    "Catalog",
+                    "Saved categories took ${elapsed}ms " +
+                        "(movies ${movieReadMs.get()}ms/${movieCategories.size}, " +
+                        "shows ${showReadMs.get()}ms/${showCategories.size})"
+                )
             }
             loadingFromDb = false
             moviesPending = false
@@ -542,6 +568,13 @@ internal fun BrowseActivity.refreshPlaylist(quiet: Boolean = false) {
                     if (liveFromCloud) {
                         added += liveAdded
                         reached = true
+                        withContext(Dispatchers.Main) {
+                            if (!isDestroyed && section == GuideSection.TV &&
+                                binding.contentColumn.visibility == View.VISIBLE
+                            ) {
+                                showChannels()
+                            }
+                        }
                     }
                     if (showFromCloud) {
                         added += showAdded
@@ -1742,6 +1775,7 @@ internal fun BrowseActivity.refreshGroupCounts() {
                 waited += 1
             }
             if (token != groupCountToken || isDestroyed) return@launch
+            val countStarted = SystemClock.elapsedRealtime()
             val counts = withContext(Dispatchers.IO) {
                 if (bucket == CatalogDb.LIVE) {
                     app.catalogDb.liveGroupCounts(
@@ -1754,6 +1788,10 @@ internal fun BrowseActivity.refreshGroupCounts() {
                 } else {
                     app.catalogDb.categoryCounts(saved.id, bucket)
                 }
+            }
+            val countMs = SystemClock.elapsedRealtime() - countStarted
+            if (countMs >= 1_000L) {
+                com.olympus.iptv.AppLog.info("Catalog", "${section.name} category counts took ${countMs}ms")
             }
             if (token != groupCountToken || isDestroyed) return@launch
             if (groupCountCache.size > 9) groupCountCache.clear()
@@ -1777,6 +1815,16 @@ internal fun BrowseActivity.emptyGroupsChanged(counts: Map<String, Int>): Boolea
                 category.id != PlaylistLoader.FRESH_ID &&
                 category.id != PlaylistLoader.ALL_ID &&
                 (counts[category.id] ?: 0) <= 0
+        }
+    }
+
+internal fun BrowseActivity.noteOpenedCategories(count: Int) {
+        val opened = sectionOpened ?: return
+        if (section != opened || count <= 2) return
+        val ms = SystemClock.elapsedRealtime() - sectionOpenedAt
+        sectionOpened = null
+        if (ms >= 1_000L) {
+            com.olympus.iptv.AppLog.info("Catalog", "${opened.name} categories shown in ${ms}ms, groups=$count")
         }
     }
 
@@ -1837,6 +1885,7 @@ internal fun BrowseActivity.render(restoreFocus: Boolean = false, reloadChannels
             selectedCategoryId = categories.firstOrNull()?.id
         }
         categoryAdapter.submit(categories, selectedCategoryId)
+        noteOpenedCategories(categories.size)
         if (section == GuideSection.TV && !categoryAdapter.textOnly) warmGroupNow(categories)
         refreshGroupCounts()
         if (binding.groupPills.visibility == View.VISIBLE) syncGroupPills()

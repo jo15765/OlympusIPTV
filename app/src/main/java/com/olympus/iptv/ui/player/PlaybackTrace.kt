@@ -10,7 +10,7 @@ object PlaybackTrace {
     fun start(channel: Channel) {
         AppLog.info(
             "Player",
-            "Start ${label(channel)} kind=${kind(channel)} ${streamHint(channel.streamUrl)}"
+            "Start ${label(channel)} kind=${kind(channel)} ${streamHint(com.olympus.iptv.playlist.LiveStreamUrl.playable(channel))}"
         )
     }
 

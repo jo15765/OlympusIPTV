@@ -325,7 +325,7 @@ class SearchActivity : AppCompatActivity() {
             binding.searchPreview.player = it
         }
         searchPreviewId = channel.id
-        player.setMediaItem(MediaItem.fromUri(channel.streamUrl))
+        player.setMediaItem(MediaItem.fromUri(com.olympus.iptv.playlist.LiveStreamUrl.playable(channel)))
         player.prepare()
         player.playWhenReady = true
     }
