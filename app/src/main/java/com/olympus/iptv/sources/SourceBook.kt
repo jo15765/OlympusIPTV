@@ -11,7 +11,8 @@ data class JellyfinLink(
     val username: String = "",
     val userId: String = "",
     val token: String = "",
-    val deviceId: String = ""
+    val deviceId: String = "",
+    val kind: String = ""
 )
 
 data class PlexLink(
@@ -39,6 +40,8 @@ data class SourceBook(
     val music: MusicLink? = null
 ) {
     fun servers(): List<JellyfinLink> = jellyfin.orEmpty().filter { it.token.isNotBlank() && it.url.isNotBlank() }
+
+    fun serversFor(kind: String): List<JellyfinLink> = servers().filter { it.kind == kind || it.kind.isBlank() }
 }
 
 object SourcesStore {

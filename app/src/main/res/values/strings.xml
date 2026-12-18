@@ -61,6 +61,9 @@
     <string name="nav_music">Music</string>
     <string name="nav_sources">Sources</string>
     <string name="source_add_jellyfin">Add Jellyfin</string>
+    <string name="source_emby">Emby</string>
+    <string name="source_jellyfin">Jellyfin</string>
+    <string name="source_emby_password">Username and password</string>
     <string name="source_emby_connect">Emby Connect</string>
     <string name="source_emby_server">Emby server</string>
     <string name="source_emby_connect_lead">Sign in with the email and password for your Emby Connect account.</string>

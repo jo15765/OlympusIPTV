@@ -92,7 +92,7 @@ class SourceFormActivity : AppCompatActivity() {
             KIND_EMBY_CONNECT -> {
                 val deviceId = book.servers().firstOrNull()?.deviceId?.takeIf { it.isNotBlank() }
                     ?: UUID.randomUUID().toString()
-                val links = EmbyConnect.signIn(user, secret, deviceId)
+                val links = EmbyConnect.signIn(user, secret, deviceId).map { it.copy(kind = "emby") }
                 val urls = links.map { it.url }.toSet()
                 val next = book.servers().filterNot { it.url in urls } + links
                 SourcesStore.write(this, book.copy(jellyfin = next))
@@ -100,7 +100,8 @@ class SourceFormActivity : AppCompatActivity() {
             else -> {
                 val deviceId = book.servers().firstOrNull()?.deviceId?.takeIf { it.isNotBlank() }
                     ?: UUID.randomUUID().toString()
-                val link = JellyfinApi.signIn(address, user, secret, deviceId)
+                val savedKind = if (kind == KIND_EMBY) "emby" else "jellyfin"
+                val link = JellyfinApi.signIn(address, user, secret, deviceId).copy(kind = savedKind)
                 val next = book.servers().filterNot { it.url == link.url } + link
                 SourcesStore.write(this, book.copy(jellyfin = next))
             }

@@ -66,6 +66,7 @@ object DashboardHost {
     @Volatile private var server: ServerSocket? = null
     private val urlListeners = CopyOnWriteArrayList<(String) -> Unit>()
     private val started = AtomicBoolean(false)
+    @Volatile private var plexPin: PlexPin? = null
     private val gson get() = com.olympus.iptv.data.AppJson.gson
     private val requestGzip = ThreadLocal.withInitial { false }
     private val requestValidator = ThreadLocal<String?>()
@@ -499,6 +500,8 @@ object DashboardHost {
             method == "GET" && path == "/api/reminders" -> reminders(app, socket, query["email"], query["deviceId"])
             method == "POST" && path == "/api/reminders/update" -> reminderUpdate(app, socket, json(body))
             method == "POST" && path == "/api/reminders/delete" -> reminderDelete(app, socket, json(body))
+            method == "GET" && path == "/api/sources" -> sources(app, socket, query["email"], query["deviceId"])
+            method == "POST" && path == "/api/sources" -> saveSources(app, socket, json(body))
             method == "GET" && path == "/api/vpn" -> writeJson(socket, 200, com.olympus.iptv.vpn.VpnDesk.status(app))
             method == "POST" && path == "/api/vpn/session" -> vpnSignIn(app, socket, json(body))
             method == "POST" && path == "/api/vpn/connect" -> vpnConnect(app, socket, json(body))
@@ -2590,6 +2593,183 @@ object DashboardHost {
         if (!body.has(key) || !body.get(key).isJsonPrimitive) return fallback
         val value = body.get(key).asJsonPrimitive
         return if (value.isBoolean) value.asBoolean else fallback
+    }
+
+    private data class PlexPin(val clientId: String, val pinId: String, val code: String)
+
+    private fun sources(app: OlympusIptvApp, socket: Socket, email: String?, deviceId: String?) {
+        if (gate(app, email, deviceId) == null) {
+            writeJson(socket, 400, mapOf("error" to "Email and device ID are required"))
+            return
+        }
+        writeJson(socket, 200, sourcePayload(app))
+    }
+
+    private fun saveSources(app: OlympusIptvApp, socket: Socket, body: JsonObject) {
+        if (gate(app, text(body, "email"), text(body, "deviceId")) == null) {
+            writeJson(socket, 400, mapOf("error" to "Email and device ID are required"))
+            return
+        }
+        if (text(body, "action") == "plex-poll") {
+            val pin = plexPin
+            if (pin == null) {
+                writeJson(socket, 400, mapOf("error" to "Start a Plex link first."))
+                return
+            }
+            val token = runCatching { com.olympus.iptv.sources.PlexApi.poll(pin.clientId, pin.pinId) }.getOrNull()
+            if (token.isNullOrBlank()) {
+                val waiting = sourcePayload(app).toMutableMap()
+                waiting["pending"] = true
+                waiting["code"] = pin.code
+                writeJson(socket, 200, waiting)
+                return
+            }
+            val linked = runCatching {
+                com.olympus.iptv.sources.PlexApi.linkServer(pin.clientId, token)
+            }
+            val link = linked.getOrElse {
+                writeJson(socket, 400, mapOf("error" to "Plex signed in, but no server answered."))
+                return
+            }
+            val book = com.olympus.iptv.sources.SourcesStore.read(app)
+            com.olympus.iptv.sources.SourcesStore.write(app, book.copy(plex = link))
+            plexPin = null
+            val done = sourcePayload(app).toMutableMap()
+            done["ok"] = true
+            done["message"] = "Plex linked."
+            writeJson(socket, 200, done)
+            return
+        }
+        val saved = runCatching { applySourceAction(app, body) }
+        saved.onSuccess { message ->
+            val payload = sourcePayload(app).toMutableMap()
+            payload["ok"] = true
+            payload["message"] = message
+            if (message.startsWith("plex:")) {
+                payload["message"] = "Open plex.tv/link and enter this code."
+                payload["code"] = message.substringAfter("plex:")
+            }
+            writeJson(socket, 200, payload)
+        }.onFailure { error ->
+            val message = (error as? com.olympus.iptv.sources.SourceException)?.message
+                ?: "That source did not accept the sign-in."
+            writeJson(socket, 400, mapOf("error" to message))
+        }
+    }
+
+    private fun applySourceAction(app: OlympusIptvApp, body: JsonObject): String {
+        val book = com.olympus.iptv.sources.SourcesStore.read(app)
+        when (text(body, "action")) {
+            "jellyfin", "emby" -> {
+                val kind = if (text(body, "action") == "emby") "emby" else "jellyfin"
+                val address = text(body, "address")
+                val user = text(body, "username")
+                val secret = text(body, "password")
+                if (address.isBlank() || user.isBlank() || secret.isBlank()) {
+                    throw com.olympus.iptv.sources.SourceException("Address, username, and password are required")
+                }
+                val deviceId = book.servers().firstOrNull()?.deviceId?.takeIf { it.isNotBlank() }
+                    ?: java.util.UUID.randomUUID().toString()
+                val link = com.olympus.iptv.sources.JellyfinApi.signIn(address, user, secret, deviceId).copy(kind = kind)
+                val next = book.servers().filterNot { it.url == link.url } + link
+                com.olympus.iptv.sources.SourcesStore.write(app, book.copy(jellyfin = next))
+                return if (kind == "emby") "Emby server saved." else "Jellyfin saved."
+            }
+            "emby-connect" -> {
+                val account = text(body, "username")
+                val secret = text(body, "password")
+                if (account.isBlank() || secret.isBlank()) {
+                    throw com.olympus.iptv.sources.SourceException("Email and password are required")
+                }
+                val deviceId = book.servers().firstOrNull()?.deviceId?.takeIf { it.isNotBlank() }
+                    ?: java.util.UUID.randomUUID().toString()
+                val links = com.olympus.iptv.sources.EmbyConnect.signIn(account, secret, deviceId).map { it.copy(kind = "emby") }
+                val urls = links.map { it.url }.toSet()
+                val next = book.servers().filterNot { it.url in urls } + links
+                com.olympus.iptv.sources.SourcesStore.write(app, book.copy(jellyfin = next))
+                return "Emby Connect saved ${links.size} server${if (links.size == 1) "" else "s"}."
+            }
+            "jellyseerr" -> {
+                val address = text(body, "address")
+                val key = text(body, "apiKey").ifBlank { book.jellyseerr?.apiKey.orEmpty() }
+                val link = com.olympus.iptv.sources.JellyseerrApi.check(address, key)
+                com.olympus.iptv.sources.SourcesStore.write(app, book.copy(jellyseerr = link))
+                return "Jellyseerr saved."
+            }
+            "music" -> {
+                val address = text(body, "address")
+                val user = text(body, "username")
+                val secret = text(body, "password").ifBlank { book.music?.password.orEmpty() }
+                val link = com.olympus.iptv.sources.MusicLink(
+                    com.olympus.iptv.sources.sourceUrl(address),
+                    user,
+                    secret
+                )
+                com.olympus.iptv.sources.MusicApi.ping(link)
+                com.olympus.iptv.sources.SourcesStore.write(app, book.copy(music = link))
+                return "Music server saved."
+            }
+            "remove-server" -> {
+                val id = text(body, "userId")
+                val next = book.servers().filterNot { it.userId == id }
+                com.olympus.iptv.sources.SourcesStore.write(app, book.copy(jellyfin = next))
+                return "Server removed."
+            }
+            "remove-jellyseerr" -> {
+                com.olympus.iptv.sources.SourcesStore.write(app, book.copy(jellyseerr = null))
+                return "Jellyseerr removed."
+            }
+            "remove-music" -> {
+                com.olympus.iptv.sources.SourcesStore.write(app, book.copy(music = null))
+                return "Music server removed."
+            }
+            "remove-plex" -> {
+                plexPin = null
+                com.olympus.iptv.sources.SourcesStore.write(app, book.copy(plex = null))
+                return "Plex removed."
+            }
+            "plex-start" -> {
+                val clientId = book.plex?.clientId?.takeIf { it.isNotBlank() }
+                    ?: com.olympus.iptv.sources.PlexApi.newClientId()
+                val pin = com.olympus.iptv.sources.PlexApi.createPin(clientId)
+                plexPin = PlexPin(clientId, pin.first, pin.second)
+                return "plex:${pin.second}"
+            }
+            else -> throw com.olympus.iptv.sources.SourceException("Choose a source to save.")
+        }
+    }
+
+    private fun sourcePayload(app: OlympusIptvApp): Map<String, Any?> {
+        val book = com.olympus.iptv.sources.SourcesStore.read(app)
+        val servers = book.servers().map { server ->
+            mapOf(
+                "userId" to server.userId,
+                "name" to server.name,
+                "url" to server.url,
+                "username" to server.username,
+                "kind" to server.kind.ifBlank { "server" }
+            )
+        }
+        val request = book.jellyseerr
+        val music = book.music
+        val plex = book.plex
+        return mapOf(
+            "servers" to servers,
+            "jellyseerr" to mapOf(
+                "url" to request?.url.orEmpty(),
+                "linked" to (request != null && request.apiKey.isNotBlank())
+            ),
+            "music" to mapOf(
+                "url" to music?.url.orEmpty(),
+                "username" to music?.username.orEmpty(),
+                "linked" to (music != null && music.url.isNotBlank())
+            ),
+            "plex" to mapOf(
+                "serverName" to plex?.serverName.orEmpty(),
+                "serverUrl" to plex?.serverUrl.orEmpty(),
+                "linked" to (plex != null && plex.token.isNotBlank())
+            )
+        )
     }
 
     private fun text(body: JsonObject, key: String): String =

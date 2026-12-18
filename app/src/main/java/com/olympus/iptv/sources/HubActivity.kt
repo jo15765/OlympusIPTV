@@ -21,6 +21,7 @@ import com.olympus.iptv.data.Channel
 import com.olympus.iptv.data.ContentKind
 import com.olympus.iptv.databinding.ActivityHubBinding
 import com.olympus.iptv.databinding.ItemHubRowBinding
+import com.olympus.iptv.databinding.ItemSourceTileBinding
 import com.olympus.iptv.playlist.CatalogDb
 import com.olympus.iptv.ui.player.PlayerActivity
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,8 @@ import kotlinx.coroutines.withContext
 class HubActivity : AppCompatActivity() {
     private lateinit var binding: ActivityHubBinding
     private val rows = HubAdapter { open(it) }
+    private val sourceTiles = SourceTileAdapter { openSourceTile(it) }
+    private var sourcesPage = "home"
     private val shelves = MusicShelfAdapter { openMusicCard(it) }
     private val sportsPage = SportsPageAdapter(::openGame, ::followGame, ::seeDay)
     private var slate = emptyList<SportsGame>()
@@ -80,6 +83,11 @@ class HubActivity : AppCompatActivity() {
                     paintSports()
                     return
                 }
+                if (mode == MODE_SOURCES && sourcesPage != "home") {
+                    sourcesPage = "home"
+                    showSources()
+                    return
+                }
                 if (trail.size > 1 && mode != MODE_SOURCES && mode != MODE_SPORTS) {
                     trail.removeAt(trail.lastIndex)
                     showStep(trail.last())
@@ -102,7 +110,7 @@ class HubActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (mode == MODE_SOURCES) reload()
+        if (mode == MODE_SOURCES) showSources()
         if (mode == MODE_SPORTS) paintClock()
     }
 
@@ -675,63 +683,105 @@ class HubActivity : AppCompatActivity() {
     }
 
     private fun showSources() {
-        binding.hubChips.visibility = View.VISIBLE
-        val row = binding.hubChipRow
-        row.removeAllViews()
-        row.addView(chip(getString(R.string.source_add_jellyfin)) {
-            startActivity(SourceFormActivity.intent(this, SourceFormActivity.KIND_JELLYFIN))
-        })
-        row.addView(chip(getString(R.string.source_emby_connect)) {
-            startActivity(SourceFormActivity.intent(this, SourceFormActivity.KIND_EMBY_CONNECT))
-        })
-        row.addView(chip(getString(R.string.source_emby_server)) {
-            startActivity(SourceFormActivity.intent(this, SourceFormActivity.KIND_EMBY))
-        })
-        row.addView(chip(getString(R.string.source_link_plex)) { linkPlex() })
-        row.addView(chip(getString(R.string.source_add_request)) {
-            startActivity(SourceFormActivity.intent(this, SourceFormActivity.KIND_REQUEST))
-        })
-        row.addView(chip(getString(R.string.source_music_server)) {
-            startActivity(SourceFormActivity.intent(this, SourceFormActivity.KIND_MUSIC))
-        })
-        reload()
+        binding.hubChips.visibility = View.GONE
+        val widthDp = resources.configuration.screenWidthDp
+        val span = if (widthDp >= 900) 4 else if (widthDp >= 600) 3 else 2
+        val grid = binding.hubList.layoutManager as? androidx.recyclerview.widget.GridLayoutManager
+        if (grid == null || grid.spanCount != span) {
+            binding.hubList.layoutManager = androidx.recyclerview.widget.GridLayoutManager(this, span)
+        }
+        binding.hubList.adapter = sourceTiles
+        binding.hubTitle.text = when (sourcesPage) {
+            "emby" -> getString(R.string.source_emby)
+            "jellyfin" -> getString(R.string.source_jellyfin)
+            else -> getString(R.string.nav_sources)
+        }
+        val book = SourcesStore.read(this)
+        val tiles = ArrayList<SourceTile>()
+        when (sourcesPage) {
+            "emby" -> {
+                tiles.add(SourceTile("emby-server", getString(R.string.source_emby_password), getString(R.string.source_emby_server), "emby-server"))
+                tiles.add(SourceTile("emby-connect", getString(R.string.source_emby_connect), getString(R.string.source_email), "emby-connect"))
+                for (server in book.serversFor("emby")) {
+                    tiles.add(SourceTile(server.userId, server.name.ifBlank { getString(R.string.source_emby) }, server.url, "open-server"))
+                }
+            }
+            "jellyfin" -> {
+                tiles.add(SourceTile("add-jellyfin", getString(R.string.source_add_jellyfin), getString(R.string.source_address), "add-jellyfin"))
+                for (server in book.serversFor("jellyfin")) {
+                    tiles.add(SourceTile(server.userId, server.name.ifBlank { getString(R.string.source_jellyfin) }, server.url, "open-server"))
+                }
+            }
+            else -> {
+                val plex = book.plex
+                val request = book.jellyseerr
+                val music = book.music
+                tiles.add(SourceTile("emby", getString(R.string.source_emby), linkedLabel(book.serversFor("emby")), "emby"))
+                tiles.add(SourceTile("jellyfin", getString(R.string.source_jellyfin), linkedLabel(book.serversFor("jellyfin")), "jellyfin"))
+                tiles.add(SourceTile(
+                    "request",
+                    "Jellyseerr",
+                    if (request == null || request.apiKey.isBlank()) getString(R.string.source_not_linked) else request.url,
+                    "request"
+                ))
+                tiles.add(SourceTile(
+                    "music",
+                    getString(R.string.source_music_server),
+                    if (music == null || music.url.isBlank()) getString(R.string.source_not_linked) else music.url,
+                    "music"
+                ))
+                tiles.add(SourceTile(
+                    "plex",
+                    "Plex",
+                    if (plex == null || plex.token.isBlank()) getString(R.string.source_not_linked) else plex.serverName.ifBlank { plex.serverUrl },
+                    "plex"
+                ))
+            }
+        }
+        sourceTiles.submit(tiles)
+        binding.hubStatus.text = ""
+        focusSourceTile()
     }
 
-    private fun reload() {
-        if (mode != MODE_SOURCES) return
-        val book = SourcesStore.read(this)
-        val list = ArrayList<MediaRow>()
-        for (server in book.servers()) {
-            list.add(MediaRow(server.userId, server.name.ifBlank { "Jellyfin" }, server.url, "jellyfin"))
+    private fun linkedLabel(servers: List<JellyfinLink>): String {
+        if (servers.isEmpty()) return getString(R.string.source_not_linked)
+        return servers.joinToString { it.name.ifBlank { it.url } }
+    }
+
+    private fun openSourceTile(tile: SourceTile) {
+        when (tile.action) {
+            "emby" -> {
+                sourcesPage = "emby"
+                showSources()
+            }
+            "jellyfin" -> {
+                sourcesPage = "jellyfin"
+                showSources()
+            }
+            "emby-server" -> startActivity(SourceFormActivity.intent(this, SourceFormActivity.KIND_EMBY))
+            "emby-connect" -> startActivity(SourceFormActivity.intent(this, SourceFormActivity.KIND_EMBY_CONNECT))
+            "add-jellyfin" -> startActivity(SourceFormActivity.intent(this, SourceFormActivity.KIND_JELLYFIN))
+            "open-server" -> startActivity(intent(this, MODE_JELLYFIN, playlistId, tile.id))
+            "plex" -> {
+                val plex = SourcesStore.read(this).plex
+                if (plex == null || plex.token.isBlank()) linkPlex() else startActivity(intent(this, MODE_PLEX, playlistId))
+            }
+            "request" -> {
+                val link = SourcesStore.read(this).jellyseerr
+                if (link == null || link.apiKey.isBlank()) {
+                    startActivity(SourceFormActivity.intent(this, SourceFormActivity.KIND_REQUEST))
+                } else {
+                    startActivity(intent(this, MODE_REQUEST, playlistId))
+                }
+            }
+            "music" -> startActivity(SourceFormActivity.intent(this, SourceFormActivity.KIND_MUSIC))
         }
-        val plex = book.plex
-        list.add(MediaRow(
-            "plex",
-            plex?.serverName?.ifBlank { null } ?: "Plex",
-            if (plex == null || plex.token.isBlank()) getString(R.string.source_not_linked) else plex.serverUrl,
-            "plex"
-        ))
-        val request = book.jellyseerr
-        list.add(MediaRow(
-            "request",
-            "Jellyseerr",
-            if (request == null || request.apiKey.isBlank()) getString(R.string.source_not_linked) else request.url,
-            "request"
-        ))
-        val music = book.music
-        list.add(MediaRow(
-            "music",
-            getString(R.string.nav_music),
-            if (music == null || music.url.isBlank()) getString(R.string.source_not_linked) else music.url,
-            "music"
-        ))
-        rows.submit(list)
-        binding.hubStatus.text = if (book.servers().isEmpty() && plex == null && request == null && music == null) {
-            getString(R.string.source_none)
-        } else {
-            ""
+    }
+
+    private fun focusSourceTile() {
+        binding.hubList.post {
+            binding.hubList.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
         }
-        focusFirst()
     }
 
     private fun showRequest() {
@@ -787,7 +837,7 @@ class HubActivity : AppCompatActivity() {
                     val book = SourcesStore.read(this@HubActivity)
                     SourcesStore.write(this@HubActivity, book.copy(plex = link))
                     binding.hubStatus.text = link.serverName
-                    reload()
+                    showSources()
                     return@launch
                 }
             }
@@ -1011,6 +1061,34 @@ class HubActivity : AppCompatActivity() {
     }
 
     private data class Step(val kind: String, val server: String, val parent: String)
+
+    private data class SourceTile(val id: String, val title: String, val detail: String, val action: String)
+
+    private class SourceTileAdapter(private val onClick: (SourceTile) -> Unit) : RecyclerView.Adapter<SourceTileAdapter.Holder>() {
+        private val items = ArrayList<SourceTile>()
+
+        fun submit(next: List<SourceTile>) {
+            items.clear()
+            items.addAll(next)
+            notifyDataSetChanged()
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+            val binding = ItemSourceTileBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            return Holder(binding)
+        }
+
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val tile = items[position]
+            holder.binding.sourceTileTitle.text = tile.title
+            holder.binding.sourceTileDetail.text = tile.detail
+            holder.binding.sourceTile.setOnClickListener { onClick(tile) }
+        }
+
+        override fun getItemCount(): Int = items.size
+
+        class Holder(val binding: ItemSourceTileBinding) : RecyclerView.ViewHolder(binding.root)
+    }
 
     private class HubAdapter(private val onClick: (MediaRow) -> Unit) : RecyclerView.Adapter<HubAdapter.Holder>() {
         private val items = ArrayList<MediaRow>()
