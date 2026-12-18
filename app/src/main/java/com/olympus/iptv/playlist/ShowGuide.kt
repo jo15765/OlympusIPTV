@@ -46,6 +46,34 @@ object ShowGuide {
         return if (rest.isBlank()) code else "$code  $rest"
     }
 
+    /**
+     * Episode line that can be drawn without a catalog search.
+     * A saved match from an earlier search is reused. The search itself stays off this path.
+     */
+    fun dressLocal(
+        playlistId: String,
+        rows: List<Pair<Channel, List<EpgProgram>>>,
+        now: Long = System.currentTimeMillis()
+    ): List<Pair<Channel, List<EpgProgram>>> {
+        if (rows.isEmpty()) return rows
+        val out = ArrayList<Pair<Channel, List<EpgProgram>>>(rows.size)
+        for ((channel, own) in rows) {
+            if (own.any { isEpisode(it.title) || isEpisode(it.guideTitle) }) {
+                out.add(channel to own)
+                continue
+            }
+            if (TwentyFourSeven.is247(channel.name, channel.groupTitle) || airingEpisode(channel.name) != null) {
+                out.add(channel to alignBinge(channel.name, own, now))
+                continue
+            }
+            val show = bingeShowName(channel.name)
+            val key = if (show == null) "" else showKey(show)
+            val saved = if (key.isEmpty()) null else cache["$playlistId|$key"]
+            if (saved != null && saved.isNotEmpty()) out.add(channel to saved) else out.add(channel to own)
+        }
+        return out
+    }
+
     /** A 24/7 feed's current listing is the episode in its name, not another channel's schedule. */
     fun alignBinge(name: String, programs: List<EpgProgram>, now: Long = System.currentTimeMillis()): List<EpgProgram> {
         val own = airingEpisode(name)

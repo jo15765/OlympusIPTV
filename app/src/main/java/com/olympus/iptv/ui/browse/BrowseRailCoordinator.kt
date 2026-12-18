@@ -138,7 +138,12 @@ internal fun BrowseActivity.indexSection(sectionNow: GuideSection, channels: Lis
             GuideSection.SHOWS -> ++seriesIndexGeneration
         }
         lifecycleScope.launch(Dispatchers.Default) {
+            val startedNs = System.nanoTime()
             val indexed = indexChannels(channels)
+            if (com.olympus.iptv.BuildConfig.DEBUG) {
+                val ms = (System.nanoTime() - startedNs) / 1_000_000L
+                com.olympus.iptv.AppLog.info("Catalog", "Indexed ${sectionNow.name} ${channels.size} titles in ${ms}ms")
+            }
             withContext(Dispatchers.Main) {
                 if (isDestroyed || generation != generationFor(sectionNow)) return@withContext
                 when (sectionNow) {
@@ -286,6 +291,16 @@ internal fun BrowseActivity.setSection(next: GuideSection, moveFocus: Boolean = 
         landOnContinue = next != GuideSection.TV
         if (next != section) captureChannelPane()
         section = next
+        if (next != GuideSection.TV) {
+            val saved = playlist
+            if (saved != null) {
+                val app = application as OlympusIptvApp
+                app.warmFresh(saved.id)
+                app.appScope.launch(Dispatchers.IO) {
+                    app.epgRepository.loadStoredGuideMisses(saved.id)
+                }
+            }
+        }
         if (next != GuideSection.SHOWS) {
             episodePrefetchJob?.cancel()
             episodePrefetchIds = emptyList()

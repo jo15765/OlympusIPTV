@@ -49,8 +49,21 @@ object MediaDetailMetadata {
     private const val IMG_LOGO = "https://image.tmdb.org/t/p/w500"
     private const val IMG_STILL = "https://image.tmdb.org/t/p/w500"
     private const val IMG_PROFILE = "https://image.tmdb.org/t/p/w300"
+    private val detailCache = java.util.concurrent.ConcurrentHashMap<String, MediaDetail>()
+    private val seasonCache = java.util.concurrent.ConcurrentHashMap<String, Map<Int, EpisodeInfo>>()
 
-    fun loadDetail(rawTitle: String, isTv: Boolean, knownTmdbId: Int = 0): MediaDetail? = runCatching {
+    fun loadDetail(rawTitle: String, isTv: Boolean, knownTmdbId: Int = 0): MediaDetail? {
+        val cleanedKey = com.olympus.iptv.data.Titles.clean(rawTitle).ifBlank { rawTitle.trim() }
+            .lowercase(java.util.Locale.US)
+        val cacheKey = "${if (isTv) "tv" else "movie"}:$cleanedKey"
+        detailCache[cacheKey]?.let { return it }
+        val loaded = loadDetailUncached(rawTitle, isTv, knownTmdbId) ?: return null
+        if (detailCache.size >= 48) detailCache.clear()
+        detailCache[cacheKey] = loaded
+        return loaded
+    }
+
+    private fun loadDetailUncached(rawTitle: String, isTv: Boolean, knownTmdbId: Int = 0): MediaDetail? = runCatching {
         val key = BuildConfig.TMDB_API_KEY.trim()
         val cleaned = com.olympus.iptv.data.Titles.clean(rawTitle).ifBlank { rawTitle.trim() }
         val watch = watchmode(cleaned, isTv)
@@ -129,6 +142,17 @@ object MediaDetailMetadata {
     }.getOrNull()
 
     fun loadSeasonEpisodes(tmdbId: Int, seasonNumber: Int): Map<Int, EpisodeInfo> {
+        val cacheKey = "$tmdbId:$seasonNumber"
+        seasonCache[cacheKey]?.let { return it }
+        val loaded = loadSeasonEpisodesUncached(tmdbId, seasonNumber)
+        if (loaded.isNotEmpty()) {
+            if (seasonCache.size >= 64) seasonCache.clear()
+            seasonCache[cacheKey] = loaded
+        }
+        return loaded
+    }
+
+    private fun loadSeasonEpisodesUncached(tmdbId: Int, seasonNumber: Int): Map<Int, EpisodeInfo> {
         val key = BuildConfig.TMDB_API_KEY.trim()
         if (key.isBlank() || tmdbId <= 0) return emptyMap()
         val url = "https://api.themoviedb.org/3/tv/$tmdbId/season/$seasonNumber?api_key=$key"

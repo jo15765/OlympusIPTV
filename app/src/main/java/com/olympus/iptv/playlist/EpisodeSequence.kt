@@ -48,8 +48,13 @@ object EpisodeSequence {
         seriesId: String,
         refresh: CoroutineScope? = null
     ): List<Channel> {
+        val startedNs = System.nanoTime()
         val cached = withContext(Dispatchers.IO) { EpisodeCache.peek(filesDir, playlist.id, seriesId) }
         if (!cached.isNullOrEmpty()) {
+            if (com.olympus.iptv.BuildConfig.DEBUG) {
+                val ms = (System.nanoTime() - startedNs) / 1_000_000L
+                com.olympus.iptv.AppLog.info("Catalog", "Episodes cache ${ms}ms count=${cached.size}")
+            }
             refresh?.launch(Dispatchers.IO) {
                 val fresh = fetch(playlist, seriesId)
                 if (fresh.isNotEmpty()) EpisodeCache.store(filesDir, playlist.id, seriesId, fresh)
@@ -59,6 +64,10 @@ object EpisodeSequence {
         val fresh = fetch(playlist, seriesId)
         if (fresh.isNotEmpty()) {
             withContext(Dispatchers.IO) { EpisodeCache.store(filesDir, playlist.id, seriesId, fresh) }
+        }
+        if (com.olympus.iptv.BuildConfig.DEBUG) {
+            val ms = (System.nanoTime() - startedNs) / 1_000_000L
+            com.olympus.iptv.AppLog.info("Catalog", "Episodes network ${ms}ms count=${fresh.size}")
         }
         return fresh
     }

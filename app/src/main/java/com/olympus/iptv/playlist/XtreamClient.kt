@@ -33,7 +33,9 @@ import java.util.concurrent.atomic.AtomicInteger
 data class XmltvLoad(
     val programs: Map<String, List<EpgProgram>> = emptyMap(),
     val unchanged: Boolean = false,
-    val etag: String? = null
+    val etag: String? = null,
+    /** Channel ids present before an id filter. Larger than [programs] when extra listings were dropped. */
+    val delivered: Int = 0
 )
 
 class XtreamClient(
@@ -161,7 +163,14 @@ class XtreamClient(
         val host = normalizeHost(playlist.xtreamHost.orEmpty())
         val user = playlist.xtreamUsername ?: playlist.username.orEmpty()
         val pass = playlist.xtreamPassword ?: playlist.password.orEmpty()
+        val startedNs = System.nanoTime()
         val result = runCatching { loadVod(playlist, host, user, pass, onCount, onPercent, onBatch) }
+        if (com.olympus.iptv.BuildConfig.DEBUG) {
+            val ms = (System.nanoTime() - startedNs) / 1_000_000L
+            val count = result.getOrNull()?.second?.size ?: 0
+            val failed = if (result.isFailure) " failed=${result.exceptionOrNull()?.message}" else ""
+            com.olympus.iptv.AppLog.info("Catalog", "Movies loaded $count in ${ms}ms$failed")
+        }
         Library(
             vodCategories = result.getOrNull()?.first.orEmpty(),
             vodChannels = result.getOrNull()?.second.orEmpty(),
@@ -181,7 +190,14 @@ class XtreamClient(
     ): Library = withContext(CatalogLanes.dispatcher(CatalogKind.SHOWS)) {
         CatalogLanes.mark(CatalogKind.SHOWS)
         if (!playlist.includeVod) return@withContext emptyLibrary()
+        val startedNs = System.nanoTime()
         val result = runCatching { loadSeries(playlist, onCount, onPercent, onBatch) }
+        if (com.olympus.iptv.BuildConfig.DEBUG) {
+            val ms = (System.nanoTime() - startedNs) / 1_000_000L
+            val count = result.getOrNull()?.second?.size ?: 0
+            val failed = if (result.isFailure) " failed=${result.exceptionOrNull()?.message}" else ""
+            com.olympus.iptv.AppLog.info("Catalog", "Shows loaded $count in ${ms}ms$failed")
+        }
         Library(
             vodCategories = emptyList(),
             vodChannels = emptyList(),
@@ -498,31 +514,66 @@ class XtreamClient(
         return if (title.isNullOrBlank() || title == channel.groupTitle) channel else channel.copy(groupTitle = title)
     }
 
-    suspend fun seriesEpisodes(playlist: SavedPlaylist, seriesId: String): List<Channel> = withContext(Dispatchers.IO) {
+    suspend fun seriesEpisodes(playlist: SavedPlaylist, seriesId: String): List<Channel> =
+        loadSeriesInfo(playlist, seriesId).episodes
+
+    private suspend fun loadSeriesInfo(playlist: SavedPlaylist, seriesId: String): SeriesInfo {
+        if (seriesId.isBlank()) return SeriesInfo(0L, "", emptyList())
+        val key = "${playlist.id}:$seriesId"
+        val now = System.currentTimeMillis()
+        seriesInfoCache[key]?.takeIf { now - it.savedAt < SERIES_INFO_TTL_MS }?.let { return it }
+        val created = kotlinx.coroutines.CompletableDeferred<SeriesInfo>()
+        val existing = seriesInfoInflight.putIfAbsent(key, created)
+        if (existing != null) return existing.await()
+        try {
+            val info = withContext(Dispatchers.IO) { fetchSeriesInfo(playlist, seriesId) }
+            if (info.episodes.isNotEmpty() || info.plot.isNotBlank()) {
+                if (seriesInfoCache.size >= SERIES_INFO_CAP) {
+                    seriesInfoCache.keys.take(20).forEach { seriesInfoCache.remove(it) }
+                }
+                seriesInfoCache[key] = info
+            }
+            created.complete(info)
+            return info
+        } catch (error: Throwable) {
+            created.completeExceptionally(error)
+            throw error
+        } finally {
+            seriesInfoInflight.remove(key, created)
+        }
+    }
+
+    private fun fetchSeriesInfo(playlist: SavedPlaylist, seriesId: String): SeriesInfo {
         val request = Request.Builder()
             .url(buildApiUrl(playlist, "get_series_info", mapOf("series_id" to seriesId)))
             .get()
             .build()
         http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@withContext emptyList()
-            val body = response.body
+            if (!response.isSuccessful) return SeriesInfo(System.currentTimeMillis(), "", emptyList())
             val host = normalizeHost(playlist.xtreamHost.orEmpty())
             val user = playlist.xtreamUsername ?: playlist.username.orEmpty()
             val pass = playlist.xtreamPassword ?: playlist.password.orEmpty()
-            JsonReader(InputStreamReader(body.byteStream(), Charsets.UTF_8)).use { reader ->
-                if (reader.peek() != JsonToken.BEGIN_OBJECT) return@withContext emptyList()
+            JsonReader(InputStreamReader(response.body.byteStream(), Charsets.UTF_8)).use { reader ->
+                if (reader.peek() != JsonToken.BEGIN_OBJECT) return SeriesInfo(System.currentTimeMillis(), "", emptyList())
                 reader.beginObject()
+                var plot = ""
                 var episodes = emptyList<Channel>()
                 while (reader.hasNext()) {
-                    val name = reader.nextName()
-                    if (name == "episodes") {
-                        episodes = readSeasonEpisodes(reader, host, user, pass)
-                    } else {
-                        reader.skipValue()
+                    when (reader.nextName()) {
+                        "episodes" -> episodes = readSeasonEpisodes(reader, host, user, pass)
+                        "info" -> {
+                            val found = readSynopsis(reader)
+                            if (plot.isBlank()) plot = found
+                        }
+                        "plot", "description", "overview" -> {
+                            val found = plainText(reader.nextText()).orEmpty()
+                            if (plot.isBlank()) plot = found
+                        }
+                        else -> reader.skipValue()
                     }
                 }
                 reader.endObject()
-                episodes
+                return SeriesInfo(System.currentTimeMillis(), plot, episodes)
             }
         }
     }
@@ -736,8 +787,9 @@ class XtreamClient(
 
     suspend fun synopsis(playlist: SavedPlaylist, series: Boolean, id: String): String = withContext(Dispatchers.IO) {
         if (id.isBlank()) return@withContext ""
-        val action = if (series) "get_series_info" else "get_vod_info"
-        val key = if (series) "series_id" else "vod_id"
+        if (series) return@withContext loadSeriesInfo(playlist, id).plot
+        val action = "get_vod_info"
+        val key = "vod_id"
         val request = Request.Builder()
             .url(buildApiUrl(playlist, action, mapOf(key to id)))
             .get()
@@ -1579,8 +1631,14 @@ class XtreamClient(
 
         private val isoDay = Regex("\\d{4}-\\d{2}-\\d{2}")
         private val clockTime = Regex("(\\d+):(\\d+):(\\d+)")
+        private val seriesInfoCache = java.util.concurrent.ConcurrentHashMap<String, SeriesInfo>()
+        private val seriesInfoInflight = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<SeriesInfo>>()
+        private const val SERIES_INFO_CAP = 80
+        private val SERIES_INFO_TTL_MS = java.util.concurrent.TimeUnit.MINUTES.toMillis(30)
         private val titleLineCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
         private const val TITLE_LINE_CACHE_CAP = 200
         private val TITLE_LINE_TTL_MS = java.util.concurrent.TimeUnit.HOURS.toMillis(6)
     }
+
+    private data class SeriesInfo(val savedAt: Long, val plot: String, val episodes: List<Channel>)
 }

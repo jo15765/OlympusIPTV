@@ -473,8 +473,19 @@ class LineupClient(
         channelIds: List<String> = emptyList(),
         retainAll: Boolean = false
     ): XmltvLoad {
-        val token = ensureDeviceToken(email, deviceId)
         val ids = channelIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(40)
+        val cached = fullGuideIfFresh()
+        if (cached != null && ids.isNotEmpty()) {
+            val selected = selectGuide(cached.programs, ids, retainAll)
+            if (BuildConfig.DEBUG) {
+                com.olympus.iptv.AppLog.info(
+                    "Guide",
+                    "Guide fetch 0ms cache asked=${ids.size} delivered=${cached.delivered} kept=${selected.size}"
+                )
+            }
+            return XmltvLoad(programs = selected, etag = cached.etag, delivered = cached.delivered)
+        }
+        val token = ensureDeviceToken(email, deviceId)
         val url = buildString {
             append(baseUrl())
             append("/api/catalog/epg?email=")
@@ -491,12 +502,19 @@ class LineupClient(
             .header("X-Device-Id", deviceId)
         if (!token.isNullOrBlank()) builder.header("X-Device-Token", token)
         if (ids.isEmpty() && !etag.isNullOrBlank()) builder.header("If-None-Match", etag)
+        val startedNs = System.nanoTime()
+        fun guideMs() = (System.nanoTime() - startedNs) / 1_000_000L
         return runCatching {
             catalogHttp.newCall(builder.get().build()).execute().use { resp ->
                 val returned = resp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() } ?: etag
-                if (resp.code == 304) return@use XmltvLoad(unchanged = true, etag = returned)
+                if (resp.code == 304) {
+                    if (BuildConfig.DEBUG) {
+                        com.olympus.iptv.AppLog.info("Guide", "Guide fetch ${guideMs()}ms unchanged asked=${ids.size}")
+                    }
+                    return@use XmltvLoad(unchanged = true, etag = returned)
+                }
                 if (!resp.isSuccessful) throw java.io.IOException("Guide HTTP ${resp.code}")
-                val keep = ids.toHashSet()
+                val seenIds = HashSet<String>()
                 val grouped = LinkedHashMap<String, MutableList<EpgProgram>>()
                 JsonReader(resp.body.charStream()).use { reader ->
                     if (reader.peek() != JsonToken.BEGIN_OBJECT) return@use XmltvLoad()
@@ -533,7 +551,7 @@ class LineupClient(
                             }
                             reader.endObject()
                             if (channelId.isBlank() || title.isBlank() || end <= start) continue
-                            if (!retainAll && keep.isNotEmpty() && channelId !in keep) continue
+                            seenIds.add(channelId)
                             val bucket = grouped.getOrPut(channelId) { ArrayList() }
                             if (bucket.size < 96) bucket.add(EpgProgram(title, start, end, description))
                         }
@@ -541,9 +559,25 @@ class LineupClient(
                     }
                     reader.endObject()
                 }
-                XmltvLoad(programs = grouped, etag = returned)
+                rememberFullGuide(grouped, seenIds.size, ids.size, returned)
+                val selected = selectGuide(grouped, ids, retainAll)
+                if (BuildConfig.DEBUG) {
+                    com.olympus.iptv.AppLog.info(
+                        "Guide",
+                        "Guide fetch ${guideMs()}ms asked=${ids.size} delivered=${seenIds.size} kept=${selected.size}"
+                    )
+                }
+                XmltvLoad(programs = selected, etag = returned, delivered = seenIds.size)
             }
-        }.getOrElse { XmltvLoad() }
+        }.getOrElse { error ->
+            if (BuildConfig.DEBUG) {
+                com.olympus.iptv.AppLog.info(
+                    "Guide",
+                    "Guide fetch failed in ${guideMs()}ms asked=${ids.size}: ${error.message ?: error.javaClass.simpleName}"
+                )
+            }
+            XmltvLoad()
+        }
     }
 
     fun refreshCloudCatalog(email: String, deviceId: String): String? {
@@ -985,7 +1019,56 @@ class LineupClient(
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
+    private fun fullGuideIfFresh(): XmltvLoad? {
+        val now = System.currentTimeMillis()
+        return synchronized(fullGuideLock) {
+            val programs = fullGuidePrograms ?: return@synchronized null
+            if (now - fullGuideAt > FULL_GUIDE_KEEP_MS) null
+            else XmltvLoad(programs = programs, etag = fullGuideEtag, delivered = fullGuideDelivered)
+        }
+    }
+
+    private fun rememberFullGuide(
+        programs: Map<String, List<EpgProgram>>,
+        delivered: Int,
+        requested: Int,
+        etag: String?
+    ) {
+        if (delivered <= 0 || (requested > 0 && delivered <= requested + 8)) return
+        synchronized(fullGuideLock) {
+            fullGuidePrograms = programs
+            fullGuideDelivered = delivered
+            fullGuideEtag = etag
+            fullGuideAt = System.currentTimeMillis()
+        }
+    }
+
+    private fun selectGuide(
+        programs: Map<String, List<EpgProgram>>,
+        ids: List<String>,
+        retainAll: Boolean
+    ): Map<String, List<EpgProgram>> {
+        if (retainAll || ids.isEmpty()) return programs
+        val keep = HashSet<String>(ids.size * 2)
+        for (id in ids) {
+            if (id.isNotEmpty()) keep.add(id.lowercase())
+        }
+        if (keep.isEmpty()) return programs
+        val out = LinkedHashMap<String, List<EpgProgram>>()
+        for ((id, list) in programs) {
+            if (id.lowercase() in keep) out[id] = list
+        }
+        return out
+    }
+
     companion object {
+        private const val FULL_GUIDE_KEEP_MS = 3L * 60_000L
+        private val fullGuideLock = Any()
+        private var fullGuidePrograms: Map<String, List<EpgProgram>>? = null
+        private var fullGuideEtag: String? = null
+        private var fullGuideDelivered = 0
+        private var fullGuideAt = 0L
+
         private val sharedGson get() = com.olympus.iptv.data.AppJson.gson
 
         private val apiKeyInterceptor = okhttp3.Interceptor { chain ->

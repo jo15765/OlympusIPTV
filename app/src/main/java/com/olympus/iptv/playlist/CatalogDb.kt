@@ -74,6 +74,8 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         )
         ensureMetaMissTable(db)
         ensureStreamHealthTable(db)
+        ensureGuideMissTable(db)
+        ensureFreshMissTable(db)
     }
 
     private fun ensureStreamHealthTable(db: SQLiteDatabase) {
@@ -274,6 +276,35 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         ids
     }
 
+    fun rewriteProviderPassword(playlistId: String, username: String, password: String) = write {
+        if (playlistId.isBlank() || username.isBlank() || password.isBlank()) return@write
+        val db = writableDatabase
+        val sql = """
+            UPDATE channels
+            SET %s = substr(%s, 1, instr(%s, '/' || ? || '/') + length(?) + 1)
+              || ?
+              || substr(
+                   %s,
+                   instr(%s, '/' || ? || '/') + length(?) + 1
+                     + instr(substr(%s, instr(%s, '/' || ? || '/') + length(?) + 2), '/')
+                 )
+            WHERE playlist_id = ?
+              AND %s IS NOT NULL
+              AND instr(%s, '/' || ? || '/') > 0
+        """.trimIndent()
+        for (column in arrayOf("stream_url", "catchup_source")) {
+            val statement = sql.format(*Array(10) { column })
+            db.execSQL(
+                statement,
+                arrayOf(
+                    username, username, password,
+                    username, username, username, username,
+                    playlistId, username
+                )
+            )
+        }
+    }
+
     fun clearStreamFailure(playlistId: String, channelId: String) {
         write {
             writableDatabase.delete(
@@ -329,6 +360,157 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             writableDatabase.delete("meta_miss", "cache_key=?", arrayOf(cacheKey))
         }
     }
+
+    private fun ensureGuideMissTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS guide_miss (
+                playlist_id TEXT NOT NULL,
+                channel_id TEXT NOT NULL,
+                until_ms INTEGER NOT NULL,
+                PRIMARY KEY (playlist_id, channel_id)
+            )
+            """.trimIndent()
+        )
+    }
+
+    private fun ensureFreshMissTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS fresh_miss (
+                playlist_id TEXT NOT NULL,
+                item_key TEXT NOT NULL,
+                until_ms INTEGER NOT NULL,
+                PRIMARY KEY (playlist_id, item_key)
+            )
+            """.trimIndent()
+        )
+    }
+
+    fun guideMisses(playlistId: String, now: Long): Map<String, Long> {
+        if (playlistId.isBlank()) return emptyMap()
+        return read {
+            val db = readableDatabase
+            val out = HashMap<String, Long>()
+            db.rawQuery(
+                "SELECT channel_id, until_ms FROM guide_miss WHERE playlist_id=? AND until_ms>?",
+                arrayOf(playlistId, now.toString())
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0) ?: continue
+                    if (id.isNotBlank()) out[id] = cursor.getLong(1)
+                }
+            }
+            out
+        }
+    }
+
+    fun saveGuideMisses(playlistId: String, ids: Collection<String>, untilMs: Long) {
+        if (playlistId.isBlank() || ids.isEmpty()) return
+        write {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for (id in ids) {
+                    if (id.isBlank()) continue
+                    val values = ContentValues().apply {
+                        put("playlist_id", playlistId)
+                        put("channel_id", id)
+                        put("until_ms", untilMs)
+                    }
+                    db.insertWithOnConflict("guide_miss", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+    }
+
+    fun clearGuideMisses(playlistId: String, ids: Collection<String>) {
+        if (playlistId.isBlank() || ids.isEmpty()) return
+        write {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for (id in ids) {
+                    if (id.isBlank()) continue
+                    db.delete("guide_miss", "playlist_id=? AND channel_id=?", arrayOf(playlistId, id))
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+    }
+
+    fun freshMisses(playlistId: String, now: Long): HashSet<String> {
+        if (playlistId.isBlank()) return HashSet()
+        return read {
+            val db = readableDatabase
+            val out = HashSet<String>()
+            db.rawQuery(
+                "SELECT item_key FROM fresh_miss WHERE playlist_id=? AND until_ms>?",
+                arrayOf(playlistId, now.toString())
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val key = cursor.getString(0) ?: continue
+                    if (key.isNotBlank()) out.add(key)
+                }
+            }
+            out
+        }
+    }
+
+    fun saveFreshMisses(playlistId: String, keys: Collection<String>, untilMs: Long) {
+        if (playlistId.isBlank() || keys.isEmpty()) return
+        write {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for (key in keys) {
+                    if (key.isBlank()) continue
+                    val values = ContentValues().apply {
+                        put("playlist_id", playlistId)
+                        put("item_key", key)
+                        put("until_ms", untilMs)
+                    }
+                    db.insertWithOnConflict("fresh_miss", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+    }
+
+    fun clearFreshMisses(playlistId: String, keys: Collection<String>) {
+        if (playlistId.isBlank() || keys.isEmpty()) return
+        write {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for (key in keys) {
+                    if (key.isBlank()) continue
+                    db.delete("fresh_miss", "playlist_id=? AND item_key=?", arrayOf(playlistId, key))
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+    }
+
+    fun clearFreshMissesForPlaylist(playlistId: String) {
+        if (playlistId.isBlank()) return
+        write {
+            writableDatabase.delete("fresh_miss", "playlist_id=?", arrayOf(playlistId))
+        }
+    }
+
+    fun freshPrefixKey(bucket: String, prefix: String): String = "p\u0000$bucket\u0000$prefix"
+
+    fun freshIdKey(bucket: String, id: String): String = "i\u0000$bucket\u0000$id"
 
     private fun applyPragma(db: SQLiteDatabase, sql: String) {
         db.rawQuery(sql, null).use { it.moveToFirst() }
@@ -2628,17 +2810,25 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         val rows = ArrayList<CatalogTitle>()
         val buckets = arrayOf(VOD, SERIES)
         val capped = if (prefixes.size > 96) prefixes.take(96) else prefixes
+        val now = System.currentTimeMillis()
+        val knownMisses = freshMisses(playlistId, now)
+        val newMisses = ArrayList<String>()
+        val foundKeys = ArrayList<String>()
         try {
             val db = readableDatabase
             for (prefix in capped) {
                 if (prefix.isBlank()) continue
                 val end = prefixEnd(prefix)
                 for (bucket in buckets) {
+                    val missKey = freshPrefixKey(bucket, prefix)
+                    if (missKey in knownMisses) continue
+                    var hit = false
                     db.rawQuery(sql, arrayOf(playlistId, bucket, prefix, end)).use { cursor ->
                         while (cursor.moveToNext()) {
                             val name = cursor.getString(2) ?: continue
                             val id = cursor.getString(0) ?: continue
                             val rowBucket = cursor.getString(1) ?: continue
+                            hit = true
                             if (!seen.add("$rowBucket\u0000$id")) continue
                             val groupTitle = cursor.getString(4).orEmpty()
                             val catName = cursor.getString(5).orEmpty()
@@ -2648,14 +2838,21 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                                 else -> catName
                             }
                             rows.add(CatalogTitle(id, rowBucket, name, cursor.getString(3), group))
-                            if (rows.size >= 400) return rows
+                            if (rows.size >= 400) {
+                                if (newMisses.isNotEmpty()) saveFreshMisses(playlistId, newMisses, now + FRESH_MISS_TTL_MS)
+                                if (foundKeys.isNotEmpty()) clearFreshMisses(playlistId, foundKeys)
+                                return rows
+                            }
                         }
                     }
+                    if (hit) foundKeys.add(missKey) else newMisses.add(missKey)
                 }
             }
         } catch (_: OutOfMemoryError) {
             releaseSearchExport()
         }
+        if (newMisses.isNotEmpty()) saveFreshMisses(playlistId, newMisses, now + FRESH_MISS_TTL_MS)
+        if (foundKeys.isNotEmpty()) clearFreshMisses(playlistId, foundKeys)
         return rows
     }
 
@@ -4290,6 +4487,9 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         val cutoff = System.currentTimeMillis() - EPG_KEEP_MS
         val db = writableDatabase
         db.delete("epg_cache", "fetched_at < ?", arrayOf(cutoff.toString()))
+        val now = System.currentTimeMillis()
+        db.delete("guide_miss", "until_ms<=?", arrayOf(now.toString()))
+        db.delete("fresh_miss", "until_ms<=?", arrayOf(now.toString()))
 
         runCatching { db.execSQL("PRAGMA incremental_vacuum(200)") }.let { }
         runCatching { db.execSQL("PRAGMA wal_checkpoint(PASSIVE)") }.let { }
@@ -4618,6 +4818,8 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     companion object {
         private const val LIVE_GUIDE_CAP = 25_000
         const val META_MISS_TTL_MS = 7L * 24L * 60L * 60L * 1000L
+        const val FRESH_MISS_TTL_MS = 20L * 60L * 60L * 1000L
+        const val GUIDE_MISS_KEEP_MS = 30L * 60L * 1000L
         const val LIVE = "live"
         const val EPG_KEEP_MS = 36L * 3_600_000L
         private const val GUIDE_STAMP_FILE = "guide-xmltv.stamp"

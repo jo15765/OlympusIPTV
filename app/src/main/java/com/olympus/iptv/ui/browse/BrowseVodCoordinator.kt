@@ -1902,6 +1902,10 @@ internal fun BrowseActivity.showChannels() {
             showChannelWait(if (sectionNow == GuideSection.SHOWS) showStatus() else movieStatus())
             return
         }
+        if (categoryId == PlaylistLoader.FRESH_ID) {
+            showFreshPreview()
+            return
+        }
         if (categoryId == PlaylistLoader.FOR_YOU_ID) {
             binding.libraryStatus.visibility = View.GONE
             channelJob = lifecycleScope.launch {
@@ -2004,6 +2008,71 @@ internal fun BrowseActivity.fillCachedEpg(channels: List<Channel>, categoryId: S
         }
     }
 
+internal fun BrowseActivity.showFreshPreview() {
+        val saved = playlist ?: return
+        val sectionNow = section
+        val query = channelQuery
+        val app = application as OlympusIptvApp
+        app.warmFresh(saved.id)
+        binding.libraryStatus.visibility = View.GONE
+        if (visibleChannels.isEmpty()) showChannelSkeleton(true)
+        channelJob?.cancel()
+        channelJob = lifecycleScope.launch {
+            val bucket = when (sectionNow) {
+                GuideSection.SHOWS -> CatalogDb.SERIES
+                GuideSection.MOVIES -> CatalogDb.VOD
+                else -> ""
+            }
+            val started = SystemClock.elapsedRealtime()
+            while (isActive && SystemClock.elapsedRealtime() - started < 20_000L) {
+                val cards = withContext(Dispatchers.IO) { app.freshCards(saved.id) }
+                if (!stillShowing(query, sectionNow, PlaylistLoader.FRESH_ID)) return@launch
+                if (!cards.isNullOrEmpty()) {
+                    val channels = withContext(Dispatchers.IO) { freshChannels(saved.id, cards, bucket) }
+                    if (!stillShowing(query, sectionNow, PlaylistLoader.FRESH_ID)) return@launch
+                    showChannelSkeleton(false)
+                    if (channels.isNotEmpty()) publishChannels(channels, scrollTop = true)
+                    else showChannelWait(getString(R.string.fresh_none_this_week))
+                    return@launch
+                }
+                if (app.freshJob?.isActive != true) break
+                delay(250)
+            }
+            if (!stillShowing(query, sectionNow, PlaylistLoader.FRESH_ID)) return@launch
+            val cards = withContext(Dispatchers.IO) { app.freshCards(saved.id).orEmpty() }
+            val channels = withContext(Dispatchers.IO) { freshChannels(saved.id, cards, bucket) }
+            if (!stillShowing(query, sectionNow, PlaylistLoader.FRESH_ID)) return@launch
+            showChannelSkeleton(false)
+            if (channels.isNotEmpty()) publishChannels(channels, scrollTop = true)
+            else if (cards.isNotEmpty()) showChannelWait(getString(R.string.fresh_none_this_week))
+            else showChannelWait(getString(R.string.fresh_loading))
+        }
+    }
+
+internal fun BrowseActivity.freshChannels(
+        playlistId: String,
+        cards: List<CatalogDb.FreshTitle>,
+        bucket: String
+    ): List<Channel> {
+        if (cards.isEmpty()) return emptyList()
+        val app = application as OlympusIptvApp
+        val vodIds = ArrayList<String>()
+        val seriesIds = ArrayList<String>()
+        for (card in cards) {
+            if (bucket.isNotEmpty() && card.bucket != bucket) continue
+            if (card.bucket == CatalogDb.SERIES) seriesIds.add(card.id) else vodIds.add(card.id)
+        }
+        val vod = app.catalogDb.readChannelsByIds(playlistId, CatalogDb.VOD, vodIds).associateBy { it.id }
+        val series = app.catalogDb.readChannelsByIds(playlistId, CatalogDb.SERIES, seriesIds).associateBy { it.id }
+        val out = ArrayList<Channel>(cards.size)
+        for (card in cards) {
+            if (bucket.isNotEmpty() && card.bucket != bucket) continue
+            val row = if (card.bucket == CatalogDb.SERIES) series[card.id] else vod[card.id]
+            if (row != null) out.add(row)
+        }
+        return out
+    }
+
 internal fun BrowseActivity.showChannelWait(text: String) {
         pageCursor = null
         pageExhausted = false
@@ -2035,11 +2104,16 @@ internal fun BrowseActivity.publishChannels(channels: List<Channel>, scrollTop: 
         if (section == GuideSection.TV && channels.isNotEmpty()) {
             loadGuidePrograms(channels.filter { it.kind == ContentKind.LIVE })
         }
+        val publishNs = System.nanoTime()
         channelAdapter.submit(
             channels,
             groupLabel(selectedCategoryId),
             sequentialNumbers = selectedCategoryId == PlaylistLoader.FAVORITES_ID
         )
+        if (com.olympus.iptv.BuildConfig.DEBUG && channels.size >= 20) {
+            val ms = (System.nanoTime() - publishNs) / 1_000_000L
+            com.olympus.iptv.AppLog.info("Catalog", "Published ${section.name} ${channels.size} rows in ${ms}ms")
+        }
         if (scrollTop) scrollGuideTogether(0)
         finishChannelPane(channels)
         syncProgramGuide()
@@ -2111,6 +2185,7 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
         ) {
             pageExhausted = true
             pageLoading = false
+            binding.libraryStatus.visibility = View.GONE
             return
         }
         if (reset) {
@@ -2258,7 +2333,10 @@ internal fun BrowseActivity.loadGroupPage(reset: Boolean) {
                 }
                 finishChannelPane(named)
                 markChannelsReady()
-                binding.channelList.post { maybePrefetchGroupPage(binding.channelList) }
+                binding.channelList.post {
+                    maybePrefetchGroupPage(binding.channelList)
+                    scheduleEpisodePrefetch()
+                }
             } else if (named.isNotEmpty()) {
                 if (visibleChannels.isEmpty()) {
                     visibleChannels.addAll(named)
@@ -2454,6 +2532,10 @@ internal fun BrowseActivity.selectCategory(category: Category, immediate: Boolea
         if (category.id == PlaylistLoader.FRESH_ID) {
             categoryLoad?.let { focusHandler.removeCallbacks(it) }
             categoryLoad = null
+            categoryAdapter.setSelected(category.id)
+            selectedCategoryId = category.id
+            selectedCategoryName = category.name
+            showChannels()
             if (immediate) openFresh(section)
             return
         }
@@ -2539,13 +2621,12 @@ internal fun BrowseActivity.prefetchEpisodeLists(seriesIds: List<String>) {
         episodePrefetchJob?.cancel()
         episodePrefetchIds = seriesIds
         episodePrefetchJob = lifecycleScope.launch {
-            delay(220)
             if (!isActive || section != GuideSection.SHOWS || playlist?.id != saved.id) return@launch
             val pending = withContext(Dispatchers.IO) {
                 seriesIds.filter { !EpisodeCache.contains(filesDir, saved.id, it) }
             }
             if (pending.isEmpty() || !isActive) return@launch
-            pending.chunked(6).forEach { batch ->
+            pending.chunked(8).forEach { batch ->
                 if (!isActive || section != GuideSection.SHOWS || playlist?.id != saved.id) return@launch
                 coroutineScope {
                     batch.map { seriesId ->

@@ -2470,6 +2470,46 @@ internal fun BrowseActivity.armEpgRefresh(): Int {
         return token
     }
 
+internal fun BrowseActivity.showGuideListings(
+        playlistId: String,
+        rows: List<Pair<Channel, List<com.olympus.iptv.data.EpgProgram>>>
+    ) {
+        if (rows.isEmpty() || isDestroyed) return
+        val local = com.olympus.iptv.playlist.ShowGuide.dressLocal(playlistId, rows)
+        val painted = ArrayList<String>(local.size)
+        for ((channel, display) in local) {
+            rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(display))
+            programAdapter.put(channel.id, display)
+            guideEpgBusy.remove(channel.id)
+            painted.add(channel.id)
+        }
+        if (painted.isNotEmpty()) programAdapter.redrawChannels(painted)
+        lifecycleScope.launch(Dispatchers.IO) {
+            val startedNs = System.nanoTime()
+            val dressed = com.olympus.iptv.playlist.ShowGuide.decorate(
+                (application as OlympusIptvApp).catalogDb,
+                playlistId,
+                rows
+            )
+            if (com.olympus.iptv.BuildConfig.DEBUG) {
+                val ms = (System.nanoTime() - startedNs) / 1_000_000L
+                com.olympus.iptv.AppLog.info("Guide", "Episode names ${ms}ms rows=${rows.size}")
+            }
+            if (!isActive || isDestroyed) return@launch
+            withContext(Dispatchers.Main) {
+                if (isDestroyed) return@withContext
+                val changed = ArrayList<String>()
+                for ((channel, display) in dressed) {
+                    if (programAdapter.programsFor(channel.id) == display) continue
+                    rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(display))
+                    programAdapter.put(channel.id, display)
+                    changed.add(channel.id)
+                }
+                if (changed.isNotEmpty()) programAdapter.redrawChannels(changed)
+            }
+        }
+    }
+
 internal fun BrowseActivity.finishEpgRefresh(token: Int) {
         if (token != epgStatusToken) return
         epgStatusToken += 1
@@ -2500,10 +2540,14 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
             return
         }
         val fromMemory = ArrayList<Channel>()
+        val rememberedRows = ArrayList<Pair<Channel, List<com.olympus.iptv.data.EpgProgram>>>()
         for (channel in missing) {
             val remembered = epgRepo.rememberedUpcoming(saved, channel) ?: continue
-            rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(remembered))
-            programAdapter.put(channel.id, remembered)
+            rememberedRows.add(channel to remembered)
+        }
+        for ((channel, programs) in com.olympus.iptv.playlist.ShowGuide.dressLocal(saved.id, rememberedRows)) {
+            rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(programs))
+            programAdapter.put(channel.id, programs)
             guideEpgBusy.remove(channel.id)
             fromMemory.add(channel)
         }
@@ -2515,6 +2559,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
         }
         val focusId = focusedGuideChannel(unresolved)?.id
         guideJob = lifecycleScope.launch {
+            val startedNs = System.nanoTime()
             val refreshToken = armEpgRefresh()
             epgRepo.beginUserGuide()
             try {
@@ -2550,33 +2595,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                     ready.add(channel to upcoming)
                 }
                 com.olympus.iptv.AppLog.info("Guide", "Guide on device ${ready.size}/${unresolved.size}")
-                if (ready.isNotEmpty()) {
-                    for ((channel, upcoming) in ready) {
-                        rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(upcoming))
-                        programAdapter.put(channel.id, upcoming)
-                        guideEpgBusy.remove(channel.id)
-                    }
-                    programAdapter.redrawChannels(ready.map { it.first.id })
-                    launch(Dispatchers.IO) {
-                        val dressed = com.olympus.iptv.playlist.ShowGuide.decorate(
-                            (application as OlympusIptvApp).catalogDb,
-                            saved.id,
-                            ready
-                        )
-                        if (!isActive || isDestroyed) return@launch
-                        withContext(Dispatchers.Main) {
-                            if (isDestroyed) return@withContext
-                            val changed = ArrayList<String>()
-                            for ((channel, display) in dressed) {
-                                if (programAdapter.programsFor(channel.id) == display) continue
-                                rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(display))
-                                programAdapter.put(channel.id, display)
-                                changed.add(channel.id)
-                            }
-                            if (changed.isNotEmpty()) programAdapter.redrawChannels(changed)
-                        }
-                    }
-                }
+                if (ready.isNotEmpty()) showGuideListings(saved.id, ready)
                 if (still.isNotEmpty() && !isDestroyed) {
                     val missed = ArrayList<Channel>()
                     for (batch in still.chunked(40)) {
@@ -2591,21 +2610,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                             if (programs.isEmpty()) missed.add(channel) else cloudRows.add(channel to programs)
                         }
                         if (cloudRows.isEmpty()) continue
-                        val paintedLists = withContext(Dispatchers.IO) {
-                            com.olympus.iptv.playlist.ShowGuide.decorate(
-                                (application as OlympusIptvApp).catalogDb,
-                                saved.id,
-                                cloudRows
-                            )
-                        }
-                        val painted = ArrayList<String>(paintedLists.size)
-                        for ((channel, display) in paintedLists) {
-                            rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(display))
-                            programAdapter.put(channel.id, display)
-                            guideEpgBusy.remove(channel.id)
-                            painted.add(channel.id)
-                        }
-                        programAdapter.redrawChannels(painted)
+                        showGuideListings(saved.id, cloudRows)
                     }
                     if (missed.isNotEmpty()) {
                         val ordered = ArrayList<Channel>(missed.size)
@@ -2631,21 +2636,7 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                                     }
                                 }
                             }
-                            val paintedLists = withContext(Dispatchers.IO) {
-                                com.olympus.iptv.playlist.ShowGuide.decorate(
-                                    (application as OlympusIptvApp).catalogDb,
-                                    saved.id,
-                                    found
-                                )
-                            }
-                            val painted = ArrayList<String>(paintedLists.size)
-                            for ((channel, display) in paintedLists) {
-                                rememberEpg(channel.id, com.olympus.iptv.playlist.EpgUtils.nowNext(display))
-                                programAdapter.put(channel.id, display)
-                                guideEpgBusy.remove(channel.id)
-                                painted.add(channel.id)
-                            }
-                            programAdapter.redrawChannels(painted)
+                            showGuideListings(saved.id, found)
                         }
                     }
                 }
@@ -2660,6 +2651,10 @@ internal fun BrowseActivity.loadGuidePrograms(channels: List<Channel>) {
                 unresolved.forEach { guideEpgBusy.remove(it.id) }
                 epgRepo.endUserGuide()
                 finishEpgRefresh(refreshToken)
+                if (com.olympus.iptv.BuildConfig.DEBUG) {
+                    val ms = (System.nanoTime() - startedNs) / 1_000_000L
+                    com.olympus.iptv.AppLog.info("Guide", "Guide screen ${ms}ms rows=${unresolved.size}")
+                }
             }
             if (isDestroyed) return@launch
             binding.programList.post {
@@ -2673,21 +2668,12 @@ internal suspend fun BrowseActivity.fetchGuidePrograms(saved: SavedPlaylist, cha
         if (channels.isEmpty()) return
         channels.chunked(24).forEach { batch ->
             val pulled = epgRepo.pullUpcoming(saved, batch)
-            val displays = withContext(Dispatchers.IO) {
-                com.olympus.iptv.playlist.ShowGuide.decorate(
-                    (application as OlympusIptvApp).catalogDb,
-                    saved.id,
-                    batch.map { channel -> channel to pulled[channel.id].orEmpty() }
-                )
-            }.associate { it.first.id to it.second }
+            val rows = batch.map { channel -> channel to pulled[channel.id].orEmpty() }
+            showGuideListings(saved.id, rows)
             batch.forEach { channel ->
                 val id = channel.id
-                val list = displays[id] ?: pulled[id].orEmpty()
-                val nowNext = com.olympus.iptv.playlist.EpgUtils.nowNext(list)
-                rememberEpg(id, nowNext)
                 val slot = currentFocus?.tag as? ProgramGuideAdapter.Slot
                 val keep = slot != null && visibleChannels.getOrNull(slot.row)?.id == id
-                programAdapter.put(id, list)
                 if (landOnOpened && visibleChannels.getOrNull(0)?.id == id) {
                     openFocusTries = 0
                     scheduleGuideFocusRestore { focusCurrentProgram(0) }

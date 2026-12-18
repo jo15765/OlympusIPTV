@@ -338,7 +338,7 @@ class FreshFragment : Fragment() {
                             showCards(latest)
                             break
                         }
-                        delay(400)
+                        delay(200)
                     }
                     if (job.isActive) job.join()
                     if (!viewActive()) return@launch

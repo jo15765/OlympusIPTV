@@ -221,17 +221,6 @@ class MediaDetailActivity : AppCompatActivity() {
             }
             if (isDestroyed) return@launch
             paintFavoriteIcon()
-            val providerPlot = plotDeferred.await()
-            if (!isDestroyed && providerPlot.isNotBlank()) {
-                binding.heroOverview.text = providerPlot
-            }
-            val meta = metaDeferred.await()
-            if (isDestroyed) return@launch
-            detail = meta
-            if (meta != null) paintHeroMeta(meta, providerPlot)
-            else if (providerPlot.isBlank()) {
-                binding.heroOverview.text = "No synopsis came back for this title."
-            }
             if (episodesDeferred != null) {
                 val eps = episodesDeferred.await()
                 if (isDestroyed) return@launch
@@ -243,8 +232,22 @@ class MediaDetailActivity : AppCompatActivity() {
                         0 in seasons -> 0
                         else -> seasons.first()
                     }
-                    bindSeason(selectedSeason, remote = (meta?.tmdbId ?: 0) > 0)
+                    bindSeason(selectedSeason, remote = false)
                 }
+            }
+            val providerPlot = plotDeferred.await()
+            if (!isDestroyed && providerPlot.isNotBlank()) {
+                binding.heroOverview.text = providerPlot
+            }
+            val meta = metaDeferred.await()
+            if (isDestroyed) return@launch
+            detail = meta
+            if (meta != null) paintHeroMeta(meta, providerPlot)
+            else if (providerPlot.isBlank() && binding.heroOverview.text.isNullOrBlank()) {
+                binding.heroOverview.text = "No synopsis came back for this title."
+            }
+            if (episodesDeferred != null && seasons.isNotEmpty() && (meta?.tmdbId ?: 0) > 0) {
+                bindSeason(selectedSeason, remote = true)
             }
         }
     }

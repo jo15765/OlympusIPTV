@@ -91,6 +91,38 @@ object EpisodeCache {
         runCatching { File(dir, key).writeText(gson.toJson(rows)) }.let { }
     }
 
+    fun rewritePassword(filesDir: File, playlistId: String, username: String, password: String) {
+        if (playlistId.isBlank() || username.isBlank() || password.isBlank()) return
+        val dir = folder(filesDir)
+        val files = dir.listFiles() ?: return
+        val prefix = "${safe(playlistId)}_"
+        for (file in files) {
+            if (!file.name.startsWith(prefix) || !file.name.endsWith(".json")) continue
+            val rows = runCatching { gson.fromJson<List<EpisodeRow>>(file.readText(), listType) }.getOrNull() ?: continue
+            var changed = false
+            val next = rows.map { row ->
+                val url = swapPassword(row.streamUrl, username, password)
+                if (url == row.streamUrl) row else {
+                    changed = true
+                    row.copy(streamUrl = url)
+                }
+            }
+            if (!changed) continue
+            lock.withLock { memory.remove(file.name) }
+            runCatching { file.writeText(gson.toJson(next)) }.let { }
+        }
+    }
+
+    private fun safe(value: String): String {
+        val cleaned = buildString(value.length.coerceAtMost(48)) {
+            for (ch in value) {
+                if (length >= 48) break
+                append(if (ch.isLetterOrDigit() || ch == '.' || ch == '_' || ch == '-') ch else '_')
+            }
+        }
+        return cleaned.ifBlank { "x" }
+    }
+
     fun clear(filesDir: File) {
         lock.withLock { memory.clear() }
         runCatching { folder(filesDir).deleteRecursively() }.let { }
@@ -98,16 +130,16 @@ object EpisodeCache {
 
     private fun folder(filesDir: File) = File(filesDir, "episode-cache")
 
-    private fun fileName(playlistId: String, seriesId: String): String {
-        fun safe(value: String): String {
-            val cleaned = buildString(value.length.coerceAtMost(48)) {
-                for (ch in value) {
-                    if (length >= 48) break
-                    append(if (ch.isLetterOrDigit() || ch == '.' || ch == '_' || ch == '-') ch else '_')
-                }
-            }
-            return cleaned.ifBlank { "x" }
-        }
-        return "${safe(playlistId)}_${safe(seriesId)}.json"
+    private fun fileName(playlistId: String, seriesId: String): String =
+        "${safe(playlistId)}_${safe(seriesId)}.json"
+
+    private fun swapPassword(url: String, username: String, password: String): String {
+        val marker = "/$username/"
+        val at = url.indexOf(marker)
+        if (at < 0) return url
+        val start = at + marker.length
+        val end = url.indexOf('/', start)
+        if (end < 0) return url
+        return url.substring(0, start) + password + url.substring(end)
     }
 }

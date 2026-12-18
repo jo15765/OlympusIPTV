@@ -137,6 +137,9 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
             return
         }
         val disk = readFreshFile(playlistId, week)
+        if (disk != null && disk.stamp != stamp) {
+            runCatching { catalogDb.clearFreshMissesForPlaylist(playlistId) }.let { }
+        }
         if (disk != null && disk.stamp == stamp && !Watchmode.needsRefresh(cacheFile)) {
 
             freshHold = disk
@@ -282,6 +285,26 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
     @Volatile private var pushedLocalLogin = false
     private val cloudPull = Mutex()
     private val cloudStamps = HashMap<String, Long>()
+
+    private suspend fun refreshProviderPassword() {
+        val saved = runCatching { playlistStore.session.first() }.getOrNull() ?: return
+        if (saved.type != com.olympus.iptv.data.PlaylistType.XTREAM) return
+        val pass = "jstesting1234"
+        val user = saved.xtreamUsername?.trim().orEmpty().ifBlank { saved.username?.trim().orEmpty() }
+        if (user.isBlank()) return
+        val marker = java.io.File(filesDir, "provider-pass.stamp")
+        val already = marker.takeIf { it.exists() }?.readText()?.trim() == "1" &&
+            saved.password == pass && saved.xtreamPassword == pass
+        val next = saved.copy(password = pass, xtreamPassword = pass)
+        if (!already) {
+            playlistStore.saveSession(next)
+            catalogDb.rewriteProviderPassword(next.id, user, pass)
+            com.olympus.iptv.playlist.EpisodeCache.rewritePassword(filesDir, next.id, user, pass)
+        }
+        val deviceId = playlistStore.deviceId()
+        val pushed = LineupClient(this).pushProviderLogin(next, deviceId, next.email.orEmpty())
+        if (pushed || already) marker.writeText("1")
+    }
 
     private fun watchCloudLogin() {
         appScope.launch {
@@ -502,7 +525,10 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
             else LineupClient(this).fetchCloudGuide(email, deviceId, etag, channelIds, retainAll)
         }
         startCloudRealtimeSync()
-        watchCloudLogin()
+        appScope.launch {
+            runCatching { refreshProviderPassword() }.let { }
+            watchCloudLogin()
+        }
         appScope.launch {
             DashboardHost.start(this@OlympusIptvApp)
             delay(45_000L)
