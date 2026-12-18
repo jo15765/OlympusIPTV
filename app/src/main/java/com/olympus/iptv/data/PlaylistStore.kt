@@ -67,6 +67,7 @@ class PlaylistStore(private val context: Context) {
     private val watchKey = stringPreferencesKey("watch_json")
     private val queueKey = stringPreferencesKey("queue_json")
     private val playlistOrderKey = stringPreferencesKey("playlist_order_json")
+    private val playerEngineKey = stringPreferencesKey("player_engine")
     private val videoDecoderKey = stringPreferencesKey("video_decoder")
     private val tmdbItemsLimitKey = intPreferencesKey("tmdb_items_limit")
     private val scrobblerProviderKey = stringPreferencesKey("scrobbler_provider")
@@ -734,6 +735,7 @@ class PlaylistStore(private val context: Context) {
             prefs.remove(watchKey)
             prefs.remove(queueKey)
             prefs.remove(playlistOrderKey)
+            prefs.remove(playerEngineKey)
             prefs.remove(videoDecoderKey)
             prefs.remove(tmdbItemsLimitKey)
             prefs.remove(scrobblerProviderKey)
@@ -797,6 +799,24 @@ class PlaylistStore(private val context: Context) {
         return runCatching {
             gson.fromJson<List<String>>(raw, stringListType)
         }.getOrNull()?.toMutableList() ?: mutableListOf()
+    }
+
+    @Volatile
+    private var playerEngineCache: String? = null
+
+    fun playerEngineCached(): String? = playerEngineCache
+
+    suspend fun playerEngine(): String {
+        playerEngineCache?.let { return it }
+        val value = PlayerEngine.normalize(currentPrefs()[playerEngineKey])
+        playerEngineCache = value
+        return value
+    }
+
+    suspend fun savePlayerEngine(type: String) {
+        val chosen = PlayerEngine.normalize(type)
+        editPrefs { prefs -> prefs[playerEngineKey] = chosen }
+        playerEngineCache = chosen
     }
 
     @Volatile

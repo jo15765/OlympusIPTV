@@ -56,6 +56,7 @@ import com.olympus.iptv.data.ContentKind
 import com.olympus.iptv.data.EpgNowNext
 import com.olympus.iptv.data.LineupConfig
 import com.olympus.iptv.data.PlayerDecoder
+import com.olympus.iptv.data.PlayerEngine
 import com.olympus.iptv.data.PlaylistStore
 import com.olympus.iptv.data.SavedPlaylist
 import com.olympus.iptv.data.WatchEntry
@@ -201,6 +202,8 @@ class PlayerActivity : AppCompatActivity() {
     private var lastBackAt = 0L
     internal var upNextToken = 0
     internal var skipIntroSeries = emptySet<String>()
+    private var vlcSession: VlcLiveSession? = null
+    private var vlcLive = false
     private var videoDecoder = PlayerDecoder.HARDWARE
     private var playersDecoder = PlayerDecoder.HARDWARE
     private var decoderDirty = false
@@ -902,9 +905,33 @@ class PlayerActivity : AppCompatActivity() {
         playJob = lifecycleScope.launch {
             try {
             val savedId = playlistId
+            val engine = withContext(Dispatchers.IO) {
+                (application as OlympusIptvApp).playlistStore.playerEngine()
+            }
+            val useVlc = !isVod && !musicPlayback && PlayerEngine.isVlc(engine)
             val fastLive = !isVod && seed.streamUrl.isNotBlank()
             var earlyExo: ExoPlayer? = null
-            if (fastLive) {
+            if (fastLive && useVlc) {
+                takeGuideWarm(seed.id)?.let { warm ->
+                    warm.playWhenReady = false
+                    warm.stop()
+                    warm.release()
+                }
+                takeSpare(seed.id)?.let { spare ->
+                    spare.playWhenReady = false
+                    spare.stop()
+                    spare.release()
+                }
+                player?.playWhenReady = false
+                player?.stop()
+                player?.clearMediaItems()
+                showVlcSurface()
+                current = seed
+                applyChannelDelay(seed)
+                StreamSessions.set(seed.id, seed.name, "Playing")
+                showConnectingBadge(true)
+            } else if (fastLive) {
+                hideVlcSurface()
                 val warmed = takeGuideWarm(seed.id) ?: takeSpare(seed.id)
                 current = seed
                 applyChannelDelay(seed)
@@ -1004,7 +1031,10 @@ class PlayerActivity : AppCompatActivity() {
             if (channel.kind != ContentKind.LIVE || !channel.seriesId.isNullOrBlank()) {
                 enrichTmdb(channel, alias)
             }
-            if (earlyExo == null) {
+            if (useVlc) {
+                startVlc(channel)
+            } else if (earlyExo == null) {
+                hideVlcSurface()
                 val resumeAt = startAt ?: resumePosition(channel)
                 val playAt = if (
                     startAt == null &&
@@ -1053,7 +1083,7 @@ class PlayerActivity : AppCompatActivity() {
             val family = com.olympus.iptv.playlist.ChannelFailover.stem(channel.name).ifBlank { channel.id }
             stallFamily = family
             if (failover) stallTried.add(channel.id)
-            if (channel.kind == ContentKind.LIVE && channel.seriesId.isNullOrBlank()) armStallWatch()
+            if (!useVlc && channel.kind == ContentKind.LIVE && channel.seriesId.isNullOrBlank()) armStallWatch()
             binding.channelName.text = lineupName(loaded, seed)
             preloadAround(channel.id)
             } finally {
@@ -1088,6 +1118,48 @@ class PlayerActivity : AppCompatActivity() {
         program ?: return null
         val shown = program.guideTitle.ifBlank { com.olympus.iptv.playlist.ShowGuide.episodeLine(program) }
         return "${program.timeRangeLabel()}  ${aliasProgram(shown, raw, alias)}"
+    }
+
+    private fun showVlcSurface() {
+        vlcLive = true
+        binding.playerSplit.visibility = View.GONE
+        binding.vlcSurface.visibility = View.VISIBLE
+        binding.vlcSurface.keepScreenOn = true
+    }
+
+    private fun hideVlcSurface() {
+        vlcLive = false
+        vlcSession?.stop()
+        binding.vlcSurface.visibility = View.GONE
+        binding.vlcSurface.keepScreenOn = false
+        binding.playerSplit.visibility = View.VISIBLE
+    }
+
+    private fun startVlc(channel: Channel) {
+        showVlcSurface()
+        player?.playWhenReady = false
+        player?.stop()
+        player?.clearMediaItems()
+        val headers = StreamHeaders.lookup(this, playlistId, channel)
+        val session = vlcSession ?: VlcLiveSession(
+            this,
+            binding.vlcSurface,
+            onPlaying = {
+                if (!isDestroyed && vlcLive) {
+                    playbackReady = true
+                    showConnectingBadge(false)
+                }
+            },
+            onError = {
+                if (!isDestroyed && vlcLive) {
+                    showPlaybackError(getString(R.string.playback_issue_provider))
+                }
+            }
+        ).also { vlcSession = it }
+        val playUrl = com.olympus.iptv.playlist.LiveStreamUrl.playable(channel)
+        session.play(playUrl, headers.userAgent, headers.referer)
+        StreamSessions.set(channel.id, channel.name, "Playing")
+        AppLog.info("Player", "Live player VLC")
     }
 
     internal fun mediaItem(channel: Channel, title: String = lineupName(channel, channel)): MediaItem {
@@ -1460,7 +1532,8 @@ class PlayerActivity : AppCompatActivity() {
     private fun showConnectingBadge(show: Boolean) {
         if (!::binding.isInitialized) return
         val active = player
-        val isHealthy = active != null && (active.isPlaying || active.playbackState == Player.STATE_READY)
+        val isHealthy = vlcSession?.isPlaying() == true ||
+            (active != null && (active.isPlaying || active.playbackState == Player.STATE_READY))
         if (!show || isHealthy) {
             binding.connectingBadge.visibility = View.GONE
             binding.connectingBadge.setText(R.string.playback_connecting)
@@ -3410,6 +3483,11 @@ class PlayerActivity : AppCompatActivity() {
             com.olympus.iptv.playlist.HttpClients.evictConnections()
         }
         if (now < acceptReconnectAt || (!force && now - lastReconnectAt < 1_500L)) return
+        if (vlcLive) {
+            lastReconnectAt = now
+            playCurrent()
+            return
+        }
         val exo = player ?: return
         if (!exo.playWhenReady || current == null || isDestroyed) return
 
@@ -3455,6 +3533,7 @@ class PlayerActivity : AppCompatActivity() {
             it.stop()
             it.clearMediaItems()
         }
+        vlcSession?.stop()
         StreamSessions.clear()
         streamsReleased = true
     }
@@ -3494,6 +3573,9 @@ class PlayerActivity : AppCompatActivity() {
         rawPace.stop()
         player?.release()
         player = null
+        vlcSession?.release()
+        vlcSession = null
+        vlcLive = false
         StreamSessions.clear()
         super.onDestroy()
     }

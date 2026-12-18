@@ -140,6 +140,24 @@
     }
     .pin-actions { display: flex; gap: 8px; margin-top: 14px; }
     .pin-actions button { flex: 1; }
+    .source-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .source-open {
+      width: 100%;
+      min-height: 92px;
+      border-radius: 14px;
+      border: 1px solid var(--stroke);
+      background: linear-gradient(180deg, #2a241c, #201c16);
+      color: var(--text);
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .source-open:hover, .source-open:focus-visible { border-color: var(--accent); }
+    .source-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; color: var(--muted); font-size: 13px; }
+    .source-meta[hidden] { display: none; }
+    .source-route { display: flex; gap: 8px; margin: 8px 0 4px; }
+    .source-route button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+    #sourceError { margin: 12px 0 0; min-height: 0; }
+    #sourceError:empty { display: none; }
     body:has(#login:not([hidden])) {
       background:
         radial-gradient(880px 460px at 0% 0%, rgba(226, 161, 90, 0.34), transparent 58%),
@@ -3802,80 +3820,73 @@
         <div class="panel-head">
           <div>
             <h2>Sources</h2>
-            <p class="panel-subhead">Sign in to Emby, Jellyfin, Jellyseerr, a music server, or Plex. The TV uses the same saved sign-ins.</p>
+            <p class="panel-subhead">Choose a service. Save checks the sign-in before it is stored on the TV.</p>
           </div>
         </div>
-        <p class="ok" id="sourceStatus"></p>
-        <div class="list" id="sourceServers" style="margin-bottom:14px"></div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px">
-          <article class="clean-card">
-            <h3>Emby server</h3>
-            <p class="hint">Address, username, and password for one Emby server.</p>
-            <label for="embyAddress">Address</label>
-            <input id="embyAddress" type="text" autocomplete="off" placeholder="https://emby.example.com" />
-            <label for="embyUser">Username</label>
-            <input id="embyUser" type="text" autocomplete="off" />
-            <label for="embyPass">Password</label>
-            <input id="embyPass" type="password" autocomplete="new-password" />
-            <div class="actions" style="margin-top:12px"><button id="saveEmby" class="primary" type="button">Save Emby</button></div>
-          </article>
-          <article class="clean-card">
-            <h3>Emby Connect</h3>
-            <p class="hint">Signs in every server on the Emby Connect account.</p>
-            <label for="embyConnectUser">Email</label>
-            <input id="embyConnectUser" type="text" autocomplete="off" />
-            <label for="embyConnectPass">Password</label>
-            <input id="embyConnectPass" type="password" autocomplete="new-password" />
-            <div class="actions" style="margin-top:12px"><button id="saveEmbyConnect" class="primary" type="button">Save Emby Connect</button></div>
-          </article>
-          <article class="clean-card">
-            <h3>Jellyfin</h3>
-            <p class="hint">Address, username, and password. The password is checked before it is saved.</p>
-            <label for="jellyAddress">Address</label>
-            <input id="jellyAddress" type="text" autocomplete="off" placeholder="https://jellyfin.example.com" />
-            <label for="jellyUser">Username</label>
-            <input id="jellyUser" type="text" autocomplete="off" />
-            <label for="jellyPass">Password</label>
-            <input id="jellyPass" type="password" autocomplete="new-password" />
-            <div class="actions" style="margin-top:12px"><button id="saveJellyfin" class="primary" type="button">Save Jellyfin</button></div>
-          </article>
-          <article class="clean-card">
-            <h3>Jellyseerr</h3>
-            <p class="hint">Search movies and TV shows, then send a request. Leave the key blank to keep the saved key.</p>
-            <label for="seerrAddress">Address</label>
-            <input id="seerrAddress" type="text" autocomplete="off" />
-            <label for="seerrKey">API key</label>
-            <input id="seerrKey" type="password" autocomplete="new-password" />
-            <div class="actions" style="margin-top:12px">
-              <button id="saveSeerr" class="primary" type="button">Save Jellyseerr</button>
-              <button id="removeSeerr" class="secondary" type="button">Remove</button>
+        <div class="source-grid" id="sourceGrid">
+          <div>
+            <button class="source-open" type="button" data-source-open="emby">Emby</button>
+            <div class="source-meta" data-source-meta="emby" hidden>
+              <span data-source-count="emby"></span>
+              <button class="secondary" type="button" data-source-edit="emby">Edit</button>
             </div>
-          </article>
-          <article class="clean-card">
-            <h3>Music server</h3>
-            <p class="hint">Navidrome or Subsonic. Leave the password blank to keep the saved password.</p>
-            <label for="musicAddress">Address</label>
-            <input id="musicAddress" type="text" autocomplete="off" />
-            <label for="musicUser">Username</label>
-            <input id="musicUser" type="text" autocomplete="off" />
-            <label for="musicPass">Password</label>
-            <input id="musicPass" type="password" autocomplete="new-password" />
-            <div class="actions" style="margin-top:12px">
-              <button id="saveMusic" class="primary" type="button">Save music server</button>
-              <button id="removeMusic" class="secondary" type="button">Remove</button>
+          </div>
+          <div>
+            <button class="source-open" type="button" data-source-open="jellyfin">Jellyfin</button>
+            <div class="source-meta" data-source-meta="jellyfin" hidden>
+              <span data-source-count="jellyfin"></span>
+              <button class="secondary" type="button" data-source-edit="jellyfin">Edit</button>
             </div>
-          </article>
-          <article class="clean-card">
-            <h3>Plex</h3>
-            <p class="hint" id="plexHint">Not linked.</p>
-            <p class="ok" id="plexCode"></p>
-            <div class="actions" style="margin-top:12px">
-              <button id="startPlex" class="primary" type="button">Link Plex</button>
-              <button id="removePlex" class="secondary" type="button">Remove</button>
+          </div>
+          <div>
+            <button class="source-open" type="button" data-source-open="jellyseerr">Jellyseerr</button>
+            <div class="source-meta" data-source-meta="jellyseerr" hidden>
+              <span data-source-count="jellyseerr"></span>
+              <button class="secondary" type="button" data-source-edit="jellyseerr">Edit</button>
             </div>
-          </article>
+          </div>
+          <div>
+            <button class="source-open" type="button" data-source-open="music">Music</button>
+            <div class="source-meta" data-source-meta="music" hidden>
+              <span data-source-count="music"></span>
+              <button class="secondary" type="button" data-source-edit="music">Edit</button>
+            </div>
+          </div>
+          <div>
+            <button class="source-open" type="button" data-source-open="plex">Plex</button>
+            <div class="source-meta" data-source-meta="plex" hidden>
+              <span data-source-count="plex"></span>
+              <button class="secondary" type="button" data-source-edit="plex">Edit</button>
+            </div>
+          </div>
         </div>
       </section>
+
+      <div class="pin-mask" id="sourceModal" hidden>
+        <form class="pin-card" id="sourceForm">
+          <h2 id="sourceModalTitle">Source</h2>
+          <p class="hint" id="sourceModalLead"></p>
+          <div class="source-route" id="sourceRoute" hidden>
+            <button class="secondary" type="button" data-emby-route="server" aria-pressed="true">Username and password</button>
+            <button class="secondary" type="button" data-emby-route="connect" aria-pressed="false">Emby Connect</button>
+          </div>
+          <div id="sourceFields"></div>
+          <p class="error" id="sourceError"></p>
+          <div class="pin-actions">
+            <button class="primary" id="sourceSave" type="submit">Save</button>
+            <button class="secondary" id="sourceCancel" type="button" hidden>Cancel</button>
+          </div>
+        </form>
+      </div>
+      <div class="pin-mask" id="sourceEditModal" hidden>
+        <div class="pin-card">
+          <h2 id="sourceEditTitle">Connection</h2>
+          <div id="sourceEditList"></div>
+          <div class="pin-actions">
+            <button class="secondary" id="sourceEditClose" type="button">Close</button>
+          </div>
+        </div>
+      </div>
 
       <section class="card panel" id="panelRecord" hidden>
         <div class="panel-head">
@@ -7896,60 +7907,166 @@
       paintVpn(body, false);
     });
     let plexPoll = null;
+    let sourceState = { servers: [], jellyseerr: {}, music: {}, plex: {} };
+    let sourceKind = "";
+    let embyRoute = "server";
+    function sourceCount(kind) {
+      const servers = sourceState.servers || [];
+      if (kind === "emby") return servers.filter((server) => server.kind === "emby" || !server.kind).length;
+      if (kind === "jellyfin") return servers.filter((server) => server.kind === "jellyfin" || !server.kind).length;
+      if (kind === "jellyseerr") return sourceState.jellyseerr && sourceState.jellyseerr.linked ? 1 : 0;
+      if (kind === "music") return sourceState.music && sourceState.music.linked ? 1 : 0;
+      if (kind === "plex") return sourceState.plex && sourceState.plex.linked ? 1 : 0;
+      return 0;
+    }
+    function connectionLabel(count) {
+      return count === 1 ? "1 Connection" : count + " Connections";
+    }
     function paintSources(body) {
-      const box = document.querySelector("#sourceServers");
-      const servers = body.servers || [];
+      sourceState = body || sourceState;
+      ["emby", "jellyfin", "jellyseerr", "music", "plex"].forEach((kind) => {
+        const count = sourceCount(kind);
+        const meta = document.querySelector("[data-source-meta='" + kind + "']");
+        const label = document.querySelector("[data-source-count='" + kind + "']");
+        meta.hidden = count < 1;
+        label.textContent = connectionLabel(count);
+      });
+    }
+    function sourceField(id, label, type) {
+      const wrap = document.createElement("div");
+      const name = document.createElement("label");
+      name.htmlFor = id;
+      name.textContent = label;
+      const input = document.createElement("input");
+      input.id = id;
+      input.type = type;
+      input.autocomplete = type === "password" ? "new-password" : "off";
+      wrap.append(name, input);
+      return wrap;
+    }
+    function fillSourceFields() {
+      const box = document.querySelector("#sourceFields");
       box.replaceChildren();
-      if (!servers.length) {
-        const empty = document.createElement("p");
-        empty.className = "hint";
-        empty.textContent = "No Emby or Jellyfin servers are linked.";
-        box.append(empty);
+      const route = document.querySelector("#sourceRoute");
+      route.hidden = sourceKind !== "emby";
+      const lead = document.querySelector("#sourceModalLead");
+      const title = document.querySelector("#sourceModalTitle");
+      if (sourceKind === "emby") {
+        title.textContent = "Emby";
+        lead.textContent = embyRoute === "connect"
+          ? "Sign in with the email and password for your Emby Connect account."
+          : "Enter the Emby server address, username, and password.";
+        if (embyRoute === "connect") {
+          box.append(sourceField("sourceUser", "Email", "text"), sourceField("sourceSecret", "Password", "password"));
+        } else {
+          box.append(sourceField("sourceAddress", "Address", "text"), sourceField("sourceUser", "Username", "text"), sourceField("sourceSecret", "Password", "password"));
+        }
+      } else if (sourceKind === "jellyfin") {
+        title.textContent = "Jellyfin";
+        lead.textContent = "Enter the server address, username, and password.";
+        box.append(sourceField("sourceAddress", "Address", "text"), sourceField("sourceUser", "Username", "text"), sourceField("sourceSecret", "Password", "password"));
+      } else if (sourceKind === "jellyseerr") {
+        title.textContent = "Jellyseerr";
+        lead.textContent = "Enter the server address and API key.";
+        box.append(sourceField("sourceAddress", "Address", "text"), sourceField("sourceSecret", "API key", "password"));
+      } else if (sourceKind === "music") {
+        title.textContent = "Music";
+        lead.textContent = "Enter the Navidrome or Subsonic address, username, and password.";
+        box.append(sourceField("sourceAddress", "Address", "text"), sourceField("sourceUser", "Username", "text"), sourceField("sourceSecret", "Password", "password"));
+      } else {
+        title.textContent = "Plex";
+        lead.textContent = "Save starts a Plex link code. Enter that code at plex.tv/link.";
       }
-      servers.forEach((server) => {
-        const row = document.createElement("div");
-        row.className = "row";
-        const label = document.createElement("div");
-        const kind = server.kind === "emby" ? "Emby" : server.kind === "jellyfin" ? "Jellyfin" : "Server";
-        label.textContent = kind + " · " + (server.name || server.username || "Server");
+    }
+    function closeSourceModal() {
+      if (plexPoll) clearInterval(plexPoll);
+      plexPoll = null;
+      document.querySelector("#sourceModal").hidden = true;
+      document.querySelector("#sourceError").textContent = "";
+      document.querySelector("#sourceCancel").hidden = true;
+      document.querySelector("#sourceSave").disabled = false;
+    }
+    function showSourceFailure(message) {
+      document.querySelector("#sourceError").textContent = message || "That source did not save.";
+      document.querySelector("#sourceCancel").hidden = false;
+      document.querySelector("#sourceSave").disabled = false;
+    }
+    function openSourceModal(kind) {
+      sourceKind = kind;
+      embyRoute = "server";
+      document.querySelectorAll("[data-emby-route]").forEach((button) => {
+        button.setAttribute("aria-pressed", String(button.getAttribute("data-emby-route") === "server"));
+      });
+      fillSourceFields();
+      document.querySelector("#sourceError").textContent = "";
+      document.querySelector("#sourceCancel").hidden = true;
+      document.querySelector("#sourceSave").disabled = false;
+      document.querySelector("#sourceSave").textContent = "Save";
+      document.querySelector("#sourceModal").hidden = false;
+      const first = document.querySelector("#sourceFields input");
+      if (first) first.focus();
+      else document.querySelector("#sourceSave").focus();
+    }
+    function sourceRows(kind) {
+      const servers = sourceState.servers || [];
+      if (kind === "emby" || kind === "jellyfin") {
+        return servers.filter((server) => server.kind === kind || !server.kind).map((server) => ({
+          title: server.name || server.username || kind,
+          detail: [server.username, server.url].filter(Boolean).join(" · "),
+          remove: { action: "remove-server", userId: server.userId }
+        }));
+      }
+      if (kind === "jellyseerr" && sourceState.jellyseerr && sourceState.jellyseerr.linked) {
+        return [{ title: "Jellyseerr", detail: sourceState.jellyseerr.url || "", remove: { action: "remove-jellyseerr" } }];
+      }
+      if (kind === "music" && sourceState.music && sourceState.music.linked) {
+        return [{ title: sourceState.music.username || "Music server", detail: sourceState.music.url || "", remove: { action: "remove-music" } }];
+      }
+      if (kind === "plex" && sourceState.plex && sourceState.plex.linked) {
+        return [{ title: sourceState.plex.serverName || "Plex", detail: sourceState.plex.serverUrl || "", remove: { action: "remove-plex" } }];
+      }
+      return [];
+    }
+    function openSourceEdit(kind) {
+      const names = { emby: "Emby", jellyfin: "Jellyfin", jellyseerr: "Jellyseerr", music: "Music", plex: "Plex" };
+      document.querySelector("#sourceEditTitle").textContent = names[kind] || "Connection";
+      const box = document.querySelector("#sourceEditList");
+      box.replaceChildren();
+      sourceRows(kind).forEach((row) => {
+        const card = document.createElement("div");
+        card.className = "row";
+        card.style.alignItems = "flex-start";
+        const text = document.createElement("div");
+        text.style.flex = "1";
+        const title = document.createElement("strong");
+        title.textContent = row.title;
         const detail = document.createElement("div");
         detail.className = "hint";
-        detail.textContent = server.url || "";
+        detail.textContent = row.detail;
+        text.append(title, detail);
         const remove = document.createElement("button");
         remove.className = "secondary";
         remove.type = "button";
-        remove.textContent = "Remove";
-        remove.addEventListener("click", () => postSource({ action: "remove-server", userId: server.userId }));
-        const text = document.createElement("div");
-        text.style.flex = "1";
-        text.append(label, detail);
-        row.append(text, remove);
-        box.append(row);
+        remove.textContent = "Delete";
+        remove.addEventListener("click", async () => {
+          const body = await postSource(row.remove);
+          if (!body || body.error) return;
+          if (sourceCount(kind) < 1) document.querySelector("#sourceEditModal").hidden = true;
+          else openSourceEdit(kind);
+        });
+        card.append(text, remove);
+        box.append(card);
       });
-      const seerr = body.jellyseerr || {};
-      document.querySelector("#seerrAddress").value = seerr.url || "";
-      const music = body.music || {};
-      document.querySelector("#musicAddress").value = music.url || "";
-      document.querySelector("#musicUser").value = music.username || "";
-      const plex = body.plex || {};
-      document.querySelector("#plexHint").textContent = plex.linked
-        ? (plex.serverName || "Plex") + (plex.serverUrl ? " · " + plex.serverUrl : "")
-        : "Not linked.";
-      if (body.code) document.querySelector("#plexCode").textContent = "Code " + body.code;
-      if (body.message) document.querySelector("#sourceStatus").textContent = body.message;
+      document.querySelector("#sourceEditModal").hidden = false;
     }
     async function loadSources() {
       if (!session) return;
       const response = await fetch("/api/sources?email=" + encodeURIComponent(session.email) + "&deviceId=" + encodeURIComponent(session.deviceId));
       const body = await response.json();
-      if (!response.ok) {
-        document.querySelector("#sourceStatus").textContent = body.error || "Sources did not load.";
-        return;
-      }
+      if (!response.ok) return;
       paintSources(body);
     }
     async function postSource(extra) {
-      if (extra.action !== "plex-poll") document.querySelector("#sourceStatus").textContent = "Checking…";
       const response = await fetch("/api/sources", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -7960,57 +8077,74 @@
       });
       const body = await response.json();
       if (!response.ok) {
-        document.querySelector("#sourceStatus").textContent = body.error || "That source did not save.";
+        body.error = body.error || "That source did not save.";
         return body;
       }
       paintSources(body);
       return body;
     }
-    document.querySelector("#saveEmby").addEventListener("click", () => postSource({
-      action: "emby",
-      address: document.querySelector("#embyAddress").value,
-      username: document.querySelector("#embyUser").value,
-      password: document.querySelector("#embyPass").value
-    }));
-    document.querySelector("#saveEmbyConnect").addEventListener("click", () => postSource({
-      action: "emby-connect",
-      username: document.querySelector("#embyConnectUser").value,
-      password: document.querySelector("#embyConnectPass").value
-    }));
-    document.querySelector("#saveJellyfin").addEventListener("click", () => postSource({
-      action: "jellyfin",
-      address: document.querySelector("#jellyAddress").value,
-      username: document.querySelector("#jellyUser").value,
-      password: document.querySelector("#jellyPass").value
-    }));
-    document.querySelector("#saveSeerr").addEventListener("click", () => postSource({
-      action: "jellyseerr",
-      address: document.querySelector("#seerrAddress").value,
-      apiKey: document.querySelector("#seerrKey").value
-    }));
-    document.querySelector("#removeSeerr").addEventListener("click", () => postSource({ action: "remove-jellyseerr" }));
-    document.querySelector("#saveMusic").addEventListener("click", () => postSource({
-      action: "music",
-      address: document.querySelector("#musicAddress").value,
-      username: document.querySelector("#musicUser").value,
-      password: document.querySelector("#musicPass").value
-    }));
-    document.querySelector("#removeMusic").addEventListener("click", () => postSource({ action: "remove-music" }));
-    document.querySelector("#removePlex").addEventListener("click", () => {
+    async function watchPlex() {
       if (plexPoll) clearInterval(plexPoll);
-      plexPoll = null;
-      postSource({ action: "remove-plex" });
-    });
-    document.querySelector("#startPlex").addEventListener("click", async () => {
-      if (plexPoll) clearInterval(plexPoll);
-      const started = await postSource({ action: "plex-start" });
-      if (!started || !started.code) return;
       plexPoll = setInterval(async () => {
         const next = await postSource({ action: "plex-poll" });
-        if (!next || next.pending) return;
+        if (!next) return;
+        if (next.error) {
+          clearInterval(plexPoll);
+          plexPoll = null;
+          showSourceFailure(next.error);
+          return;
+        }
+        if (next.pending) return;
         clearInterval(plexPoll);
         plexPoll = null;
+        closeSourceModal();
       }, 3000);
+    }
+    document.querySelector("#sourceForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      document.querySelector("#sourceError").textContent = "";
+      document.querySelector("#sourceCancel").hidden = true;
+      document.querySelector("#sourceSave").disabled = true;
+      const value = (id) => (document.querySelector("#" + id) || {}).value || "";
+      let extra = null;
+      if (sourceKind === "emby" && embyRoute === "connect") extra = { action: "emby-connect", username: value("sourceUser"), password: value("sourceSecret") };
+      else if (sourceKind === "emby") extra = { action: "emby", address: value("sourceAddress"), username: value("sourceUser"), password: value("sourceSecret") };
+      else if (sourceKind === "jellyfin") extra = { action: "jellyfin", address: value("sourceAddress"), username: value("sourceUser"), password: value("sourceSecret") };
+      else if (sourceKind === "jellyseerr") extra = { action: "jellyseerr", address: value("sourceAddress"), apiKey: value("sourceSecret") };
+      else if (sourceKind === "music") extra = { action: "music", address: value("sourceAddress"), username: value("sourceUser"), password: value("sourceSecret") };
+      else extra = { action: "plex-start" };
+      const body = await postSource(extra);
+      if (!body || body.error) {
+        showSourceFailure(body && body.error);
+        return;
+      }
+      if (sourceKind === "plex" && body.code && !(body.plex && body.plex.linked)) {
+        document.querySelector("#sourceModalLead").textContent = "Open plex.tv/link and enter " + body.code + ".";
+        document.querySelector("#sourceSave").disabled = true;
+        document.querySelector("#sourceSave").textContent = "Waiting";
+        watchPlex();
+        return;
+      }
+      closeSourceModal();
+    });
+    document.querySelector("#sourceCancel").addEventListener("click", closeSourceModal);
+    document.querySelector("#sourceEditClose").addEventListener("click", () => {
+      document.querySelector("#sourceEditModal").hidden = true;
+    });
+    document.querySelectorAll("[data-emby-route]").forEach((button) => {
+      button.addEventListener("click", () => {
+        embyRoute = button.getAttribute("data-emby-route");
+        document.querySelectorAll("[data-emby-route]").forEach((item) => {
+          item.setAttribute("aria-pressed", String(item === button));
+        });
+        fillSourceFields();
+      });
+    });
+    document.querySelectorAll("[data-source-open]").forEach((button) => {
+      button.addEventListener("click", () => openSourceModal(button.getAttribute("data-source-open")));
+    });
+    document.querySelectorAll("[data-source-edit]").forEach((button) => {
+      button.addEventListener("click", () => openSourceEdit(button.getAttribute("data-source-edit")));
     });
 
     async function renderReminders() {

@@ -88,6 +88,9 @@ class OffsetRenderersFactory(
 ) : DefaultRenderersFactory(context.applicationContext) {
     init {
         setEnableDecoderFallback(true)
+        // This Shield is API 30, so Media3 stays on the synchronous codec path.
+        // The NVIDIA decoder stalls its frame clock for about 165 ms every 120 frames on that path.
+        forceEnableMediaCodecAsynchronousQueueing()
         val extension = when (PlayerDecoder.normalize(mode)) {
             PlayerDecoder.HARDWARE_ASYNC -> EXTENSION_RENDERER_MODE_ON
             PlayerDecoder.HARDWARE_FAILSAFE, PlayerDecoder.SOFTWARE -> EXTENSION_RENDERER_MODE_PREFER

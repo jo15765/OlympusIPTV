@@ -22,6 +22,7 @@ import com.olympus.iptv.data.ContentKind
 import com.olympus.iptv.data.LineupConfig
 import com.olympus.iptv.data.NameImages
 import com.olympus.iptv.data.PlayerDecoder
+import com.olympus.iptv.data.PlayerEngine
 import com.olympus.iptv.data.PlaylistStore
 import com.olympus.iptv.data.ScrobblerIds
 import com.olympus.iptv.databinding.ActivityEpgEditsBinding
@@ -61,7 +62,7 @@ class EpgEditsFragment : Fragment() {
 
         val tabs = listOf(
             Triple(binding.tabPlayback, binding.panelPlayback, listOf(
-                binding.cardDecoder, binding.cardDensity, binding.cardPip, binding.cardHideEmpty
+                binding.cardEngine, binding.cardDecoder, binding.cardDensity, binding.cardPip, binding.cardHideEmpty
             )),
             Triple(binding.tabCuration, binding.panelCuration, listOf(
                 binding.cardAutoClean, binding.cardCountries, binding.cardLineup, binding.cardGroups,
@@ -123,6 +124,7 @@ class EpgEditsFragment : Fragment() {
         binding.cardHideEmpty.setOnClickListener { toggleHideEmpty() }
         binding.cardDensity.setOnClickListener { toggleDensity() }
         binding.cardPinTimeout.setOnClickListener { cyclePinTimeout() }
+        binding.cardEngine.setOnClickListener { cycleEngine() }
         binding.cardDecoder.setOnClickListener { cycleDecoder() }
         binding.cardTmdb.setOnClickListener { cycleTmdbLimit() }
         binding.cardScrobbler.setOnClickListener { cycleScrobbler() }
@@ -145,6 +147,7 @@ class EpgEditsFragment : Fragment() {
             showHideEmpty(store.hideEmptyGroups())
             showDensity(store.guideDensity())
             showPinTimeout(store.parentalTimeoutMinutes())
+            showEngine(store.playerEngine())
             showDecoder(store.videoDecoder())
             showTmdb(store.tmdbItemsLimit())
             showScrobbler(store.scrobblerProvider())
@@ -246,6 +249,26 @@ class EpgEditsFragment : Fragment() {
     private fun showPinTimeout(minutes: Int) {
         binding.pinTimeoutState.text = getString(R.string.epg_short_pin_timeout_value, minutes)
     }
+
+    private fun cycleEngine() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val store = (requireActivity().application as OlympusIptvApp).playlistStore
+            val options = PlayerEngine.OPTIONS
+            val current = store.playerEngine()
+            val index = options.indexOf(current).let { if (it < 0) 0 else (it + 1) % options.size }
+            val next = options[index]
+            store.savePlayerEngine(next)
+            showEngine(next)
+            Toast.makeText(requireContext(), engineLabel(next), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showEngine(type: String) {
+        binding.engineState.text = engineLabel(type)
+    }
+
+    private fun engineLabel(type: String): String =
+        if (PlayerEngine.isVlc(type)) getString(R.string.engine_vlc) else getString(R.string.engine_builtin)
 
     private fun cycleDecoder() {
         viewLifecycleOwner.lifecycleScope.launch {

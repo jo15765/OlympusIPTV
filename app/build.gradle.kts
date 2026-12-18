@@ -302,6 +302,7 @@ dependencies {
     implementation(libs.coil)
     implementation(libs.coil.network.okhttp)
     implementation(libs.androidx.profileinstaller)
+    implementation(libs.libvlc)
     implementation(libs.smbj)
     implementation(libs.bouncycastle)
     testImplementation(libs.junit)

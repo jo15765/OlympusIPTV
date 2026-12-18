@@ -485,6 +485,10 @@
     <string name="epg_short_pin_timeout">15 min</string>
     <string name="epg_short_pin_timeout_value">%1$d min</string>
     <string name="epg_pin_timeout_set">Parental unlock lasts %1$d minutes</string>
+    <string name="epg_card_engine">Player</string>
+    <string name="epg_card_engine_detail">VLC is the default live player. Built-in uses the hardware decoder.</string>
+    <string name="engine_vlc">VLC</string>
+    <string name="engine_builtin">Built-in</string>
     <string name="epg_card_decoder">Video decoder</string>
     <string name="epg_card_decoder_detail">Hardware is default. Failsafe and software help when streams stutter or fail to open.</string>
     <string name="decoder_hardware">Hardware</string>

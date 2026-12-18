@@ -225,6 +225,7 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
 
             delay(12_000L)
             runCatching { com.olympus.iptv.playlist.TitleRatings.init(this@OlympusIptvApp, catalogDb) }.let { }
+            runCatching { playlistStore.playerEngine() }.let { }
             runCatching { playlistStore.videoDecoder() }.let { }
             runCatching { catalogDb.catchUpEventWindows() }.let { }
         }

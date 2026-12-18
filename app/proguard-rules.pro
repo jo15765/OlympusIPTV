@@ -28,6 +28,9 @@
 -keep class com.olympus.iptv.playlist.ReviewSnippet { *; }
 -keep class com.olympus.iptv.OlympusIptvApp$FreshHold { *; }
 
+-keep class org.videolan.libvlc.** { *; }
+-dontwarn org.videolan.**
+
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn androidx.media3.**
