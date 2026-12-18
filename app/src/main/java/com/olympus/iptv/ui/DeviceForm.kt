@@ -11,6 +11,12 @@ import android.os.PowerManager
 
 object DeviceForm {
 
+    /**
+     * The three Android flows. Set-top boxes and Android TV share the `tv` APK.
+     * Mobile is the `mobile` APK, and that work is paused.
+     */
+    enum class AndroidPath { SET_TOP, ANDROID_TV, MOBILE }
+
     const val LOW_HEAP_BYTES = 256L * 1024L * 1024L
     /** Heaps at or above this keep the current television playback and guide path. */
     const val FULL_HEAP_BYTES = 448L * 1024L * 1024L
@@ -173,4 +179,41 @@ object DeviceForm {
     }
 
     fun isHighEndTv(context: Context): Boolean = isTelevision(context) && !isLowRam(context)
+
+    fun pathFor(mobileBuild: Boolean, television: Boolean, setTopBox: Boolean): AndroidPath = when {
+        mobileBuild || !television -> AndroidPath.MOBILE
+        setTopBox -> AndroidPath.SET_TOP
+        else -> AndroidPath.ANDROID_TV
+    }
+
+    fun isSetTopBox(
+        fireTv: Boolean,
+        manufacturer: String,
+        model: String,
+        device: String,
+        product: String
+    ): Boolean {
+        if (fireTv) return true
+        val maker = manufacturer.lowercase()
+        val name = "$model $device $product".lowercase()
+        if (maker.contains("nvidia") || name.contains("shield") || device.equals("mdarcy", ignoreCase = true)) return true
+        if (maker.contains("onn") || name.contains("onn") || name.contains("streaming device")) return true
+        if (maker == "google" && (name.contains("streamer") || device.equals("kirkwood", ignoreCase = true))) return true
+        if (maker.contains("amazon") && (name.contains("aft") || name.contains("fire"))) return true
+        return false
+    }
+
+    fun androidPath(context: Context): AndroidPath {
+        val app = context.applicationContext
+        val mobile = com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD || isTouchPrimary(app)
+        val fireTv = app.packageManager.hasSystemFeature("amazon.hardware.fire_tv")
+        val setTop = isSetTopBox(
+            fireTv,
+            Build.MANUFACTURER.orEmpty(),
+            Build.MODEL.orEmpty(),
+            Build.DEVICE.orEmpty(),
+            Build.PRODUCT.orEmpty()
+        )
+        return pathFor(mobile, isTelevision(app), setTop)
+    }
 }

@@ -27,6 +27,21 @@ class PlaybackExtrasTest {
         assertTrue(com.olympus.iptv.ui.DeviceForm.keepsFullPath(false, 512L * 1024 * 1024))
         assertFalse(com.olympus.iptv.ui.DeviceForm.keepsFullPath(false, 384L * 1024 * 1024))
         assertFalse(com.olympus.iptv.ui.DeviceForm.keepsFullPath(true, 512L * 1024 * 1024))
+        assertEquals(
+            com.olympus.iptv.ui.DeviceForm.AndroidPath.SET_TOP,
+            com.olympus.iptv.ui.DeviceForm.pathFor(mobileBuild = false, television = true, setTopBox = true)
+        )
+        assertEquals(
+            com.olympus.iptv.ui.DeviceForm.AndroidPath.ANDROID_TV,
+            com.olympus.iptv.ui.DeviceForm.pathFor(mobileBuild = false, television = true, setTopBox = false)
+        )
+        assertEquals(
+            com.olympus.iptv.ui.DeviceForm.AndroidPath.MOBILE,
+            com.olympus.iptv.ui.DeviceForm.pathFor(mobileBuild = true, television = false, setTopBox = false)
+        )
+        assertTrue(com.olympus.iptv.ui.DeviceForm.isSetTopBox(false, "NVIDIA", "SHIELD Android TV", "mdarcy", "mdarcy"))
+        assertTrue(com.olympus.iptv.ui.DeviceForm.isSetTopBox(false, "onn", "onn. Streaming Device 4K pro", "SNA", "SNA"))
+        assertFalse(com.olympus.iptv.ui.DeviceForm.isSetTopBox(false, "Sony", "BRAVIA", "bravia", "bravia"))
         val hour = 60L * 60L * 1000L
         val show = com.olympus.iptv.data.EpgProgram("News", 1 * hour, 2 * hour)
         assertEquals("news@0", com.olympus.iptv.playlist.EpgWindow.key("news", 30 * 60_000L))

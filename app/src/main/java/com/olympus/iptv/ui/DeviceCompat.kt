@@ -108,12 +108,14 @@ object DeviceCompat {
         am?.getMemoryInfo(mem)
         val freeBytes = runCatching { StatFs(app.filesDir.absolutePath).availableBytes }.getOrDefault(0L)
         val totalBytes = runCatching { StatFs(app.filesDir.absolutePath).totalBytes }.getOrDefault(0L)
-        val formFactor = when {
-            DeviceForm.isGoogleTvStreamer(app) -> "Google TV Streamer (4K)"
-            Build.MANUFACTURER.equals("Amazon", ignoreCase = true) && DeviceForm.isTelevision(app) -> "Amazon Fire TV"
-            DeviceForm.isTelevision(app) -> "Android TV / Set-Top Box"
-            DeviceForm.isCompact(app) -> "Phone"
-            else -> "Tablet / Foldable"
+        val formFactor = when (DeviceForm.androidPath(app)) {
+            DeviceForm.AndroidPath.SET_TOP -> when {
+                DeviceForm.isGoogleTvStreamer(app) -> "Set-top box · Google TV Streamer (4K)"
+                Build.MANUFACTURER.equals("Amazon", ignoreCase = true) -> "Set-top box · Amazon Fire TV"
+                else -> "Set-top box"
+            }
+            DeviceForm.AndroidPath.ANDROID_TV -> "Android TV"
+            DeviceForm.AndroidPath.MOBILE -> if (DeviceForm.isCompact(app)) "Mobile · phone" else "Mobile · tablet or foldable"
         }
         val out = mapOf(
             "manufacturer" to Build.MANUFACTURER,

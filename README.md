@@ -1,6 +1,8 @@
 # ClearCast Tuner (Olympus-IPTV)
 
-A high-performance, open-source **Android TV, Android Mobile, iPhone, iPad & Apple TV IPTV Player** with an embedded **LAN Web Dashboard**. Catalog and guide data come from a **separate cloud API**. That API is not in this repository.
+A high-performance, open-source IPTV player for **Android set-top boxes**, **Android TV**, and **Android mobile**, plus **iPhone, iPad, and Apple TV**, with an embedded **LAN Web Dashboard**. Catalog and guide data come from a **separate cloud API**. That API is not in this repository.
+
+Active Android work is the set-top box flow and the Android TV flow. Android mobile development is paused, so the phone, tablet, and foldable flow stays in the repository and is not the path being optimized.
 
 > **Disclaimer:** ClearCast Tuner is a media player and lineup manager only. It does **not** include, host, or provide any playlists, channels, EPG data, or media streams. Users must supply their own legal IPTV / M3U / Xtream Codes sources.
 
@@ -8,14 +10,20 @@ A high-performance, open-source **Android TV, Android Mobile, iPhone, iPad & App
 
 ## Architecture Overview
 
-ClearCast Tuner works in **two modes** across **Android (TV & Mobile)** and **Apple (iPhone, iPad & Apple TV)**:
-1. **Standalone Mode (Android · Zero Backend Required):** Install the Android `tv` or `mobile` app, enter your Xtream Codes or M3U playlist, and manage everything locally using the on-device SQLite cache (`CatalogDb`) and the built-in **LAN Web Dashboard** served directly by your TV/phone over home Wi-Fi.
+ClearCast Tuner works in **two modes** across **Android** and **Apple (iPhone, iPad & Apple TV)**.
+
+Android has three separate flows:
+- **Set-top box:** the `tv` APK on a box or stick, such as NVIDIA Shield, Onn, Fire TV, or Google TV Streamer. This flow is active.
+- **Android TV:** the same `tv` APK on a television. This flow is active and uses the television remote layout.
+- **Android mobile:** the `mobile` APK on a phone, tablet, or foldable. This flow is paused.
+
+1. **Standalone Mode (Android · Zero Backend Required):** Install the Android `tv` app for a set-top box or Android TV, or the paused `mobile` app for a phone, enter your Xtream Codes or M3U playlist, and manage everything locally using the on-device SQLite cache (`CatalogDb`) and the built-in **LAN Web Dashboard** served directly by the device over home Wi-Fi.
 2. **Cloud sync (Android + Apple):** The app asks the separate cloud API for the channel list and the guide. The API’s worker is the only piece that reads the provider. Playback still opens the stream address the API stored. An unchanged catalog or guide is a short stamp check (`ETag` / `304`) instead of a full download.
 
 ```mermaid
 flowchart LR
-    subgraph Android["Tier 1A · Android TV & Mobile (app/)"]
-        AUI["tv & mobile Flavors\n(Kotlin + ExoPlayer 1.0s Lock-In)"]
+    subgraph Android["Tier 1A · Android (app/)"]
+        AUI["tv APK: set-top box and Android TV\nmobile APK: paused\n(Kotlin + ExoPlayer)"]
         SQLite["Local SQLite Cache\n(CatalogDb + Indexed 24/7 + 90m/30m Events)"]
         LAN["Embedded LAN Dashboard\n(Home Wi-Fi Only · Port 8765)"]
         AUI <--> SQLite
@@ -51,18 +59,18 @@ flowchart LR
 
 ```text
 clearcast-tuner/
-├── app/                          # Android TV & Mobile Kotlin application (tv + mobile product flavors)
+├── app/                          # Android Kotlin application. The tv flavor is active. The mobile flavor is paused.
 │   └── src/
-│       ├── main/                 # 100% shared engine, embedded LAN dashboard & resources
+│       ├── main/                 # Shared engine, embedded LAN dashboard & resources
 │       │   ├── assets/dashboard/ # Embedded LAN web dashboard (gzipped at build time into both APKs)
 │       │   ├── java/com/olympus/iptv/
 │       │   │   ├── data/         # NameStrip live event-window engine & models
 │       │   │   ├── playlist/     # CatalogDb (SQLite), DummyEpg, TwentyFourSeven, AdultGroup, Xtream/M3U, Cloud sync
 │       │   │   ├── portal/       # Embedded LAN HTTP server (DashboardHost)
-│       │   │   └── ui/           # Browse guide, ExoPlayer, Search, DVR, Parental, VPN
-│       │   └── res/              # Shared TV & Mobile layouts/resources
-│       ├── tv/                   # Set-top box flavor (NVIDIA Shield, Fire TV, Google TV · zero foldable overhead)
-│       └── mobile/               # Phone / Foldable / Tablet flavor (SM-F976U unfold watcher & touch overrides)
+│       │   │   └── ui/           # Browse guide, ExoPlayer, Search, DVR, Parental, VPN. DeviceForm.androidPath names the flow.
+│       │   └── res/              # Shared layouts. Set-top and Android TV use the remote layout. Mobile uses the touch layout.
+│       ├── tv/                   # Active tv flavor for set-top boxes and Android TV
+│       └── mobile/               # Paused mobile flavor for phone, tablet, and foldable
 ├── apple/                        # Universal SwiftUI app for iPhone (iOS), iPad (iPadOS) & Apple TV (tvOS)
 │   ├── project.yml               # XcodeGen project spec (ClearCast-iOS & ClearCast-tvOS targets)
 │   ├── Package.swift             # SwiftPM package for ClearCastCore + XCTest unit tests
@@ -107,11 +115,30 @@ Sports and PPV IPTV providers often list hundreds of channels like `ESPN+ 16: NO
 - **Streamlined Layout:** Zero-scroll 4-column Favorites Auto Build, **Live-TV-only** Groups (2-column compact grid with `All Live`, `Sports`, `24/7`, `18+` chips) and Channels (single-line rows with an A–Z Quick Jump strip), and a compact Settings hub that fits cleanly without cutting off bottom cards.
 - On the separate cloud API, static WAN dashboard hosting is **disabled by default** (`ENABLE_WEB_DASHBOARD=false`) so the server only exposes `/api/*` endpoints.
 
-### 4. Dedicated `tv` & `mobile` Flavors, Fire TV & Foldable Performance
+### 4. Android code flows
+
+`DeviceForm.androidPath` names the flow. The catalog, guide, and player engine stay shared. The screen flow does not.
+
+#### Set-top box (`tv` APK, active)
+- Boxes and sticks: NVIDIA Shield, Onn, Fire TV, and Google TV Streamer. `DeviceForm.isSetTopBox` recognizes those devices.
+- The remote layout is the two-rail browse screen. There is no fold watcher.
+- A heap of 448 MB or more keeps the full playback and guide path. The Shield heap is 512 MB.
+- A heap under 448 MB takes the lighter path: a shorter raw-stream start, the smaller live buffer, the channel still in the guide, and a 20-second group-count cache. The Onn heap is 384 MB.
+- Free memory is not the switch.
+
+#### Android TV (`tv` APK, active)
+- A television running Android TV or Google TV uses the same `tv` APK and the same remote layout.
+- It is not treated as a set-top box. A Sony or other television panel stays on the Android TV path.
+- Playback still follows the heap: 448 MB or more keeps the full path, and a smaller heap takes the lighter path.
+
+#### Android mobile (`mobile` APK, paused)
+- Phones, tablets, and foldables use the `mobile` APK, the touch layout, and the top Menu button.
+- This flow is paused while the set-top box and Android TV flows are optimized. The mobile source stays in the repository so a later build can resume it. Current playback and guide work is for the `tv` APK.
+
 - **Debug beside release:** A debug build installs as Olympus Debug. Its package id ends in `.debug`, so it can sit beside the release app and keeps its own library.
-- **Separate TV & Mobile APKs, Zero Code Duplication:** Gradle `formFactor` product flavors (`tv` and `mobile`) share 100% of `src/main/` (engine, SQLite, cloud sync, LAN dashboard) while isolating `src/tv/` and `src/mobile/` manifests and `FormFactorBehavior`. `DeviceForm.isTelevision()` / `isTouchPrimary()` resolve at compile time via `BuildConfig.IS_TV_BUILD` / `IS_MOBILE_BUILD`, letting R8 dead-code-strip unused form-factor paths and eliminating startup `PackageManager` IPC calls.
-- **Multi-Generation Fire TV Stick & Set-Top Box Support (`tv` flavor):** Supports **NVIDIA Shield**, **Fire OS 6/7/8**, Android TV, and Google TV Streamer (4K) (`minSdk = 24`, `armeabi-v7a` + `arm64-v8a`, GMS-free Cast fallback, zero foldable display-listener overhead, and automatic low-RAM scaling).
-- **Foldable & Large-Screen Resilience (`mobile` flavor):** Live `currentWindowMetrics` width checks (no stale 500ms cache) plus a persistent `OnLayoutChangeListener` on `guideShell` automatically re-span and re-bind group/folder grids after hinge unfold/fold, rotation, split-screen, or DeX transitions (e.g., Galaxy Z Fold `SM-F976U`).
+- **Shared engine, separate APKs:** Gradle `formFactor` product flavors (`tv` and `mobile`) share `src/main/` (engine, SQLite, cloud sync, LAN dashboard) while isolating `src/tv/` and `src/mobile/` manifests and `FormFactorBehavior`. `DeviceForm.isTelevision()` / `isTouchPrimary()` resolve at compile time via `BuildConfig.IS_TV_BUILD` / `IS_MOBILE_BUILD`.
+- **Set-top and Android TV support (`tv` flavor):** `minSdk = 24`, `armeabi-v7a` + `arm64-v8a`, GMS-free Cast fallback, and no foldable display listener.
+- **Mobile layout (`mobile` flavor, paused):** Live `currentWindowMetrics` width checks plus a persistent `OnLayoutChangeListener` on `guideShell` re-span the grids after hinge unfold/fold, rotation, split-screen, or DeX transitions.
 - **Zero-Churn Hot Paths & Faster Live Lock-In:** Cached `NameStrip.statusCache` inspections, deduplicated SQLite live-window & EPG helpers (`CatalogDb`), pre-compiled regex constants across `ChannelFailover`, `BrowseVodFilter`, `SearchTileAdapter`, and `FreshFragment`/`FreshActivity`, and Live TV startup that still locks in after about `1,000 ms` (`PlayerBuffers`). After that first second the player stays about **1 second** behind the live edge so the next chunk is already in hand, and can speed up slightly if it falls behind, so the picture does not freeze once the opening burst is gone. Live video uses its own HTTP/1.1 stream client, not the app's HTTP/2 API pool. That stream client asks for a 1 MB receive buffer and turns on TCP no-delay. The guide listings load before that preview stream starts, so the EPG and the video do not fight over the same provider connection. Rebuffer is `2,000 ms`. A large M3U is read one line at a time, and each `#EXTINF` attribute is scanned in that line. Quiet hours are loaded when the app starts, so a later notification does not wait on settings. Catalog and browse batches wait for the writer. Channel-name cleanup keeps the newest names and drops the oldest. A small heap keeps fewer of them. Hiding the app keeps half of the logo cache and clears it only when memory is critical. Info logs are written on a background thread. Error logs are written immediately. Group listings for the channels on screen are one database read. A channel page uses the category index and the group index separately. Event times update by channel id and by guide id, and that guide id is indexed. Group counts are kept until the library changes, and the open group is allowed to paint first. The release build keeps readable names and still runs R8 optimization. The guide, channel list, catalog, and player classes are in the install profile. The on-device dashboard uses a small pool that can go idle, and it looks up the public address when that page asks for it. While the live cloud connection is up, the backup check waits a minute. Poster glow is skipped on a low-memory box.
 
 ### 5. Cloud sync (separate API, not in this repo)
@@ -135,9 +162,9 @@ Sports and PPV IPTV providers often list hundreds of channels like `ESPN+ 16: NO
 - **Recurring DVR Series Rules & In-Progress Playback:** Sync rule-based DVR series schedules (`GET/POST/DELETE /api/dvr/rules`, `LineupClient.DvrSeriesRule`) and play in-progress (`RECORDING`) DVR files directly in `PlayerActivity`.
 - **Real-Time Stream Health & Telemetry:** `PlayerActivity` reports throttled fire-and-forget playback lock-in, bitrate, and failover failures to `POST /api/telemetry/heartbeat`; query live household sessions and flaky/dead channels at `GET /api/telemetry/summary` (auto-pruned after 7 days).
 
-### 7. Android TV Guide, Preview & New This Week (`app/`)
+### 7. Set-top box and Android TV guide, preview, and New This Week (`app/`)
 
-The `tv` flavor uses a two-rail browse screen. Phones (`mobile`, touch and compact) use a top Menu button and show the current program and the next one on each live channel.
+This section is the active `tv` flow for set-top boxes and Android TV. Both use the two-rail browse screen and the remote. The paused mobile flow uses a top Menu button and shows the current program and the next one on each live channel. Phone notes below describe that paused flow only.
 
 - **Left rail:** Search, Sports, Live TV, Movies, Shows, Music, Sources, Recordings, Queue, Reminders, Settings, in that order. Up and Down visit every visible item. Moving the highlight does not open the second rail. Right, OK, or a click opens Live TV, Movies, or Shows. Sports, Music, and Sources open their own screens. Queue and Reminders open as their own lists. My Library is not on the rail.
 - **Sports:** Sports uses the VesperTV scoreboard. The title is Sports, on a black field with a red glow. A narrow left rail shows All and the league logos (NHL, NFL, CFL, NBA, MLB, NCAAF, WNBA, MLS, EPL, UCL, LaLiga, BUN, SA, and L1). CFL, college football, and the soccer leagues use the logo files that actually exist. Choosing a logo filters the board to that league. The tools are Live now, Today, Standings, My Teams, Highlights, and Networks. Kickoff times and day rows use Eastern time. The page has a hero matchup and day rows. A live game is clickable. Selecting it matches the broadcast network to a live channel, prefers the one whose name includes both teams, shows Airing on that channel, and opens it. If the lineup has no match, the page says no live channel matched the game. Holding a game follows that team. The full board stays in memory for 45 seconds, the leagues download at the same time, and day labels are built once. Game cards update only the rows that changed.
@@ -176,21 +203,18 @@ The `tv` flavor uses a two-rail browse screen. Phones (`mobile`, touch and compa
    git clone https://github.com/<your-username>/ClearCast-Tuner.git
    cd ClearCast-Tuner/clearcast-tuner
    ```
-2. **Open in Android Studio** (JDK 17 / Android Studio JBR, pick `tvRelease` or `mobileRelease` in **Build Variants**) or build from the command line:
+2. **Open in Android Studio** (JDK 17 / Android Studio JBR). Pick `tvRelease` for a set-top box or Android TV. `mobileRelease` is the paused phone build.
    ```powershell
-   # Windows PowerShell (verify both flavors: unit tests + release Kotlin compile)
+   # Windows PowerShell. The active check is the tv flavor.
    $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
-   .\gradlew.bat :app:gzipDashboardHtml :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:compileTvReleaseKotlin :app:compileMobileReleaseKotlin
+   .\gradlew.bat :app:gzipDashboardHtml :app:testTvDebugUnitTest :app:compileTvReleaseKotlin
    ```
-3. **Build Release APKs** (auto-copied to `Downloads` as `olympus-iptv-tv-<ver>.apk` and `olympus-iptv-mobile-<ver>.apk`):
+3. **Build the set-top box and Android TV APK** (auto-copied to `Downloads` as `olympus-iptv-tv-<ver>.apk`):
    ```powershell
-   # Build both TV and Mobile APKs
-   .\gradlew.bat :app:assembleRelease
-   # Or build just one flavor:
-   .\gradlew.bat :app:assembleTvRelease
-   .\gradlew.bat :app:assembleMobileRelease
+   .\gradlew.bat :app:packageTvRelease
    ```
-4. **Add your playlist** directly on the TV/phone, or open the **LAN Dashboard URL** shown on screen from any browser on your home Wi-Fi.
+   The mobile APK is not part of the active work. When that flow resumes, it is `:app:assembleMobileRelease`.
+4. **Add your playlist** on the set-top box or Android TV, or open the **LAN Dashboard URL** shown on screen from any browser on your home Wi-Fi.
 
 ---
 

@@ -6,6 +6,6 @@ object FormFactorBehavior {
     fun isTvBuild(): Boolean = true
 
     fun attachFoldDisplayWatcher(activity: BrowseActivity, onWatch: () -> Unit) {
-        // Set-top boxes never fold or unfold; skip DisplayListener & layout listener overhead.
+        // The tv APK is the set-top box and Android TV flow. It does not fold.
     }
 }
