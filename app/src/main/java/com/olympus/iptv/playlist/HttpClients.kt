@@ -12,6 +12,8 @@ import java.io.File
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.Socket
+import javax.net.SocketFactory
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -127,6 +129,22 @@ object HttpClients {
             .build()
     }
 
+    private val streamSockets = object : SocketFactory() {
+        private val delegate = getDefault()
+        override fun createSocket(): Socket = enlarge(delegate.createSocket())
+        override fun createSocket(host: String, port: Int): Socket = enlarge(delegate.createSocket(host, port))
+        override fun createSocket(host: String, port: Int, local: InetAddress, localPort: Int): Socket =
+            enlarge(delegate.createSocket(host, port, local, localPort))
+        override fun createSocket(address: InetAddress, port: Int): Socket =
+            enlarge(delegate.createSocket(address, port))
+        override fun createSocket(address: InetAddress, port: Int, local: InetAddress, localPort: Int): Socket =
+            enlarge(delegate.createSocket(address, port, local, localPort))
+        private fun enlarge(socket: Socket): Socket = socket.apply {
+            receiveBufferSize = 1024 * 1024
+            tcpNoDelay = true
+        }
+    }
+
     val stream: OkHttpClient by lazy {
         val poolSize = if (lowRamDevice) 4 else 8
         OkHttpClient.Builder()
@@ -141,6 +159,7 @@ object HttpClients {
                 maxRequestsPerHost = 4
             })
             .protocols(listOf(Protocol.HTTP_1_1))
+            .socketFactory(streamSockets)
             .retryOnConnectionFailure(true)
             .cache(null)
             .build()

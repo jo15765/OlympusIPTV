@@ -507,12 +507,21 @@ class ProgramGuideAdapter(
     }
 
     private fun sportsTitle(title: String, channel: Channel, program: EpgProgram?): String {
-        val clean = com.olympus.iptv.data.NameStrip.shown(title, channel.groupTitle)
-            .trim(' ', ':', '|', '-', '\u2013', '\u2014')
-            .ifBlank { title.trim(' ', ':', '|', '-', '\u2013', '\u2014') }
+        val episodeLine = com.olympus.iptv.playlist.ShowGuide.isEpisode(title) ||
+            title.contains(" · ")
+        val clean = if (episodeLine) {
+            title.trim(' ', '|', '-', '\u2013', '\u2014')
+        } else {
+            com.olympus.iptv.data.NameStrip.shown(title, channel.groupTitle)
+                .trim(' ', ':', '|', '-', '\u2013', '\u2014')
+                .ifBlank { title.trim(' ', ':', '|', '-', '\u2013', '\u2014') }
+        }
         if (program == null) return clean
         if (program.guideTitle.isNotEmpty()) {
             val stripped = program.guideTitle.replace(LIVE_EVENT_PREFIX, "")
+            if (com.olympus.iptv.playlist.ShowGuide.isEpisode(stripped) || stripped.contains(" · ")) {
+                return stripped.trim(' ', '|', '-', '\u2013', '\u2014').ifBlank { stripped }
+            }
             return com.olympus.iptv.data.NameStrip.shown(stripped, channel.groupTitle)
                 .trim(' ', ':', '|', '-', '\u2013', '\u2014')
                 .ifBlank { stripped.trim(' ', ':', '|', '-', '\u2013', '\u2014') }

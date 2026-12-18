@@ -73,6 +73,9 @@ class EpgRepository(
     private val guideLock = Mutex()
     private val guideStamps = ConcurrentHashMap<String, Long>()
     private val guideMissUntil = ConcurrentHashMap<String, Long>()
+    private val guideMissesCleared = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var lightGuide = false
+    private val lightMissesBypassed = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var missPlaylistId = ""
     private val guideChanges = MutableStateFlow(0)
     private val guideLinks = MutableStateFlow(0)
@@ -120,6 +123,10 @@ class EpgRepository(
 
     fun useCloudGuide(loader: suspend (String?, List<String>, Boolean) -> XmltvLoad) {
         cloudGuide = loader
+    }
+
+    fun useLightGuide(enabled: Boolean) {
+        lightGuide = enabled
     }
 
     fun useXmltv(map: Map<String, List<EpgProgram>>) {
@@ -576,6 +583,7 @@ class EpgRepository(
             com.olympus.iptv.AppLog.info("Guide", "Visible guide did not load: ${error.message ?: error.javaClass.simpleName}")
             return out
         }
+        if (fetched.failed) return out
         if (fetched.programs.isEmpty()) {
             if (fetched.delivered <= 0) rememberGuideMisses(ids, System.currentTimeMillis())
             noteVisibleGuide(startedNs, channels.size, out.size, "cloud empty delivered=${fetched.delivered}")
@@ -627,7 +635,12 @@ class EpgRepository(
         val db = disk ?: return
         val startedNs = System.nanoTime()
         val now = System.currentTimeMillis()
-        loadStoredGuideMisses(playlist.id)
+        val bypassMisses = lightGuide && lightMissesBypassed.compareAndSet(false, true)
+        if (guideMissesCleared.compareAndSet(false, true) || bypassMisses) {
+            guideMissUntil.clear()
+            db.clearAllGuideMisses(playlist.id)
+        }
+        if (!bypassMisses) loadStoredGuideMisses(playlist.id)
         val fresh = db.warmFreshEpgIds(playlist.id, now - CatalogDb.EPG_KEEP_MS)
         val remembered = openGuideMisses(now).size
         var after = ""
@@ -715,6 +728,7 @@ class EpgRepository(
             )
             return ShelfPull(emptySet(), 0)
         }
+        if (fetched.failed) return ShelfPull(emptySet(), 0)
         if (fetched.programs.isEmpty() && fetched.delivered <= 0) {
             rememberGuideMisses(ids, now)
             return ShelfPull(emptySet(), 0)

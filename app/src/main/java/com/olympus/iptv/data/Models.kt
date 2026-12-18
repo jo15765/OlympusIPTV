@@ -146,11 +146,13 @@ data class EpgNowNext(
 ) {
     fun nowLine(): String {
         val program = now ?: return "No EPG"
-        return "${program.timeRangeLabel()}  ${program.title}"
+        val shown = program.guideTitle.ifBlank { program.title }
+        return "${program.timeRangeLabel()}  $shown"
     }
 
     fun nextLine(): String {
         val program = next ?: return ""
-        return "Next: ${program.timeRangeLabel()}  ${program.title}"
+        val shown = program.guideTitle.ifBlank { program.title }
+        return "Next: ${program.timeRangeLabel()}  $shown"
     }
 }

@@ -66,7 +66,14 @@ class LineupClient(
             addProperty("platform", "android")
             if (replaceRejected) addProperty("reissue", true)
         }
-        val resp = runCatching { postJsonRaw("${baseUrl()}/api/register", payload, null, deviceId) }.getOrNull()
+        val registered = runCatching { postJsonRaw("${baseUrl()}/api/register", payload, null, deviceId) }
+        registered.exceptionOrNull()?.let { error ->
+            com.olympus.iptv.AppLog.info(
+                "Catalog",
+                "Device register failed: ${error.message ?: error.javaClass.simpleName}"
+            )
+        }
+        val resp = registered.getOrNull()
         val issued = resp?.get("deviceToken")?.takeIf { !it.isJsonNull }?.asString
         if (!issued.isNullOrBlank()) {
             prefs.edit().putString(key, issued).apply()
@@ -511,7 +518,8 @@ class LineupClient(
         deviceId: String,
         etag: String? = null,
         channelIds: List<String> = emptyList(),
-        retainAll: Boolean = false
+        retainAll: Boolean = false,
+        allowReissue: Boolean = true
     ): XmltvLoad {
         val ids = channelIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(40)
         val cached = fullGuideIfFresh()
@@ -552,6 +560,12 @@ class LineupClient(
                         com.olympus.iptv.AppLog.info("Guide", "Guide fetch ${guideMs()}ms unchanged asked=${ids.size}")
                     }
                     return@use XmltvLoad(unchanged = true, etag = returned)
+                }
+                if (resp.code == 401 && allowReissue && reissueAttempted.compareAndSet(false, true)) {
+                    val fresh = ensureDeviceToken(email, deviceId, replaceRejected = true)
+                    if (!fresh.isNullOrBlank() && fresh != token) {
+                        return@use fetchCloudGuide(email, deviceId, etag, channelIds, retainAll, allowReissue = false)
+                    }
                 }
                 if (!resp.isSuccessful) throw java.io.IOException("Guide HTTP ${resp.code}")
                 val seenIds = HashSet<String>()
@@ -610,13 +624,11 @@ class LineupClient(
                 XmltvLoad(programs = selected, etag = returned, delivered = seenIds.size)
             }
         }.getOrElse { error ->
-            if (BuildConfig.DEBUG) {
-                com.olympus.iptv.AppLog.info(
-                    "Guide",
-                    "Guide fetch failed in ${guideMs()}ms asked=${ids.size}: ${error.message ?: error.javaClass.simpleName}"
-                )
-            }
-            XmltvLoad()
+            com.olympus.iptv.AppLog.info(
+                "Guide",
+                "Guide fetch failed in ${guideMs()}ms asked=${ids.size}: ${error.message ?: error.javaClass.simpleName}"
+            )
+            XmltvLoad(failed = true)
         }
     }
 

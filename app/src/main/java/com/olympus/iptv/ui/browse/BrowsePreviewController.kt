@@ -35,6 +35,8 @@ class BrowsePreviewController(
     private val allowPlayback: () -> Boolean = { !touchPrimary }
 ) {
     private var previewPlayer: ExoPlayer? = null
+    private var previewPace: com.olympus.iptv.ui.player.RawStreamPace? = null
+    private var previewControl: com.olympus.iptv.ui.player.ChannelLoadControl? = null
     private var previewChannelId: String? = null
     private var previewChannel: Channel? = null
     private var previewJob: Job? = null
@@ -70,7 +72,9 @@ class BrowsePreviewController(
             pause()
             showStill(channel)
         }
-        if (!allowPlayback() || !focusAllowsPreview() || com.olympus.iptv.ui.DeviceForm.isLowRam(activity)) {
+        if (!allowPlayback() || !focusAllowsPreview() || com.olympus.iptv.ui.DeviceForm.isLowRam(activity) ||
+            com.olympus.iptv.ui.DeviceForm.lightDevice(activity)
+        ) {
             previewJob?.cancel()
             pause()
             return
@@ -135,7 +139,7 @@ class BrowsePreviewController(
 
     fun start(channel: Channel) {
         if (!allowPlayback() || channel.streamUrl.isBlank()) return
-        if (com.olympus.iptv.ui.DeviceForm.isLowRam(activity)) {
+        if (com.olympus.iptv.ui.DeviceForm.isLowRam(activity) || com.olympus.iptv.ui.DeviceForm.lightDevice(activity)) {
             showStill(channel)
             return
         }
@@ -143,11 +147,17 @@ class BrowsePreviewController(
         val player = previewPlayer ?: ExoPlayer.Builder(activity)
             .setTrackSelector(DefaultTrackSelector(activity))
             .setLoadControl(
-                com.olympus.iptv.ui.player.PlayerBuffers.preview(
-                    lowRam = com.olympus.iptv.ui.DeviceForm.isLowRam(activity)
-                )
+                com.olympus.iptv.ui.player.PlayerBuffers.channelControl(
+                    com.olympus.iptv.ui.player.PlayerBuffers.preview(
+                        lowRam = com.olympus.iptv.ui.DeviceForm.isLowRam(activity)
+                    )
+                ).also { previewControl = it }
             )
-            .setLivePlaybackSpeedControl(com.olympus.iptv.ui.player.PlayerBuffers.liveSpeedControl())
+            .setLivePlaybackSpeedControl(
+                com.olympus.iptv.ui.player.PlayerBuffers.steadySpeed(
+                    com.olympus.iptv.ui.player.PlayerBuffers.liveSpeedControl()
+                ) { previewControl?.rawLive == true }
+            )
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(activity, com.olympus.iptv.ui.player.PlayerBuffers.extractors())
                     .setDataSourceFactory(
@@ -176,6 +186,9 @@ class BrowsePreviewController(
                     }
                 })
                 previewPlayer = created
+                if (previewPace == null) {
+                    previewPace = com.olympus.iptv.ui.player.RawStreamPace { previewPlayer }.also { it.start() }
+                }
             }
         previewChannelId?.let { previous ->
             if (previous != channel.id) StreamSessions.remove("preview:$previous")
@@ -239,6 +252,8 @@ class BrowsePreviewController(
         previewJob?.cancel()
         previewChannelId?.let { StreamSessions.remove("preview:$it") }
         detachSurface(previewPlayer)
+        previewPace?.stop()
+        previewPace = null
         previewPlayer?.release()
         previewPlayer = null
         previewChannelId = null

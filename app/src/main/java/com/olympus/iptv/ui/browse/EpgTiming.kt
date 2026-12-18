@@ -18,7 +18,8 @@ object EpgTiming {
 
     fun dress(program: com.olympus.iptv.data.EpgProgram, now: Long): com.olympus.iptv.data.EpgProgram {
         if (program.guideTitle.isNotEmpty()) return program
-        val cleanTitle = DummyEpg.stripChannelNumber(program.title).ifBlank { program.title }
+        val episode = com.olympus.iptv.playlist.ShowGuide.episodeLine(program)
+        val cleanTitle = DummyEpg.stripChannelNumber(episode).ifBlank { episode }
         return program.copy(guideTitle = cleanTitle, guideClock = "")
     }
 }

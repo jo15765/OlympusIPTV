@@ -515,6 +515,7 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
             override fun onActivityDestroyed(activity: android.app.Activity) = Unit
         })
+        epgRepository.useLightGuide(com.olympus.iptv.ui.DeviceForm.lightDevice(this))
         epgRepository.attach(catalogDb, appScope) {
             kotlinx.coroutines.withTimeoutOrNull(45_000L) { catalogLiveReady?.await() }
         }

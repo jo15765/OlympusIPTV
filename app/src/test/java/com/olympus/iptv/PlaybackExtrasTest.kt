@@ -24,6 +24,9 @@ class PlaybackExtrasTest {
         assertTrue(com.olympus.iptv.ui.DeviceForm.isLowRam(true, 512L * 1024 * 1024))
         assertTrue(com.olympus.iptv.ui.DeviceForm.isLowRam(false, 256L * 1024 * 1024))
         assertFalse(com.olympus.iptv.ui.DeviceForm.isLowRam(false, 512L * 1024 * 1024))
+        assertTrue(com.olympus.iptv.ui.DeviceForm.keepsFullPath(false, 512L * 1024 * 1024))
+        assertFalse(com.olympus.iptv.ui.DeviceForm.keepsFullPath(false, 384L * 1024 * 1024))
+        assertFalse(com.olympus.iptv.ui.DeviceForm.keepsFullPath(true, 512L * 1024 * 1024))
         val hour = 60L * 60L * 1000L
         val show = com.olympus.iptv.data.EpgProgram("News", 1 * hour, 2 * hour)
         assertEquals("news@0", com.olympus.iptv.playlist.EpgWindow.key("news", 30 * 60_000L))

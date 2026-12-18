@@ -6,7 +6,9 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 object ShowGuide {
-    private val episode = Regex("""(?i)(?:S\s*\d+\s*[. ]\s*E\s*\d+|\b\d{1,2}x\d{1,3}\b)""")
+    private val episode = Regex(
+        """(?i)(?:S\s*\d{1,2}\s*[.\- ]?\s*E\s*\d{1,3}|\b\d{1,2}\s*x\s*\d{1,3}\b|(?:season|series)\s*\d{1,2}\s*(?:episode|ep\.?)\s*\d{1,3})"""
+    )
     private val marker = Regex("""(?i)(?:(?<!\d)24\s*[/\-xX]\s*7(?!\d)|(?<![a-z0-9])cm(?![a-z0-9]))""")
     private val leadingMarks = Regex("""^[\s:|\-–—]+""")
     private val leadingBar = Regex("""^\|\s*""")
@@ -15,6 +17,27 @@ object ShowGuide {
     private val cache = ConcurrentHashMap<String, List<EpgProgram>>()
 
     fun isEpisode(title: String): Boolean = episode.containsMatchIn(title)
+
+    /** First line of a guide description, when that line is the episode name. */
+    fun episodeName(description: String?): String {
+        val text = description?.replace("\r", "").orEmpty()
+        val breakAt = text.indexOf('\n')
+        if (breakAt < 0) return ""
+        val line = text.substring(0, breakAt).trim()
+        if (line.isEmpty() || line.length > 80) return ""
+        if (line.startsWith("Episodes of ", ignoreCase = true)) return ""
+        return line
+    }
+
+    fun episodeLine(program: EpgProgram): String {
+        val title = program.title.trim()
+        if (isEpisode(title) || isEpisode(program.guideTitle)) {
+            return program.guideTitle.ifBlank { title }
+        }
+        val name = episodeName(program.description)
+        if (name.isEmpty() || title.contains(name, ignoreCase = true)) return title
+        return if (title.isEmpty()) name else "$title · $name"
+    }
 
     private val episodeAt = Regex(
         """(?i)(?:S\s*(\d{1,2})\s*[. ]?\s*E\s*(\d{1,3})|(\d{1,2})\s*x\s*(\d{1,3})|(?:season|series)\s*(\d{1,2})\s*(?:episode|ep\.?)\s*(\d{1,3}))"""

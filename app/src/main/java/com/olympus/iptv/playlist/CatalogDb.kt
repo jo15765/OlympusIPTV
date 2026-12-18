@@ -20,6 +20,9 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     private val appContext = context.applicationContext
     private val filesDir = appContext.filesDir
     private val lowRamDevice = com.olympus.iptv.ui.DeviceForm.isLowRam(appContext)
+    private val lightDevice = com.olympus.iptv.ui.DeviceForm.lightDevice(appContext)
+    private val liveCountLock = Any()
+    @Volatile private var liveCountCache: LiveCountCache? = null
     private val writer = ReentrantLock()
     private val guideReadLock = Any()
     @Volatile private var guideRead: SQLiteDatabase? = null
@@ -424,6 +427,13 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             } finally {
                 db.endTransaction()
             }
+        }
+    }
+
+    fun clearAllGuideMisses(playlistId: String) {
+        if (playlistId.isBlank()) return
+        write {
+            writableDatabase.delete("guide_miss", "playlist_id=?", arrayOf(playlistId))
         }
     }
 
@@ -3030,7 +3040,18 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         now: Long = System.currentTimeMillis(),
         hiddenCountries: Set<String> = emptySet(),
         includeInternational: Boolean? = true
-    ): Map<String, Int> = read {
+    ): Map<String, Int> {
+        val cacheKey = if (lightDevice) {
+            "$playlistId:${hiddenChannels.size}:${hiddenCountries.size}:$includeInternational"
+        } else {
+            null
+        }
+        if (cacheKey != null) {
+            val held = liveCountCache
+            val elapsed = android.os.SystemClock.elapsedRealtime()
+            if (held != null && held.key == cacheKey && elapsed - held.at < 20_000L) return held.counts
+        }
+        val counts = read {
         val db = readableDatabase
         val preWindow = now + NameStrip.PRE_EVENT_WINDOW_MS
         val postGraceCutoff = now - NameStrip.POST_EVENT_GRACE_MS
@@ -3120,7 +3141,16 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         }
         if (countAdult > 0) map[AdultGroup.GROUP_ID] = countAdult
         map
+        }
+        if (cacheKey != null) {
+            synchronized(liveCountLock) {
+                liveCountCache = LiveCountCache(cacheKey, android.os.SystemClock.elapsedRealtime(), counts)
+            }
+        }
+        return counts
     }
+
+    private data class LiveCountCache(val key: String, val at: Long, val counts: Map<String, Int>)
 
     fun activeLiveCategoryCounts(
         playlistId: String,

@@ -35,7 +35,8 @@ data class XmltvLoad(
     val unchanged: Boolean = false,
     val etag: String? = null,
     /** Channel ids present before an id filter. Larger than [programs] when extra listings were dropped. */
-    val delivered: Int = 0
+    val delivered: Int = 0,
+    val failed: Boolean = false
 )
 
 class XtreamClient(

@@ -12,10 +12,13 @@ import android.os.PowerManager
 object DeviceForm {
 
     const val LOW_HEAP_BYTES = 256L * 1024L * 1024L
+    /** Heaps at or above this keep the current television playback and guide path. */
+    const val FULL_HEAP_BYTES = 448L * 1024L * 1024L
 
     @Volatile private var cachedTelevision: Boolean? = null
     @Volatile private var cachedTouchPrimary: Boolean? = null
     @Volatile private var cachedLowRam: Boolean? = null
+    @Volatile private var cachedLightDevice: Boolean? = null
     @Volatile private var cachedGoogleTvStreamer: Boolean? = null
     @Volatile private var cachedPowerSave = false
     @Volatile private var powerSaveCheckedAt = 0L
@@ -141,6 +144,22 @@ object DeviceForm {
 
     fun isLowRam(lowRamDevice: Boolean, maxMemoryBytes: Long): Boolean =
         lowRamDevice || maxMemoryBytes <= LOW_HEAP_BYTES
+
+    /**
+     * Smaller app heaps take the lighter playback and guide path.
+     * A television whose heap is at least [FULL_HEAP_BYTES] keeps the current path.
+     */
+    fun keepsFullPath(lowRamDevice: Boolean, maxMemoryBytes: Long): Boolean =
+        !isLowRam(lowRamDevice, maxMemoryBytes) && maxMemoryBytes >= FULL_HEAP_BYTES
+
+    fun lightDevice(context: Context): Boolean {
+        cachedLightDevice?.let { return it }
+        val low = isLowRam(context)
+        val heap = Runtime.getRuntime().maxMemory()
+        val light = !keepsFullPath(low, heap)
+        cachedLightDevice = light
+        return light
+    }
 
     fun isGoogleTvStreamer(context: Context): Boolean {
         cachedGoogleTvStreamer?.let { return it }

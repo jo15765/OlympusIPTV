@@ -97,6 +97,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var miniGuide: PlayerMiniGuide
     internal var statsHud: StreamStatsHud? = null
     internal var player: ExoPlayer? = null
+    private val rawPace = RawStreamPace { player }
 
     internal var queue: List<Channel> = emptyList()
     internal var index: Int = 0
@@ -247,8 +248,11 @@ class PlayerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
-        if (DeviceForm.isLowRam(this)) {
+        if (DeviceForm.isLowRam(this) || DeviceForm.lightDevice(this)) {
             com.olympus.iptv.MemoryTrim.trimForPlayback(application as OlympusIptvApp)
+        }
+        if (DeviceForm.lightDevice(this)) {
+            com.olympus.iptv.AppLog.info("Player", "Using the lighter playback path")
         }
         touchPrimary = DeviceForm.isTouchPrimary(this)
         requestedOrientation = if (touchPrimary) {
@@ -343,6 +347,7 @@ class PlayerActivity : AppCompatActivity() {
         player = newPlayer().also { exo ->
             binding.playerView.player = exo
         }
+        rawPace.start()
         if (musicPlayback) {
             binding.playerView.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
             binding.playerView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -1081,7 +1086,8 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun programLine(program: com.olympus.iptv.data.EpgProgram?, raw: String, alias: String): String? {
         program ?: return null
-        return "${program.timeRangeLabel()}  ${aliasProgram(program.title, raw, alias)}"
+        val shown = program.guideTitle.ifBlank { com.olympus.iptv.playlist.ShowGuide.episodeLine(program) }
+        return "${program.timeRangeLabel()}  ${aliasProgram(shown, raw, alias)}"
     }
 
     internal fun mediaItem(channel: Channel, title: String = lineupName(channel, channel)): MediaItem {
@@ -1111,11 +1117,15 @@ class PlayerActivity : AppCompatActivity() {
         val mode = PlayerDecoder.normalize(videoDecoder)
         playersDecoder = mode
         decoderDirty = false
-        val control = PlayerBuffers.live(
-            lowRam = DeviceForm.isLowRam(this),
-            highEndTv = DeviceForm.isHighEndTv(this),
-            timeshiftMinutes = com.olympus.iptv.data.ProFeatureStore.playback(this).timeshiftMinutes
+        val light = DeviceForm.lightDevice(this)
+        val control = PlayerBuffers.channelControl(
+            PlayerBuffers.live(
+                lowRam = DeviceForm.isLowRam(this) || light,
+                highEndTv = DeviceForm.isHighEndTv(this) && !light,
+                timeshiftMinutes = com.olympus.iptv.data.ProFeatureStore.playback(this).timeshiftMinutes
+            )
         )
+        control.lightStart = light
         val http = StreamHeaders.httpFactory(this, { playlistId }, { current })
         val loadPolicy = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(3) {
             override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
@@ -1147,7 +1157,7 @@ class PlayerActivity : AppCompatActivity() {
             }
             setParameters(builder)
         }
-        val liveSpeedControl = PlayerBuffers.liveSpeedControl()
+        val liveSpeedControl = PlayerBuffers.steadySpeed(PlayerBuffers.liveSpeedControl()) { control.rawLive }
         return ExoPlayer.Builder(this)
             .setRenderersFactory(OffsetRenderersFactory(this, mode, audioDelay))
             .setTrackSelector(trackSelector)
@@ -1158,7 +1168,8 @@ class PlayerActivity : AppCompatActivity() {
             .setHandleAudioBecomingNoisy(true)
             .build()
             .also { exo ->
-                exo.videoChangeFrameRateStrategy = androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+                exo.videoChangeFrameRateStrategy =
+                    androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
                 MobileBitrateCap.apply(this, exo)
                 exo.addListener(trackListener)
                 watchPlaybackEvents(exo)
@@ -3480,6 +3491,7 @@ class PlayerActivity : AppCompatActivity() {
         nextPlayer?.release()
         prevPlayer?.release()
         idlePlayer?.release()
+        rawPace.stop()
         player?.release()
         player = null
         StreamSessions.clear()
