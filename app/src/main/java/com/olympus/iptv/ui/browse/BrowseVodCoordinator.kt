@@ -2631,7 +2631,8 @@ internal fun BrowseActivity.selectCategory(category: Category, immediate: Boolea
         }
         showChannels()
         when {
-            railBrowse() && section == GuideSection.TV -> enterAiringProgram()
+            railBrowse() && !touchPrimary && section == GuideSection.TV -> enterAiringProgram()
+            touchPrimary && railBrowse() && section == GuideSection.TV -> openFullGuide()
             section != GuideSection.TV -> {
                 openStamp += 1
                 channelsStamp = -1

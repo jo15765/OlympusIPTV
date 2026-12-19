@@ -115,7 +115,11 @@ object DeviceCompat {
                 else -> "Set-top box"
             }
             DeviceForm.AndroidPath.ANDROID_TV -> "Android TV"
-            DeviceForm.AndroidPath.MOBILE -> if (DeviceForm.isCompact(app)) "Mobile · phone" else "Mobile · tablet or foldable"
+            DeviceForm.AndroidPath.MOBILE -> if (DeviceForm.isTablet(app)) {
+                "Mobile · tablet · " + com.olympus.iptv.data.TabletProfile.current(app)
+            } else {
+                "Mobile · phone · " + com.olympus.iptv.data.PhoneProfile.current(app)
+            }
         }
         val out = mapOf(
             "manufacturer" to Build.MANUFACTURER,

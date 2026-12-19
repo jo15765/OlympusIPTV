@@ -2065,7 +2065,8 @@ internal fun BrowseActivity.applyGuideColumns() {
         val showGroups = !immersiveGuide && (titanRails || !full || tablet)
         val showChannels = full
 
-        val showPrograms = live && full && !phoneChrome
+        val tabletPortrait = tablet && com.olympus.iptv.ui.DeviceForm.isPortrait(this)
+        val showPrograms = live && full && !phoneChrome && !tabletPortrait
         setNavExpanded(true)
         val blockChannels = live && guideMenu == GuideMenu.PROGRAMS && !phoneChrome
         channelAdapter.guideRowsFocusable = !blockChannels
@@ -2169,7 +2170,7 @@ internal fun BrowseActivity.applyGuideColumns() {
         binding.channelHeader.visibility = View.VISIBLE
         if (titanRails) {
             val groups = binding.groupColumn.layoutParams as LinearLayout.LayoutParams
-            val groupWidth = (188 * density).toInt()
+            val groupWidth = ((if (!tablet) 188 else if (com.olympus.iptv.ui.DeviceForm.windowWidthDp(this) < 900) 200 else 260) * density).toInt()
             if (groups.width != groupWidth || groups.weight != 0f) {
                 groups.width = groupWidth
                 groups.weight = 0f

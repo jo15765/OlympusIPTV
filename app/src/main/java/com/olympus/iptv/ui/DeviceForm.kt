@@ -76,8 +76,16 @@ object DeviceForm {
         }
     }
 
+    fun isTablet(context: Context): Boolean {
+        if (isTelevision(context)) return false
+        return com.olympus.iptv.data.TabletProfile.isTablet(
+            com.olympus.iptv.data.TabletProfile.smallestWidthDp(context)
+        )
+    }
+
     fun isCompact(context: Context): Boolean {
         if (isTelevision(context)) return false
+        if (isTablet(context)) return isPortrait(context)
         return windowWidthDp(context) < 900
     }
 
@@ -143,9 +151,9 @@ object DeviceForm {
         } else {
             false
         }
-        val phoneBudget = com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD &&
-            com.olympus.iptv.data.PhoneProfile.light(com.olympus.iptv.data.PhoneProfile.current(context))
-        val result = phoneBudget || smallTotalRam || isLowRam(low, Runtime.getRuntime().maxMemory())
+        val mobileBudget = com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD &&
+            com.olympus.iptv.data.MobileProfile.light(com.olympus.iptv.data.MobileProfile.current(context))
+        val result = mobileBudget || smallTotalRam || isLowRam(low, Runtime.getRuntime().maxMemory())
         cachedLowRam = result
         return result
     }
@@ -164,9 +172,9 @@ object DeviceForm {
         cachedLightDevice?.let { return it }
         val low = isLowRam(context)
         val heap = Runtime.getRuntime().maxMemory()
-        val phoneBudget = com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD &&
-            com.olympus.iptv.data.PhoneProfile.light(com.olympus.iptv.data.PhoneProfile.current(context))
-        val light = phoneBudget || !keepsFullPath(low, heap)
+        val mobileBudget = com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD &&
+            com.olympus.iptv.data.MobileProfile.light(com.olympus.iptv.data.MobileProfile.current(context))
+        val light = mobileBudget || !keepsFullPath(low, heap)
         cachedLightDevice = light
         return light
     }

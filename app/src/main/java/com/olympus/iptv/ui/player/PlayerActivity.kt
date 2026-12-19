@@ -944,7 +944,7 @@ class PlayerActivity : AppCompatActivity() {
             if (com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD) {
                 com.olympus.iptv.AppLog.info(
                     "Player",
-                    "Playback profile " + com.olympus.iptv.data.PhoneProfile.current(this@PlayerActivity)
+                    "Playback profile " + com.olympus.iptv.data.MobileProfile.current(this@PlayerActivity)
                 )
             }
             ensureEnginePlayer(useFfmpeg)
