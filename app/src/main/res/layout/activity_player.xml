@@ -19,7 +19,7 @@
         android:background="#99000000"
         android:visibility="gone" />
 
-    <SurfaceView
+    <org.videolan.libvlc.util.VLCVideoLayout
         android:id="@+id/vlcSurface"
         android:layout_width="match_parent"
         android:layout_height="match_parent"

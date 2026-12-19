@@ -267,8 +267,12 @@ class EpgEditsFragment : Fragment() {
         binding.engineState.text = engineLabel(type)
     }
 
-    private fun engineLabel(type: String): String =
-        if (PlayerEngine.isVlc(type)) getString(R.string.engine_vlc) else getString(R.string.engine_builtin)
+    private fun engineLabel(type: String): String = when (PlayerEngine.normalize(type)) {
+        PlayerEngine.STREAMLINK -> getString(R.string.engine_streamlink)
+        PlayerEngine.FFMPEG -> getString(R.string.engine_ffmpeg)
+        PlayerEngine.BUILTIN -> getString(R.string.engine_builtin)
+        else -> getString(R.string.engine_vlc)
+    }
 
     private fun cycleDecoder() {
         viewLifecycleOwner.lifecycleScope.launch {

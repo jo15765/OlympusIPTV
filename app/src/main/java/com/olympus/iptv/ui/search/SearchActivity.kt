@@ -313,6 +313,7 @@ class SearchActivity : AppCompatActivity() {
     }
 
     private fun startSearchPreview(channel: Channel) {
+        if ((application as OlympusIptvApp).fullScreenOwnsPlayback) return
         if (channel.streamUrl.isBlank()) return
         binding.searchPreview.visibility = View.VISIBLE
         if (searchPreviewId == channel.id && searchPreview != null) {

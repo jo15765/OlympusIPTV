@@ -1,21 +1,24 @@
 package com.olympus.iptv.ui.player
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
-import android.view.SurfaceHolder
-import android.view.SurfaceView
+import android.os.Build
 import com.olympus.iptv.AppLog
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.util.VLCVideoLayout
 
 /**
- * Live playback through libVLC. Hardware decode stays on, and direct rendering
- * stays off so VLC's own clock presents the frames.
+ * Live playback through libVLC. Hardware video decode stays on, direct rendering
+ * stays off, and one audio track plays on VLC's audio output.
  */
 class VlcLiveSession(
     context: Context,
-    private val surface: SurfaceView,
+    private val layout: VLCVideoLayout,
     private val onPlaying: () -> Unit,
     private val onError: () -> Unit
 ) {
@@ -23,36 +26,21 @@ class VlcLiveSession(
     private var lib: LibVLC? = null
     private var player: MediaPlayer? = null
     private var attached = false
+    private var focusRequest: AudioFocusRequest? = null
     @Volatile private var playing = false
-
-    private val holderCallback = object : SurfaceHolder.Callback {
-        override fun surfaceCreated(holder: SurfaceHolder) {
-            attach()
-        }
-
-        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-            player?.vlcVout?.setWindowSize(width, height)
-        }
-
-        override fun surfaceDestroyed(holder: SurfaceHolder) {
-            detach()
-        }
-    }
-
-    init {
-        surface.holder.addCallback(holderCallback)
-    }
 
     fun isPlaying(): Boolean = playing
 
     fun play(url: String, userAgent: String?, referer: String?) {
         val vlc = ensurePlayer()
         playing = false
+        runCatching { vlc.stop() }
+        requestAudio()
         val media = Media(vlcLib(), Uri.parse(url))
         media.setHWDecoderEnabled(true, false)
-        media.addOption(":codec=mediacodec,all")
         media.addOption(":no-mediacodec-dr")
         media.addOption(":no-omxil-dr")
+        media.addOption(":no-mediacodec-audio")
         media.addOption(":network-caching=1500")
         media.addOption(":live-caching=1500")
         media.addOption(":http-user-agent=${userAgent?.ifBlank { null } ?: "Olympus-IPTV"}")
@@ -61,7 +49,7 @@ class VlcLiveSession(
         }
         vlc.media = media
         media.release()
-        if (surface.holder.surface?.isValid == true) attach()
+        attach()
         vlc.play()
     }
 
@@ -80,8 +68,8 @@ class VlcLiveSession(
 
     fun release() {
         playing = false
-        surface.holder.removeCallback(holderCallback)
         detach()
+        abandonAudio()
         runCatching { player?.release() }
         player = null
         runCatching { lib?.release() }
@@ -93,12 +81,12 @@ class VlcLiveSession(
         val created = LibVLC(
             app,
             arrayListOf(
+                "--aout=android_audiotrack",
+                "--no-mediacodec-audio",
                 "--network-caching=1500",
                 "--live-caching=1500",
                 "--no-mediacodec-dr",
-                "--no-omxil-dr",
-                "--drop-late-frames",
-                "--skip-frames"
+                "--no-omxil-dr"
             )
         )
         lib = created
@@ -108,16 +96,19 @@ class VlcLiveSession(
     private fun ensurePlayer(): MediaPlayer {
         player?.let { return it }
         val created = MediaPlayer(vlcLib())
+        created.setAudioOutput("android_audiotrack")
+        created.setVolume(100)
         created.setEventListener { event ->
             when (event.type) {
-                MediaPlayer.Event.Playing -> {
+                MediaPlayer.Event.Playing, MediaPlayer.Event.ESAdded -> {
                     playing = true
-                    surface.post { onPlaying() }
+                    ensureAudioTrack(created)
+                    if (event.type == MediaPlayer.Event.Playing) layout.post { onPlaying() }
                 }
                 MediaPlayer.Event.EncounteredError -> {
                     playing = false
                     AppLog.error("Player", "VLC could not play this channel", null)
-                    surface.post { onError() }
+                    layout.post { onError() }
                 }
                 MediaPlayer.Event.Stopped, MediaPlayer.Event.EndReached -> playing = false
             }
@@ -126,21 +117,60 @@ class VlcLiveSession(
         return created
     }
 
+    private fun ensureAudioTrack(created: MediaPlayer) {
+        val selected = created.audioTrack
+        val count = created.audioTracksCount
+        if (count > 0 && selected < 0) {
+            val first = created.audioTracks?.firstOrNull { it.id >= 0 }
+            if (first != null) created.setAudioTrack(first.id)
+        }
+        AppLog.info(
+            "Player",
+            "VLC audio tracks=$count selected=${created.audioTrack} volume=${created.volume}"
+        )
+    }
+
+    private fun requestAudio() {
+        val manager = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            val request = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener { }
+                .build()
+                .also { focusRequest = it }
+            manager.requestAudioFocus(request)
+        } else {
+            @Suppress("DEPRECATION")
+            manager.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+        }
+    }
+
+    private fun abandonAudio() {
+        val manager = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val request = focusRequest
+        if (Build.VERSION.SDK_INT >= 26 && request != null) {
+            manager.abandonAudioFocusRequest(request)
+        } else {
+            @Suppress("DEPRECATION")
+            manager.abandonAudioFocus(null)
+        }
+    }
+
     private fun attach() {
         val vlc = player ?: return
         if (attached) return
-        val vout = vlc.vlcVout
-        vout.setVideoView(surface)
-        vout.attachViews()
+        vlc.attachViews(layout, null, false, false)
         attached = true
-        val width = surface.width
-        val height = surface.height
-        if (width > 0 && height > 0) vout.setWindowSize(width, height)
     }
 
     private fun detach() {
         if (!attached) return
-        runCatching { player?.vlcVout?.detachViews() }
+        runCatching { player?.detachViews() }
         attached = false
     }
 }

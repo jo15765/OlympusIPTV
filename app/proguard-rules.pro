@@ -30,6 +30,9 @@
 
 -keep class org.videolan.libvlc.** { *; }
 -dontwarn org.videolan.**
+-keep class io.github.anilbeesetti.nextlib.** { *; }
+-dontwarn io.github.anilbeesetti.nextlib.**
+-keep class com.chaquo.python.** { *; }
 
 -dontwarn okhttp3.**
 -dontwarn okio.**

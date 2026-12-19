@@ -4,6 +4,7 @@ import java.util.zip.GZIPOutputStream
 
 plugins {
     alias(libs.plugins.android.application)
+    id("com.chaquo.python")
 }
 
 fun localProperty(name: String): String = Properties().apply {
@@ -52,6 +53,9 @@ android {
         versionCode = 386
         versionName = "0.3.59"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
+        }
         buildConfigField("String", "WATCHMODE_API_KEY", "\"$watchmodeKey\"")
         buildConfigField("String", "OPENSUBTITLES_API_KEY", "\"$opensubtitlesKey\"")
         buildConfigField("String", "MAILGUN_API_KEY", "\"$mailgunKey\"")
@@ -165,6 +169,16 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.11"
+        buildPython("C:/Users/chalu/AppData/Local/Programs/Python/Python311/python.exe")
+        pip {
+            install("streamlink==8.6.3")
+        }
     }
 }
 
@@ -303,6 +317,7 @@ dependencies {
     implementation(libs.coil.network.okhttp)
     implementation(libs.androidx.profileinstaller)
     implementation(libs.libvlc)
+    implementation(libs.nextlib.media3ext)
     implementation(libs.smbj)
     implementation(libs.bouncycastle)
     testImplementation(libs.junit)

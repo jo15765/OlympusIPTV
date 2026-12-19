@@ -94,7 +94,11 @@ class BrowsePreviewController(
         }
     }
 
+    private fun fullScreenOwnsPlayback(): Boolean =
+        (activity.application as OlympusIptvApp).fullScreenOwnsPlayback
+
     private fun playWhenReady(channel: Channel) {
+        if (fullScreenOwnsPlayback()) return
         val immediate = binding.previewCard.visibility == android.view.View.VISIBLE
         if (channel.id == previewChannelId && previewPlayer != null) {
             if (previewPlayer?.playWhenReady == false) {
@@ -138,6 +142,7 @@ class BrowsePreviewController(
     }
 
     fun start(channel: Channel) {
+        if (fullScreenOwnsPlayback()) return
         if (!allowPlayback() || channel.streamUrl.isBlank()) return
         if (com.olympus.iptv.ui.DeviceForm.isLowRam(activity) || com.olympus.iptv.ui.DeviceForm.lightDevice(activity)) {
             showStill(channel)

@@ -201,6 +201,7 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
     }
     @Volatile var warmPlayer: androidx.media3.exoplayer.ExoPlayer? = null
     @Volatile var warmChannelId: String? = null
+    @Volatile var fullScreenOwnsPlayback: Boolean = false
 
     @Volatile private var warmed = false
 

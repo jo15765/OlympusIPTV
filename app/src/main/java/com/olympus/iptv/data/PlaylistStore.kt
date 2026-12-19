@@ -68,6 +68,7 @@ class PlaylistStore(private val context: Context) {
     private val queueKey = stringPreferencesKey("queue_json")
     private val playlistOrderKey = stringPreferencesKey("playlist_order_json")
     private val playerEngineKey = stringPreferencesKey("player_engine")
+    private val playbackProfileKey = stringPreferencesKey("playback_profile")
     private val videoDecoderKey = stringPreferencesKey("video_decoder")
     private val tmdbItemsLimitKey = intPreferencesKey("tmdb_items_limit")
     private val scrobblerProviderKey = stringPreferencesKey("scrobbler_provider")
@@ -736,6 +737,7 @@ class PlaylistStore(private val context: Context) {
             prefs.remove(queueKey)
             prefs.remove(playlistOrderKey)
             prefs.remove(playerEngineKey)
+            prefs.remove(playbackProfileKey)
             prefs.remove(videoDecoderKey)
             prefs.remove(tmdbItemsLimitKey)
             prefs.remove(scrobblerProviderKey)
@@ -808,14 +810,32 @@ class PlaylistStore(private val context: Context) {
 
     suspend fun playerEngine(): String {
         playerEngineCache?.let { return it }
-        val value = PlayerEngine.normalize(currentPrefs()[playerEngineKey])
+        val prefs = currentPrefs()
+        val profile = PlaybackProfile.current()
+        val saved = prefs[playerEngineKey]
+        val value = if (profile == PlaybackProfile.ONN && prefs[playbackProfileKey] != PlaybackProfile.ONN_STREAMLINK) {
+            editPrefs { edit ->
+                edit[playerEngineKey] = PlayerEngine.STREAMLINK
+                edit[playbackProfileKey] = PlaybackProfile.ONN_STREAMLINK
+            }
+            PlayerEngine.STREAMLINK
+        } else if (!saved.isNullOrBlank()) {
+            PlayerEngine.normalize(saved)
+        } else {
+            PlaybackProfile.defaultEngine(profile)
+        }
         playerEngineCache = value
         return value
     }
 
     suspend fun savePlayerEngine(type: String) {
         val chosen = PlayerEngine.normalize(type)
-        editPrefs { prefs -> prefs[playerEngineKey] = chosen }
+        editPrefs { prefs ->
+            prefs[playerEngineKey] = chosen
+            if (PlaybackProfile.current() == PlaybackProfile.ONN) {
+                prefs[playbackProfileKey] = PlaybackProfile.ONN_STREAMLINK
+            }
+        }
         playerEngineCache = chosen
     }
 

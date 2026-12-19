@@ -204,6 +204,8 @@ class PlayerActivity : AppCompatActivity() {
     internal var skipIntroSeries = emptySet<String>()
     private var vlcSession: VlcLiveSession? = null
     private var vlcLive = false
+    private var ffmpegPlayer = false
+    private var streamlinkLocal: String? = null
     private var videoDecoder = PlayerDecoder.HARDWARE
     private var playersDecoder = PlayerDecoder.HARDWARE
     private var decoderDirty = false
@@ -905,10 +907,29 @@ class PlayerActivity : AppCompatActivity() {
         playJob = lifecycleScope.launch {
             try {
             val savedId = playlistId
-            val engine = withContext(Dispatchers.IO) {
-                (application as OlympusIptvApp).playlistStore.playerEngine()
+            val forcedEngine = if (BuildConfig.DEBUG) {
+                intent.getStringExtra("engine") ?: debugEngineProperty()
+            } else {
+                null
+            }
+            val engine = if (!forcedEngine.isNullOrBlank()) {
+                PlayerEngine.normalize(forcedEngine)
+            } else {
+                withContext(Dispatchers.IO) {
+                    (application as OlympusIptvApp).playlistStore.playerEngine()
+                }
             }
             val useVlc = !isVod && !musicPlayback && PlayerEngine.isVlc(engine)
+            val useStreamlink = !isVod && !musicPlayback && PlayerEngine.isStreamlink(engine)
+            val useFfmpeg = !isVod && !musicPlayback && PlayerEngine.isFfmpeg(engine)
+            com.olympus.iptv.data.PlaybackProfile.current()?.let { profile ->
+                com.olympus.iptv.AppLog.info("Player", "Playback profile $profile")
+            }
+            ensureEnginePlayer(useFfmpeg)
+            if (!useStreamlink) {
+                streamlinkLocal = null
+                StreamlinkBridge.stop()
+            }
             val fastLive = !isVod && seed.streamUrl.isNotBlank()
             var earlyExo: ExoPlayer? = null
             if (fastLive && useVlc) {
@@ -930,7 +951,7 @@ class PlayerActivity : AppCompatActivity() {
                 applyChannelDelay(seed)
                 StreamSessions.set(seed.id, seed.name, "Playing")
                 showConnectingBadge(true)
-            } else if (fastLive) {
+            } else if (fastLive && !useStreamlink) {
                 hideVlcSurface()
                 val warmed = takeGuideWarm(seed.id) ?: takeSpare(seed.id)
                 current = seed
@@ -950,7 +971,10 @@ class PlayerActivity : AppCompatActivity() {
                     holdRadioSurface()
                     earlyExo = warmed
                 } else {
-                    val exo = player ?: return@launch
+                    val exo = player ?: newPlayer().also {
+                        player = it
+                        binding.playerView.player = it
+                    }
                     watchPlaybackEvents(exo)
                     exo.setMediaItem(mediaItem(seed), true)
                     exo.prepare()
@@ -1035,6 +1059,25 @@ class PlayerActivity : AppCompatActivity() {
                 startVlc(channel)
             } else if (earlyExo == null) {
                 hideVlcSurface()
+                if (useStreamlink) {
+                    val headers = StreamHeaders.lookup(this@PlayerActivity, playlistId, channel)
+                    val playable = com.olympus.iptv.playlist.LiveStreamUrl.playable(channel)
+                    streamlinkLocal = try {
+                        withContext(Dispatchers.IO) {
+                            StreamlinkBridge.start(
+                                this@PlayerActivity,
+                                playable,
+                                headers.userAgent,
+                                headers.referer
+                            )
+                        }
+                    } catch (error: Exception) {
+                        AppLog.error("Player", "Streamlink could not open this channel", error)
+                        showPlaybackError(getString(R.string.playback_issue_provider))
+                        return@launch
+                    }
+                }
+                if (useFfmpeg) AppLog.info("Player", "Live player FFmpeg")
                 val resumeAt = startAt ?: resumePosition(channel)
                 val playAt = if (
                     startAt == null &&
@@ -1061,7 +1104,10 @@ class PlayerActivity : AppCompatActivity() {
                     if (previous != null && previous !== warmed) recycle(previous)
                     holdRadioSurface()
                 } else {
-                    val exo = player ?: return@launch
+                    val exo = player ?: newPlayer().also {
+                        player = it
+                        binding.playerView.player = it
+                    }
                     watchPlaybackEvents(exo)
                     exo.setMediaItem(mediaItem(channel), true)
                     if (playAt > 0L) exo.seekTo(playAt)
@@ -1122,6 +1168,9 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun showVlcSurface() {
         vlcLive = true
+        (application as OlympusIptvApp).fullScreenOwnsPlayback = true
+        silenceSecondPlayer()
+        binding.playerView.player = null
         binding.playerSplit.visibility = View.GONE
         binding.vlcSurface.visibility = View.VISIBLE
         binding.vlcSurface.keepScreenOn = true
@@ -1133,13 +1182,24 @@ class PlayerActivity : AppCompatActivity() {
         binding.vlcSurface.visibility = View.GONE
         binding.vlcSurface.keepScreenOn = false
         binding.playerSplit.visibility = View.VISIBLE
+        if (binding.playerView.player == null) binding.playerView.player = player
     }
 
     private fun startVlc(channel: Channel) {
         showVlcSurface()
-        player?.playWhenReady = false
-        player?.stop()
-        player?.clearMediaItems()
+        recoverJob?.cancel()
+        bufferWatchToken += 1
+        player?.let { exo ->
+            playbackWatch?.let { watch -> runCatching { exo.removeListener(watch) } }
+            exo.volume = 0f
+            exo.playWhenReady = false
+            exo.clearVideoSurface()
+            exo.stop()
+            exo.clearMediaItems()
+            exo.release()
+        }
+        player = null
+        binding.playerView.player = null
         val headers = StreamHeaders.lookup(this, playlistId, channel)
         val session = vlcSession ?: VlcLiveSession(
             this,
@@ -1163,7 +1223,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     internal fun mediaItem(channel: Channel, title: String = lineupName(channel, channel)): MediaItem {
-        val playUrl = com.olympus.iptv.playlist.LiveStreamUrl.playable(channel)
+        val playUrl = streamlinkLocal ?: com.olympus.iptv.playlist.LiveStreamUrl.playable(channel)
         val builder = MediaItem.Builder()
             .setUri(playUrl)
             .setMediaMetadata(
@@ -1221,6 +1281,7 @@ class PlayerActivity : AppCompatActivity() {
                 .setAllowAudioMixedMimeTypeAdaptiveness(true)
                 .setAllowVideoNonSeamlessAdaptiveness(true)
                 .setExceedRendererCapabilitiesIfNecessary(true)
+                .setTunnelingEnabled(tunnelingRequested())
             if (proPlayback.preferredAudioLang.isNotBlank()) {
                 builder.setPreferredAudioLanguage(proPlayback.preferredAudioLang)
             }
@@ -1230,8 +1291,17 @@ class PlayerActivity : AppCompatActivity() {
             setParameters(builder)
         }
         val liveSpeedControl = PlayerBuffers.steadySpeed(PlayerBuffers.liveSpeedControl()) { control.rawLive }
+        val renderers = if (ffmpegPlayer) {
+            io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory(this)
+                .setEnableDecoderFallback(true)
+                .setExtensionRendererMode(
+                    androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                )
+        } else {
+            OffsetRenderersFactory(this, mode, audioDelay)
+        }
         return ExoPlayer.Builder(this)
-            .setRenderersFactory(OffsetRenderersFactory(this, mode, audioDelay))
+            .setRenderersFactory(renderers)
             .setTrackSelector(trackSelector)
             .setLoadControl(control)
             .setMediaSourceFactory(mediaSourceFactory)
@@ -1246,7 +1316,28 @@ class PlayerActivity : AppCompatActivity() {
                 exo.addListener(trackListener)
                 watchPlaybackEvents(exo)
                 applyNightMode(exo)
+                if (ffmpegPlayer) {
+                    exo.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                        override fun onVideoDecoderInitialized(
+                            eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                            decoderName: String,
+                            initializedTimestampMs: Long,
+                            initializationDurationMs: Long
+                        ) {
+                            AppLog.info("Player", "FFmpeg video decoder $decoderName")
+                        }
+                    })
+                }
             }
+    }
+
+    private fun ensureEnginePlayer(ffmpeg: Boolean) {
+        if (ffmpegPlayer == ffmpeg && player != null) return
+        player?.release()
+        ffmpegPlayer = ffmpeg
+        val created = newPlayer()
+        player = created
+        binding.playerView.player = created
     }
 
     private fun applyNightMode(exo: ExoPlayer) {
@@ -1339,6 +1430,7 @@ class PlayerActivity : AppCompatActivity() {
                 if (player !== exo) return
                 lastVideoFrameAt = SystemClock.elapsedRealtime()
                 onBufferingEnded()
+                matchFrameRate()
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -1577,6 +1669,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun recoverLive(exo: ExoPlayer, channel: Channel, error: PlaybackException?) {
+        if (vlcLive) return
         val token = playbackToken
         recoverJob?.cancel()
         val behind = error?.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
@@ -1756,6 +1849,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun recoverFrozenLive(exo: ExoPlayer, channel: Channel) {
+        if (vlcLive) return
         val now = SystemClock.elapsedRealtime()
         if (player !== exo || current?.id != channel.id || isDestroyed) return
         if (!exo.playWhenReady || !isLiveNow(channel)) return
@@ -1783,7 +1877,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun rebuildLivePlayer(stale: ExoPlayer, channel: Channel) {
-        if (player !== stale || isDestroyed) return
+        if (vlcLive || player !== stale || isDestroyed) return
         runCatching {
             val fresh = newPlayer()
             player = fresh
@@ -1844,6 +1938,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun reloadLiveEdge(exo: ExoPlayer, channel: Channel) {
+        if (vlcLive) return
         if (player !== exo || isDestroyed) return
         runCatching {
             val item = exo.currentMediaItem ?: mediaItem(channel)
@@ -2731,7 +2826,6 @@ class PlayerActivity : AppCompatActivity() {
 
     internal fun matchFrameRate() {
         if (!autoFrameRate || Build.VERSION.SDK_INT < 30 || !::binding.isInitialized) return
-        if (isLiveNow()) return
         val fps = player?.videoFormat?.frameRate ?: return
         val target = FrameRateMatch.targetHz(fps)
         if (target <= 0f || target == lastAppliedFrameRateHz) return
@@ -2739,9 +2833,8 @@ class PlayerActivity : AppCompatActivity() {
         val surface = surfaceView.holder.surface
         if (!surface.isValid) return
         lastAppliedFrameRateHz = target
-        runCatching {
+        val applied = runCatching {
             if (Build.VERSION.SDK_INT >= 31) {
-
                 surface.setFrameRate(
                     target,
                     android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
@@ -2750,7 +2843,34 @@ class PlayerActivity : AppCompatActivity() {
             } else {
                 surface.setFrameRate(target, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
             }
+        }.isSuccess
+        if (applied) {
+            com.olympus.iptv.AppLog.info("Player", "Frame rate ${target}Hz for ${fps}fps")
+        }
+    }
+
+    private fun clearFrameRate() {
+        lastAppliedFrameRateHz = 0f
+        if (Build.VERSION.SDK_INT < 30 || !::binding.isInitialized) return
+        val surfaceView = binding.playerView.videoSurfaceView as? android.view.SurfaceView ?: return
+        val surface = surfaceView.holder.surface
+        if (!surface.isValid) return
+        runCatching {
+            surface.setFrameRate(0f, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
         }.let { }
+    }
+
+    private fun tunnelingRequested(): Boolean {
+        val on = debugProperty("debug.olympus.tunnel") == "1"
+        if (on) com.olympus.iptv.AppLog.info("Player", "Tunneling on")
+        return on
+    }
+
+    private fun debugProperty(name: String): String? {
+        return runCatching {
+            val method = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+            (method.invoke(null, name) as? String)?.trim()?.ifBlank { null }
+        }.getOrNull()
     }
 
     private fun switchMultiAudio(primary: Boolean): Boolean {
@@ -2972,6 +3092,10 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun syncMultiView(channel: Channel?) {
         if (!::binding.isInitialized) return
+        if (vlcLive) {
+            silenceSecondPlayer()
+            return
+        }
         if (touchPrimary || !multiViewEnabled || !isLiveNow(channel)) {
             stopSecondary()
             return
@@ -2992,8 +3116,8 @@ class PlayerActivity : AppCompatActivity() {
             val loaded = listed ?: withContext(Dispatchers.IO) {
                 (application as OlympusIptvApp).catalogDb.readChannel(savedId, CatalogDb.LIVE, previousId)
             }
-            if (loaded == null || loaded.streamUrl.isBlank() || !isLiveNow(loaded)) {
-                stopSecondary()
+            if (vlcLive || loaded == null || loaded.streamUrl.isBlank() || !isLiveNow(loaded)) {
+                if (vlcLive) silenceSecondPlayer() else stopSecondary()
                 return@launch
             }
             startSecondary(loaded)
@@ -3001,6 +3125,10 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun startSecondary(channel: Channel) {
+        if (vlcLive) {
+            silenceSecondPlayer()
+            return
+        }
         clearSpare(1)
         clearSpare(-1)
         val primary = binding.playerView.layoutParams as android.widget.LinearLayout.LayoutParams
@@ -3025,6 +3153,20 @@ class PlayerActivity : AppCompatActivity() {
         paintActivePane()
     }
 
+    private fun silenceSecondPlayer() {
+        if (!::binding.isInitialized) return
+        binding.playerViewB.player = null
+        binding.playerViewB.visibility = View.GONE
+        val exo = secondaryPlayer ?: return
+        secondaryPlayer = null
+        exo.volume = 0f
+        exo.playWhenReady = false
+        exo.clearVideoSurface()
+        exo.stop()
+        exo.clearMediaItems()
+        recycle(exo)
+    }
+
     private fun stopSecondary() {
         if (!::binding.isInitialized) return
         binding.playerViewB.player = null
@@ -3039,7 +3181,7 @@ class PlayerActivity : AppCompatActivity() {
         secondaryPlayer = null
         binding.playerView.foreground = null
         binding.playerViewB.foreground = null
-        player?.volume = 1f
+        if (!vlcLive) player?.volume = 1f
         audioOnPrimary = true
         if (exo != null) {
             exo.volume = 1f
@@ -3462,6 +3604,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        (application as OlympusIptvApp).fullScreenOwnsPlayback = true
         hookReconnect()
         if (streamsReleased && current != null && !isFinishing) {
             streamsReleased = false
@@ -3516,6 +3659,8 @@ class PlayerActivity : AppCompatActivity() {
         hideHandler.removeCallbacks(seekTick)
         super.onStop()
         if (!keepPip) {
+            (application as OlympusIptvApp).fullScreenOwnsPlayback = false
+            clearFrameRate()
             dropOpenStreams()
         }
     }
@@ -3534,6 +3679,8 @@ class PlayerActivity : AppCompatActivity() {
             it.clearMediaItems()
         }
         vlcSession?.stop()
+        streamlinkLocal = null
+        StreamlinkBridge.stop()
         StreamSessions.clear()
         streamsReleased = true
     }
@@ -3576,9 +3723,15 @@ class PlayerActivity : AppCompatActivity() {
         vlcSession?.release()
         vlcSession = null
         vlcLive = false
+        streamlinkLocal = null
+        StreamlinkBridge.stop()
+        (application as OlympusIptvApp).fullScreenOwnsPlayback = false
+        clearFrameRate()
         StreamSessions.clear()
         super.onDestroy()
     }
+
+    private fun debugEngineProperty(): String? = debugProperty("debug.olympus.engine")
 
     companion object {
         private const val INITIAL_SPOOL_LOG_MS = 1_500L
