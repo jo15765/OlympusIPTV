@@ -47,13 +47,24 @@ Thumbs.db
 portal/data/*.json
 olympus-source.zip
 
-# Local measurement scripts and captures. The app bridge stays in app/src/main/python/.
+# Local measurement and phone-scan scripts. The app bridge stays in app/src/main/python/.
 /olympus-diag/
 /tmp/
 *.diag.py
+*.py
+!app/src/main/python/*.py
 /watch_*.py
 /onn_*.py
 /shield_*.py
+/phone_*.py
+/scan_*.py
+/copy_*.py
+/restore_*.py
+/wait_*.py
+/tap_*.py
+/walk_*.py
+/check_*.py
+/play_*.py
 
 # Apple / Xcode build output & signing
 apple/.build/

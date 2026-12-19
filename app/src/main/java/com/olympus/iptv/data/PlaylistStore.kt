@@ -813,12 +813,20 @@ class PlaylistStore(private val context: Context) {
         val prefs = currentPrefs()
         val profile = PlaybackProfile.current()
         val saved = prefs[playerEngineKey]
+        val phone = if (com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD) PhoneProfile.current(context) else null
         val value = if (profile == PlaybackProfile.ONN && prefs[playbackProfileKey] != PlaybackProfile.ONN_STREAMLINK) {
             editPrefs { edit ->
                 edit[playerEngineKey] = PlayerEngine.STREAMLINK
                 edit[playbackProfileKey] = PlaybackProfile.ONN_STREAMLINK
             }
             PlayerEngine.STREAMLINK
+        } else if (phone != null && prefs[playbackProfileKey] != phone) {
+            val engine = PhoneProfile.defaultEngine(phone)
+            editPrefs { edit ->
+                edit[playerEngineKey] = engine
+                edit[playbackProfileKey] = phone
+            }
+            engine
         } else if (!saved.isNullOrBlank()) {
             PlayerEngine.normalize(saved)
         } else {
@@ -834,6 +842,8 @@ class PlaylistStore(private val context: Context) {
             prefs[playerEngineKey] = chosen
             if (PlaybackProfile.current() == PlaybackProfile.ONN) {
                 prefs[playbackProfileKey] = PlaybackProfile.ONN_STREAMLINK
+            } else if (com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD) {
+                prefs[playbackProfileKey] = PhoneProfile.current(context)
             }
         }
         playerEngineCache = chosen

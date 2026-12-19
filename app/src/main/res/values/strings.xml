@@ -128,6 +128,7 @@
     <string name="nav_about">About</string>
     <string name="nav_reminders">Reminders</string>
     <string name="favorites_setup_again">Favorites Setup</string>
+    <string name="favorites_setup_short">Setup</string>
     <string name="nav_admin">Settings</string>
     <string name="nav_library">My Library</string>
     <string name="welcome_title">Welcome to OlympusIPTV Player</string>
@@ -358,6 +359,7 @@
     <string name="strip_done">Saved. %1$d channel names were updated.</string>
     <string name="strip_cleared">Cleared. Channel names are no longer rewritten.</string>
     <string name="nav_fresh">New / Just Added</string>
+    <string name="nav_fresh_short">Just Added</string>
     <string name="nav_queue">Queue</string>
     <string name="queue_title">Queue</string>
     <string name="queue_empty">Nothing is queued. Hold the center button on a movie or a series, then choose Add to Queue.</string>

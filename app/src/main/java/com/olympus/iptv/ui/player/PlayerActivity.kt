@@ -210,6 +210,7 @@ class PlayerActivity : AppCompatActivity() {
     private var playersDecoder = PlayerDecoder.HARDWARE
     private var decoderDirty = false
     private var pipSwipeHome = true
+    private var leavingToGuide = false
     internal var scrobble = PlaylistStore.ScrobbleConfig(
         provider = Scrobbler.NONE,
         simklToken = "",
@@ -261,7 +262,12 @@ class PlayerActivity : AppCompatActivity() {
         }
         touchPrimary = DeviceForm.isTouchPrimary(this)
         requestedOrientation = if (touchPrimary) {
-            rememberedPhoneOrientation()
+            val locked = rememberedPhoneOrientation()
+            if (locked != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                locked
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
         } else {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
@@ -750,10 +756,20 @@ class PlayerActivity : AppCompatActivity() {
     internal fun tuneChannelById(id: String) = playById(id)
 
     private fun exitToGuide() {
+        leavingToGuide = true
         hideHandler.removeCallbacks(leaveAfterBack)
         lastBackAt = 0L
         inPip = false
         pipPending = false
+        if (Build.VERSION.SDK_INT >= 31) {
+            runCatching {
+                setPictureInPictureParams(
+                    android.app.PictureInPictureParams.Builder()
+                        .setAutoEnterEnabled(false)
+                        .build()
+                )
+            }
+        }
         unregisterPipReceiver()
         dropOpenStreams()
         armBrowseBack()
@@ -924,6 +940,12 @@ class PlayerActivity : AppCompatActivity() {
             val useFfmpeg = !isVod && !musicPlayback && PlayerEngine.isFfmpeg(engine)
             com.olympus.iptv.data.PlaybackProfile.current()?.let { profile ->
                 com.olympus.iptv.AppLog.info("Player", "Playback profile $profile")
+            }
+            if (com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD) {
+                com.olympus.iptv.AppLog.info(
+                    "Player",
+                    "Playback profile " + com.olympus.iptv.data.PhoneProfile.current(this@PlayerActivity)
+                )
             }
             ensureEnginePlayer(useFfmpeg)
             if (!useStreamlink) {
@@ -2767,12 +2789,8 @@ class PlayerActivity : AppCompatActivity() {
         channel: Channel,
         program: com.olympus.iptv.data.EpgProgram?
     ) {
-        val url = if (program != null && channel.supportsCatchup()) {
-            com.olympus.iptv.playlist.CatchupUrls.url(playlist, channel, program)
-        } else {
-            null
-        }
-        val show = CatchupPrompt.shouldOffer(System.currentTimeMillis(), program, url != null)
+        val url = null
+        val show = false
         catchupUrl = if (show) url else null
         if (!::binding.isInitialized) return
         binding.catchupStart.visibility = if (show) View.VISIBLE else View.GONE
@@ -3496,7 +3514,7 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
         val playing = player?.playWhenReady == true || radioOn
-        if (pipSwipeHome && canEnterPip() && playing && !DeviceForm.isTelevision(this)) {
+        if (!leavingToGuide && pipSwipeHome && canEnterPip() && playing && !DeviceForm.isTelevision(this)) {
             enterPip(manual = false)
         }
     }

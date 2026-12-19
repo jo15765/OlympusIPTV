@@ -3041,7 +3041,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         hiddenCountries: Set<String> = emptySet(),
         includeInternational: Boolean? = true
     ): Map<String, Int> {
-        val cacheKey = if (lightDevice) {
+        val cacheKey = if (lightDevice || com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD) {
             "$playlistId:${hiddenChannels.size}:${hiddenCountries.size}:$includeInternational"
         } else {
             null

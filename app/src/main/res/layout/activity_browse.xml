@@ -347,7 +347,8 @@
                 android:descendantFocusability="afterDescendants"
                 android:fillViewport="false"
                 android:focusable="false"
-                android:paddingHorizontal="20dp"
+                android:paddingHorizontal="12dp"
+                android:requiresFadingEdge="horizontal"
                 android:scrollbars="none">
 
                 <LinearLayout
@@ -635,7 +636,8 @@
                 android:descendantFocusability="afterDescendants"
                 android:fillViewport="false"
                 android:focusable="false"
-                android:paddingHorizontal="16dp"
+                android:paddingHorizontal="12dp"
+                android:requiresFadingEdge="horizontal"
                 android:scrollbars="none"
                 android:visibility="gone">
 

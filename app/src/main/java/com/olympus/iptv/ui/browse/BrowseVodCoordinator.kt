@@ -2037,13 +2037,14 @@ internal fun BrowseActivity.fillCachedEpg(channels: List<Channel>, categoryId: S
         if (pending.isEmpty()) return
         lifecycleScope.launch(Dispatchers.IO) {
             val db = (application as OlympusIptvApp).catalogDb
-            val lookupIds = ArrayList<String>(pending.size)
-            for (channel in pending) lookupIds.add(channel.epgChannelId ?: channel.id)
+            val lookupIds = ArrayList<String>(pending.size * 2)
+            for (channel in pending) lookupIds.addAll(epgRepo.guideKeys(channel))
             val byKey = runCatching { db.readEpgForChannels(savedId, lookupIds) }.getOrDefault(emptyMap())
             val loaded = ArrayList<Pair<String, com.olympus.iptv.data.EpgNowNext>>(pending.size)
             for (channel in pending) {
-                val programs = byKey[channel.epgChannelId ?: channel.id] ?: continue
-                if (programs.isEmpty()) continue
+                val programs = epgRepo.guideKeys(channel).firstNotNullOfOrNull { key ->
+                    byKey[key]?.takeIf { it.isNotEmpty() }
+                } ?: continue
                 loaded.add(channel.id to com.olympus.iptv.playlist.EpgUtils.nowNext(programs))
             }
             if (loaded.isEmpty()) return@launch

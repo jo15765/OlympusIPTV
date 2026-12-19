@@ -13,7 +13,7 @@ object DeviceForm {
 
     /**
      * The three Android flows. Set-top boxes and Android TV share the `tv` APK.
-     * Mobile is the `mobile` APK, and that work is paused.
+     * Mobile is the `mobile` APK for a phone, tablet, or foldable.
      */
     enum class AndroidPath { SET_TOP, ANDROID_TV, MOBILE }
 
@@ -143,7 +143,9 @@ object DeviceForm {
         } else {
             false
         }
-        val result = smallTotalRam || isLowRam(low, Runtime.getRuntime().maxMemory())
+        val phoneBudget = com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD &&
+            com.olympus.iptv.data.PhoneProfile.light(com.olympus.iptv.data.PhoneProfile.current(context))
+        val result = phoneBudget || smallTotalRam || isLowRam(low, Runtime.getRuntime().maxMemory())
         cachedLowRam = result
         return result
     }
@@ -162,7 +164,9 @@ object DeviceForm {
         cachedLightDevice?.let { return it }
         val low = isLowRam(context)
         val heap = Runtime.getRuntime().maxMemory()
-        val light = !keepsFullPath(low, heap)
+        val phoneBudget = com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD &&
+            com.olympus.iptv.data.PhoneProfile.light(com.olympus.iptv.data.PhoneProfile.current(context))
+        val light = phoneBudget || !keepsFullPath(low, heap)
         cachedLightDevice = light
         return light
     }

@@ -1937,8 +1937,10 @@ internal fun BrowseActivity.paintQueueChip() {
 
 internal fun BrowseActivity.enlargeTouchChips() {
         if (!touchPrimary) return
-        val min = (48 * resources.displayMetrics.density).toInt()
-        val padH = (16 * resources.displayMetrics.density).toInt()
+        val density = resources.displayMetrics.density
+        val compact = com.olympus.iptv.ui.DeviceForm.isCompact(this)
+        val min = (48 * density).toInt()
+        val padH = ((if (compact) 10 else 16) * density).toInt()
         listOf(
             binding.btnFavoritesSetup, binding.btnQueue, binding.btnFresh,
             binding.btnRemind, binding.btnParental, binding.btnLastGroup,
@@ -1951,6 +1953,35 @@ internal fun BrowseActivity.enlargeTouchChips() {
             chip.minHeight = min
             chip.setPadding(padH, chip.paddingTop, padH, chip.paddingBottom)
             chip.isFocusableInTouchMode = false
+        }
+        if (compact) {
+            binding.btnFavoritesSetup.text = getString(R.string.favorites_setup_short)
+            binding.btnFresh.text = getString(R.string.nav_fresh_short)
+            binding.shortcutRow.layoutParams = binding.shortcutRow.layoutParams.apply {
+                height = (56 * density).toInt()
+            }
+            binding.groupGenreRow.layoutParams = binding.groupGenreRow.layoutParams.apply {
+                height = (48 * density).toInt()
+            }
+            binding.shortcutRow.isHorizontalFadingEdgeEnabled = true
+            binding.groupGenreRow.isHorizontalFadingEdgeEnabled = true
+            binding.shortcutRow.setFadingEdgeLength((24 * density).toInt())
+            binding.groupGenreRow.setFadingEdgeLength((24 * density).toInt())
+            val listPad = (48 * density).toInt()
+            binding.channelList.clipToPadding = false
+            binding.channelList.setPadding(
+                binding.channelList.paddingLeft,
+                binding.channelList.paddingTop,
+                binding.channelList.paddingRight,
+                listPad
+            )
+            binding.categoryList.clipToPadding = false
+            binding.categoryList.setPadding(
+                binding.categoryList.paddingLeft,
+                binding.categoryList.paddingTop,
+                binding.categoryList.paddingRight,
+                listPad
+            )
         }
     }
 
@@ -2088,7 +2119,10 @@ internal fun BrowseActivity.applyGuideColumns() {
                 panes.isRefreshVisible() ||
                 panes.isVpnVisible() ||
                 panes.isDeviceVisible()
-            binding.mobileBack.visibility = if (full || pinOpen || settingsOpen) View.VISIBLE else View.GONE
+            val backVisible = full || pinOpen || settingsOpen
+            binding.mobileBack.visibility = if (backVisible) View.VISIBLE else View.GONE
+            val narrow = com.olympus.iptv.ui.DeviceForm.windowWidthDp(this) < 400
+            binding.mobileCast.visibility = if (backVisible && narrow) View.GONE else View.VISIBLE
             binding.mobileSectionRow.visibility = View.GONE
             binding.mobileTitle.text = when {
                 panes.isAdminVisible() -> getString(R.string.nav_admin)

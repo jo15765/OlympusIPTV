@@ -6,7 +6,7 @@ object FormFactorBehavior {
     fun isTvBuild(): Boolean = false
 
     fun attachFoldDisplayWatcher(activity: BrowseActivity, onWatch: () -> Unit) {
-        // Mobile flow. Phone, tablet, and foldable layout only. This work is paused.
+        // Mobile flow. Phone, tablet, and foldable layout.
         onWatch()
     }
 }

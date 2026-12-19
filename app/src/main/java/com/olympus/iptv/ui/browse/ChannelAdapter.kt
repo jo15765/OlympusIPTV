@@ -489,9 +489,9 @@ class ChannelAdapter(
             }
             if (full) {
                 val ctx = binding.root.context
-                val inSideBySideGuide = guideRowHeight > 0
                 val touch = isTouch(ctx)
-                val phoneCard = touch && DeviceForm.isCompact(ctx) && !inSideBySideGuide
+                val phoneCard = touch && DeviceForm.isCompact(ctx)
+                val inSideBySideGuide = guideRowHeight > 0 && !phoneCard
                 val portraitCard = phoneCard && DeviceForm.isPortrait(ctx)
                 val styleKey = (if (inSideBySideGuide) 1 else 0) or
                     (if (phoneCard) 2 else 0) or
@@ -510,10 +510,24 @@ class ChannelAdapter(
                         }
                     }
                     binding.root.minimumHeight = if (inSideBySideGuide) guideRowHeight else 0
+                    val playLp = binding.playTarget.layoutParams
+                    if (playLp != null) {
+                        val playHeight = if (phoneCard) {
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        } else {
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        }
+                        if (playLp.height != playHeight) {
+                            playLp.height = playHeight
+                            binding.playTarget.layoutParams = playLp
+                        }
+                    }
                     binding.number.visibility = View.VISIBLE
                     binding.logo.background = null
                     binding.logo.setPadding(0, 0, 0, 0)
                     binding.name.maxLines = if (phoneCard && !inSideBySideGuide) 2 else 1
+                    binding.epgNow.maxLines = if (phoneCard) 2 else 1
+                    binding.epgNext.maxLines = if (phoneCard) 2 else 1
                     binding.name.textSize = if (phoneCard) 16f else if (inSideBySideGuide) 14f else 15f
                     binding.group.visibility = View.GONE
                     binding.country.visibility = View.GONE
@@ -551,8 +565,7 @@ class ChannelAdapter(
                     binding.qualityBadge.text = badge
                     if (binding.qualityBadge.visibility != View.VISIBLE) binding.qualityBadge.visibility = View.VISIBLE
                 }
-                val catchupVis = if (!inSideBySideGuide && item.supportsCatchup()) View.VISIBLE else View.GONE
-                if (binding.catchupBadge.visibility != catchupVis) binding.catchupBadge.visibility = catchupVis
+                if (binding.catchupBadge.visibility != View.GONE) binding.catchupBadge.visibility = View.GONE
                 val targetAlpha = if (unhealthy(item)) 0.45f else 1f
                 if (binding.root.alpha != targetAlpha) binding.root.alpha = targetAlpha
                 bindLogo(item)
@@ -616,11 +629,11 @@ class ChannelAdapter(
 
         fun bindGuideHighlight(item: Channel, position: Int = bindingAdapterPosition) {
             val ctx = binding.root.context
-            val inSideBySideGuide = guideRowHeight > 0
+            val phoneCard = isTouch(ctx) && DeviceForm.isCompact(ctx)
+            val inSideBySideGuide = guideRowHeight > 0 && !phoneCard
             val active = !guideRowsFocusable && item.id == focusedId
             binding.number.setTextColor(if (active) accentColor(ctx) else secondaryColor(ctx))
             binding.name.setTextColor(if (active) accentColor(ctx) else primaryColor(ctx))
-            val phoneCard = isTouch(ctx) && DeviceForm.isCompact(ctx) && !inSideBySideGuide
             if (phoneCard) {
                 binding.root.background = null
                 binding.playTarget.setBackgroundResource(R.drawable.bg_focusable)
@@ -676,7 +689,8 @@ class ChannelAdapter(
             }
             val context = binding.root.context
 
-            if (guideRowHeight > 0 || item.kind != ContentKind.LIVE || !item.seriesId.isNullOrBlank()) {
+            val phoneCard = DeviceForm.isTouchPrimary(context) && DeviceForm.isCompact(context)
+            if ((!phoneCard && guideRowHeight > 0) || item.kind != ContentKind.LIVE || !item.seriesId.isNullOrBlank()) {
                 binding.epgNow.visibility = View.GONE
                 binding.epgProgress.visibility = View.GONE
                 binding.epgNext.visibility = View.GONE
@@ -711,6 +725,7 @@ class ChannelAdapter(
             } else {
                 binding.epgNext.visibility = View.GONE
             }
+            if (card) binding.root.requestLayout()
         }
     }
 
