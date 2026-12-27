@@ -698,8 +698,22 @@ class ChannelAdapter(
             }
             val info = epgProvider(item)
             val now = info?.now
+            val upcoming = info?.next
             val line = when {
-                now != null -> info.nowLine().ifBlank { now.title }
+                now != null -> {
+                    val shown = com.olympus.iptv.playlist.TwentyFourSeven.displayTitle(
+                        item,
+                        now.guideTitle.ifBlank { now.title }
+                    )
+                    if (shown.isBlank()) info.nowLine() else "${now.timeRangeLabel()}  $shown"
+                }
+                upcoming != null -> {
+                    val shown = com.olympus.iptv.playlist.TwentyFourSeven.displayTitle(
+                        item,
+                        upcoming.guideTitle.ifBlank { upcoming.title }
+                    )
+                    "${upcoming.timeRangeLabel()}  $shown"
+                }
                 info != null -> context.getString(R.string.epg_none)
                 else -> ""
             }
@@ -718,7 +732,15 @@ class ChannelAdapter(
             } else {
                 binding.epgProgress.visibility = View.GONE
             }
-            val next = if (card) info?.nextLine().orEmpty() else ""
+            val next = if (card && now != null && upcoming != null) {
+                val shown = com.olympus.iptv.playlist.TwentyFourSeven.displayTitle(
+                    item,
+                    upcoming.guideTitle.ifBlank { upcoming.title }
+                )
+                "Next: ${upcoming.timeRangeLabel()}  $shown"
+            } else {
+                ""
+            }
             if (next.isNotBlank()) {
                 binding.epgNext.text = next
                 binding.epgNext.visibility = View.VISIBLE

@@ -125,10 +125,12 @@ class FavoritesSetupActivity : AppCompatActivity() {
                 runCatching { pullCatalog() }.let { }
             }
             if (isFinishing) return@launch
-            val international = (application as OlympusIptvApp).playlistStore.lineup(playlistId).includeInternational == true
-            if (!international) applyCountryFilter(false)
             showFavorites()
             if (showedSplash || currentFocus == null) focusCard(binding.cardLocal)
+            val international = (application as OlympusIptvApp).playlistStore.lineup(playlistId).includeInternational == true
+            if (!international) {
+                lifecycleScope.launch { runCatching { applyCountryFilter(false) }.let { } }
+            }
         }
     }
 
@@ -171,8 +173,7 @@ class FavoritesSetupActivity : AppCompatActivity() {
             app.playlistStore.playlists.first().firstOrNull { it.id == playlistId }
         } ?: return false
         val counts = withContext(Dispatchers.IO) { app.catalogDb.bucketCounts(saved.id) }
-        return counts[0] == 0 ||
-            (saved.includeVod && counts[1] == 0 && counts[2] == 0 && !CatalogIngest.alreadySettled(saved.id))
+        return counts[0] == 0
     }
 
     private suspend fun pullCatalog() {
@@ -187,38 +188,32 @@ class FavoritesSetupActivity : AppCompatActivity() {
         }
         val db = app.catalogDb
         var counts = withContext(Dispatchers.IO) { db.bucketCounts(saved.id) }
-        publishCounts(counts, 0)
-        val needPull = counts[0] == 0 ||
-            (saved.includeVod && counts[1] == 0 && counts[2] == 0 && !CatalogIngest.alreadySettled(saved.id))
-        if (!needPull) {
+        publishCounts(counts, liveSplashPercent(counts))
+        if (counts[0] > 0) {
             publishCounts(counts, 100)
             return
         }
         CatalogIngest.start(app, saved)
-        val job = app.catalogRefresh
-        var steady = 0
-        var stuck = 0
-        var lastLive = -1
-        var lastPercent = -1
-        while (job?.isActive == true && !isFinishing) {
+        val deadline = System.currentTimeMillis() + 180_000L
+        var retried = false
+        while (!isFinishing && System.currentTimeMillis() < deadline) {
             counts = withContext(Dispatchers.IO) { db.bucketCounts(saved.id) }
-            val percent = CatalogIngest.progress.overall(saved.includeVod)
-            publishCounts(counts, percent)
-
-            if (counts[0] > 0 && counts[0] == lastLive) {
-                steady += 1
-                if (steady >= 2 || percent >= 100) break
-            } else if (counts[0] > 0) {
-                steady = 0
+            publishCounts(counts, liveSplashPercent(counts))
+            if (counts[0] > 0) break
+            if (app.catalogRefresh?.isActive != true) {
+                if (retried) break
+                retried = true
+                CatalogIngest.start(app, saved)
             }
-            if (counts[0] == lastLive && percent == lastPercent) stuck += 1 else stuck = 0
-            lastLive = counts[0]
-            lastPercent = percent
-
-            if (counts[0] == 0 && stuck >= 45) break
-            delay(800)
+            delay(400)
         }
-        publishCounts(withContext(Dispatchers.IO) { db.bucketCounts(saved.id) }, 100)
+        counts = withContext(Dispatchers.IO) { db.bucketCounts(saved.id) }
+        publishCounts(counts, liveSplashPercent(counts))
+    }
+
+    private fun liveSplashPercent(counts: IntArray): Int {
+        if (counts.getOrElse(0) { 0 } > 0) return 100
+        return CatalogIngest.progress.live.coerceIn(0, 99)
     }
 
     private fun publishCounts(counts: IntArray, percent: Int = CatalogIngest.progress.overall(true)) {
@@ -256,8 +251,16 @@ class FavoritesSetupActivity : AppCompatActivity() {
 
     private fun openGuide() {
         lifecycleScope.launch {
+            val app = application as OlympusIptvApp
+            val liveCount = withContext(Dispatchers.IO) {
+                if (playlistId.isBlank()) 0 else app.catalogDb.bucketCounts(playlistId)[0]
+            }
+            if (liveCount == 0 && !isFinishing) {
+                showLoading(true)
+                runCatching { pullCatalog() }.let { }
+            }
             val saved = withContext(Dispatchers.IO) {
-                (application as OlympusIptvApp).playlistStore.account(playlistId)
+                app.playlistStore.account(playlistId)
             }
             if (saved == null) {
                 com.olympus.iptv.AppLog.error("Favorites", "Continue found no saved account")

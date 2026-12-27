@@ -145,6 +145,7 @@ public final class AppState: ObservableObject {
 
     public func syncAll() async {
         guard credentials.isConfigured else { return }
+        if activeChannel != nil { return }
         isSyncing = true
         errorMessage = nil
         defer { isSyncing = false }
@@ -295,7 +296,7 @@ public struct ClearCastTunerApp: App {
             .preferredColorScheme(.dark)
             .tint(ClearCastTheme.gold)
             .task {
-                if appState.isSignedIn && appState.liveChannels.isEmpty {
+                if appState.isSignedIn {
                     await appState.syncAll()
                 }
             }

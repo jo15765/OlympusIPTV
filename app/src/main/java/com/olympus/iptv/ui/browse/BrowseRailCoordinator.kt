@@ -1190,9 +1190,10 @@ internal fun BrowseActivity.focusOpenedGuide() {
             return
         }
         if (visibleChannels.isEmpty()) {
-            val libraryLoading = section != GuideSection.TV &&
-                (pageLoading || moviesPending || showsPending)
-            if (libraryLoading) {
+            val libraryLoading = pageLoading ||
+                (section != GuideSection.TV && (moviesPending || showsPending)) ||
+                (section == GuideSection.TV && !favoritesLoaded)
+            if (libraryLoading || openFocusTries < 80) {
                 retryOpenedFocus()
                 return
             }
@@ -1352,8 +1353,19 @@ internal fun BrowseActivity.focusProgram(row: Int, column: Int, attempts: Int = 
         if (count == 0) return
         val safeRow = row.coerceIn(0, count - 1)
         guideScrollSync = true
-        binding.programList.scrollToPosition(safeRow)
-        binding.channelList.scrollToPosition(safeRow)
+        val programs = binding.programList.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager
+        val first = programs?.findFirstVisibleItemPosition() ?: -1
+        val last = programs?.findLastVisibleItemPosition() ?: -1
+        if (first < 0 || safeRow < first || safeRow > last) {
+            scrollGuideTogether(safeRow)
+        } else {
+            val child = programs?.findViewByPosition(safeRow)
+            if (child != null && (child.top < binding.programList.paddingTop ||
+                    child.bottom > binding.programList.height - binding.programList.paddingBottom)
+            ) {
+                scrollGuideTogether(safeRow, child.top.coerceAtLeast(0))
+            }
+        }
         binding.programList.post {
             guideScrollSync = false
             lockGuideRows(force = true)
@@ -1699,9 +1711,8 @@ internal fun BrowseActivity.cardDetail(category: Category): String {
             PlaylistLoader.FOR_YOU_ID -> getString(R.string.for_you_detail)
             PlaylistLoader.LIVE_EVENTS_ID -> "All live sports & events airing now"
             PlaylistLoader.FAVORITES_ID -> {
-                val prefix = favoriteSection(section) + ":"
                 val label = if (titles) R.string.group_titles else R.string.group_channels
-                getString(label, favoriteIds.count { it.startsWith(prefix) })
+                getString(label, favoriteChannelCount())
             }
             else -> {
                 val count = groupCounts[category.id]
@@ -1722,11 +1733,28 @@ internal fun BrowseActivity.cardDetail(category: Category): String {
 internal fun BrowseActivity.nowPlayingLine(category: Category): String {
         if (section != GuideSection.TV) return ""
         val ids = if (category.id == PlaylistLoader.FAVORITES_ID) {
-            favoriteIds.map { it.substringAfter(':') }.take(8)
+            favoriteSampleIds().take(8)
         } else {
             groupSampleIds[category.id].orEmpty()
         }
-        return GroupNow.line(ids) { epgCache[it]?.now?.title }
+        return GroupNow.line(ids) { id ->
+            val channel = visibleChannels.firstOrNull { it.id == id }
+            val cached = epgCache[id]?.now
+            when {
+                cached != null && channel != null ->
+                    com.olympus.iptv.playlist.TwentyFourSeven.displayTitle(
+                        channel,
+                        cached.guideTitle.ifBlank { cached.title }
+                    )
+                cached != null -> cached.title
+                channel != null ->
+                    com.olympus.iptv.playlist.TwentyFourSeven.fallbackProgram(
+                        channel.name,
+                        channel.groupTitle
+                    )?.title
+                else -> null
+            }
+        }
     }
 
 internal fun BrowseActivity.warmGroupNow(categories: List<Category>) {
@@ -1747,7 +1775,7 @@ internal fun BrowseActivity.warmGroupNow(categories: List<Category>) {
         }.take(6)
         groupNowJob?.cancel()
         val favorites = if (wanted.any { it.id == PlaylistLoader.FAVORITES_ID }) {
-            favoriteIds.map { it.substringAfter(':') }.take(8)
+            favoriteSampleIds().take(8)
         } else {
             emptyList()
         }
@@ -1782,6 +1810,26 @@ internal fun BrowseActivity.favoriteSection(sectionNow: GuideSection): String = 
         GuideSection.MOVIES -> Favorites.VOD
         GuideSection.SHOWS -> Favorites.SERIES
     }
+
+internal fun BrowseActivity.favoriteSampleIds(): List<String> {
+        val prefix = favoriteSection(section) + ":"
+        val ids = LinkedHashSet<String>()
+        for (key in favoriteOrder + favoriteIds) {
+            if (key.startsWith(prefix)) ids.add(key.substringAfter(':'))
+            else if (':' !in key && section == GuideSection.TV) ids.add(key)
+        }
+        if (section == GuideSection.TV) {
+            val savedId = playlist?.id
+            if (!savedId.isNullOrBlank()) {
+                for (channel in (application as OlympusIptvApp).catalogDb.readDispatcharrFavorites(savedId)) {
+                    ids.add(channel.id)
+                }
+            }
+        }
+        return ids.toList()
+    }
+
+internal fun BrowseActivity.favoriteChannelCount(): Int = favoriteSampleIds().size
 
 internal fun BrowseActivity.setupGroupGenreChips() {
     val container = binding.groupGenreChips

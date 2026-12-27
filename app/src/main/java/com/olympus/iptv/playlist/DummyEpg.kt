@@ -146,8 +146,9 @@ object DummyEpg {
         if (raw.isEmpty()) return Parsed("No event", null)
         val searchable = twentyFour.replace(raw, " ")
         val timed = findTimed(searchable)
-        val withoutTime = if (timed == null) raw else searchable.removeRange(timed.range).trim()
-        val title = cleanTitle(withoutTime).ifBlank { cleanTitle(raw) }.ifBlank { "No event" }
+        val source = if (TwentyFourSeven.is247(raw)) TwentyFourSeven.listingTitle(raw) else raw
+        val withoutTime = if (timed == null) source else searchable.removeRange(timed.range).trim()
+        val title = cleanTitle(withoutTime).ifBlank { cleanTitle(source) }.ifBlank { "No event" }
         val start = timed?.let { matchStart(it, now) }
         return Parsed(title, start)
     }

@@ -98,13 +98,11 @@ class FreshActivity : AppCompatActivity() {
             binding.freshStatus.visibility = View.VISIBLE
             binding.freshStatus.text = getString(R.string.loading)
             val loaded = withContext(Dispatchers.IO) {
-                val file = File(filesDir, "watchmode-week.json")
-                val premieres = if (Watchmode.needsRefresh(file)) Watchmode.refresh(file) else Watchmode.load(file)
-                val catalog = app.catalogDb.titlesForPremieres(playlistId, Watchmode.lookupPrefixes(premieres))
-                val matched = Watchmode.match(premieres, catalog)
-                val account = app.playlistStore.account(playlistId)
-                if (account == null) emptyList()
-                else FreshPlayable.filter(filesDir, account, app.catalogDb, matched)
+                app.warmFresh(playlistId)
+                app.freshJob?.join()
+                app.freshCards(playlistId).orEmpty().ifEmpty {
+                    app.catalogDb.recentLibraryTitles(playlistId)
+                }
             }
             if (isDestroyed) return@launch
             cards = loaded

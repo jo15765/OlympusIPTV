@@ -68,6 +68,7 @@ class VlcLiveSession(
 
     fun release() {
         playing = false
+        runCatching { player?.stop() }
         detach()
         abandonAudio()
         runCatching { player?.release() }
@@ -164,7 +165,7 @@ class VlcLiveSession(
     private fun attach() {
         val vlc = player ?: return
         if (attached) return
-        vlc.attachViews(layout, null, false, false)
+        vlc.attachViews(layout, null, false, true)
         attached = true
     }
 

@@ -21,6 +21,7 @@ internal object PlayerTouchGestures {
         val audio = activity.getSystemService(AudioManager::class.java)
         val density = activity.resources.displayMetrics.density
         val hud = GestureHud(activity)
+        hud.visibility = View.GONE
         (activity.binding.root as? ViewGroup)?.addView(
             hud,
             FrameLayout.LayoutParams((56 * density).toInt(), (220 * density).toInt(), Gravity.CENTER)

@@ -407,7 +407,10 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
         isFavorite = { Favorites.matches(it, favoriteIds) },
         onFavorite = { toggleGuideFavorite(it) },
         onRecord = { offerRecording(it) },
-        epgProvider = { epgCache[it.id] },
+        epgProvider = { channel ->
+            epgCache[channel.id]
+                ?: com.olympus.iptv.playlist.TwentyFourSeven.fallbackNowNext(channel)
+        },
         onWatched = { markPosterWatched(it) }
     ).also { adapter ->
         adapter.continueLabel = { continueText(it) }
@@ -420,6 +423,7 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
     internal lateinit var programAdapter: ProgramGuideAdapter
 
     internal var guideJob: Job? = null
+    internal var guideLookaheadJob: Job? = null
     internal var guideEpgStamp: String = ""
     internal var epgStatusToken: Int = 0
     internal var epgStatusShow: Runnable? = null
@@ -519,6 +523,11 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
 
     internal var lastDisplayHeight = 0
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         hostOnCreate(savedInstanceState)
@@ -536,7 +545,13 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
                     if (epoch == seen) return@collect
                     seen = epoch
                     if (isDestroyed || !viewReady() || !guideReady()) return@collect
-                    loadVisibleGuidePrograms()
+                    if (binding.programPane.visibility == View.VISIBLE) {
+                        loadVisibleGuidePrograms()
+                    } else if (section == GuideSection.TV && visibleChannels.isNotEmpty()) {
+                        val categoryId = selectedCategoryId ?: return@collect
+                        fillCachedEpg(visibleChannels, categoryId)
+                        prefetchEpg(visibleChannels)
+                    }
                 }
             }
         }
@@ -547,7 +562,13 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
                     if (epoch == seen) return@collect
                     seen = epoch
                     if (isDestroyed || !viewReady() || !guideReady()) return@collect
-                    loadVisibleGuidePrograms()
+                    if (binding.programPane.visibility == View.VISIBLE) {
+                        loadVisibleGuidePrograms()
+                    } else if (section == GuideSection.TV && visibleChannels.isNotEmpty()) {
+                        val categoryId = selectedCategoryId ?: return@collect
+                        fillCachedEpg(visibleChannels, categoryId)
+                        prefetchEpg(visibleChannels)
+                    }
                 }
             }
         }
@@ -712,11 +733,11 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
         const val PAGE_SIZE_PHONE = 100
         const val PAGE_SIZE_HUGE = 80
         const val LARGE_LIVE_GROUP = 250
-        const val HUGE_PREFETCH_REMAIN = 24
-        const val DEFAULT_PREFETCH_REMAIN = 30
+        const val HUGE_PREFETCH_REMAIN = 48
+        const val DEFAULT_PREFETCH_REMAIN = 60
         const val MAX_EMPTY_PAGE_SKIPS = 40
         const val FOCUS_SETTLE_MS = 160L
-        const val EPG_CACHE_CAP = 120
+        const val EPG_CACHE_CAP = 280
     }
 
 }

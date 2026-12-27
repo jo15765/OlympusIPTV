@@ -32,6 +32,11 @@ class GestureHud @JvmOverloads constructor(
     private var brightness = true
     private var caption: String? = null
 
+    init {
+        visibility = GONE
+        alpha = 0f
+    }
+
     fun showLevel(brightness: Boolean, percent: Int) {
         this.brightness = brightness
         caption = null

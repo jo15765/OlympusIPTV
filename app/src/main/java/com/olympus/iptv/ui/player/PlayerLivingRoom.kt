@@ -70,7 +70,7 @@ internal fun PlayerActivity.buildPipParams(): PictureInPictureParams {
         .setAspectRatio(Rational(16, 9))
         .setActions(listOf(toggleAction, closeAction))
     if (Build.VERSION.SDK_INT >= 31) {
-        builder.setAutoEnterEnabled(true)
+        builder.setAutoEnterEnabled(false)
         builder.setSeamlessResizeEnabled(true)
     }
     return builder.build()

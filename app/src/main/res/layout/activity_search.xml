@@ -43,7 +43,8 @@
         android:textColorHint="@color/text_secondary"
         app:layout_constraintEnd_toStartOf="@id/btnVoice"
         app:layout_constraintStart_toEndOf="@id/btnBack"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintWidth_default="spread" />
 
     <TextView
         android:id="@+id/btnVoice"
@@ -64,36 +65,38 @@
         android:textSize="15sp"
         android:textStyle="bold"
         android:contentDescription="@string/search_voice"
-        app:layout_constraintEnd_toStartOf="@id/btnSearch"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toEndOf="@id/inputSearch"
         app:layout_constraintTop_toTopOf="parent" />
 
     <Button
         android:id="@+id/btnSearch"
         android:layout_width="wrap_content"
         android:layout_height="52dp"
-        android:layout_marginStart="8dp"
+        android:layout_marginTop="10dp"
         android:background="@drawable/bg_button"
         android:focusable="true"
         android:minWidth="110dp"
         android:text="@string/search"
         android:textAllCaps="false"
         android:textColor="@color/bg"
-        app:layout_constraintEnd_toStartOf="@id/btnHideKeyboard"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/inputSearch" />
 
     <Button
         android:id="@+id/btnHideKeyboard"
         android:layout_width="wrap_content"
         android:layout_height="52dp"
         android:layout_marginStart="8dp"
+        android:layout_marginTop="10dp"
         android:background="@drawable/bg_button_secondary"
         android:focusable="true"
         android:minWidth="150dp"
         android:text="@string/hide_keyboard"
         android:textAllCaps="false"
         android:textColor="@color/text_primary"
-        app:layout_constraintEnd_toStartOf="@id/resultCount"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintStart_toEndOf="@id/btnSearch"
+        app:layout_constraintTop_toBottomOf="@id/inputSearch" />
 
     <TextView
         android:id="@+id/resultCount"
@@ -102,9 +105,9 @@
         android:layout_marginStart="12dp"
         android:textColor="@color/text_secondary"
         android:textSize="16sp"
-        app:layout_constraintBottom_toBottomOf="@id/inputSearch"
+        app:layout_constraintBottom_toBottomOf="@id/btnSearch"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintTop_toTopOf="@id/inputSearch" />
+        app:layout_constraintTop_toTopOf="@id/btnSearch" />
 
     <HorizontalScrollView
         android:id="@+id/recentSearches"
@@ -115,7 +118,7 @@
         android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/inputSearch">
+        app:layout_constraintTop_toBottomOf="@id/btnSearch">
 
         <LinearLayout
             android:id="@+id/recentSearchRow"

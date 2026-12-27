@@ -89,6 +89,7 @@ object CloudLogin {
             homeLon = home?.lon ?: 0.0
         )
         app.playlistStore.saveSession(playlist)
+        app.resetProviderLogin()
         val lineup = app.playlistStore.lineup(playlist.id)
         app.playlistStore.saveLineup(
             playlist.id,

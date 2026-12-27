@@ -35,4 +35,26 @@ class LiveStreamUrlTest {
         val movie = "http://dispatcharr.example/movie/user/secret/9.m3u8"
         assertEquals(movie, LiveStreamUrl.playable(ContentKind.VOD, null, movie))
     }
+
+    @Test
+    fun rewritesStoredLiveCredentialsFromTheCurrentPlaylist() {
+        val playlist = com.olympus.iptv.data.SavedPlaylist(
+            id = "p1",
+            name = "Home",
+            type = com.olympus.iptv.data.PlaylistType.XTREAM,
+            xtreamHost = "https://provider.example",
+            xtreamUsername = "fresh-user",
+            xtreamPassword = "fresh-pass"
+        )
+        val channel = Channel(
+            id = "756",
+            name = "ABC",
+            streamUrl = "https://provider.example/live/old-user/old-pass/756.m3u8",
+            kind = ContentKind.LIVE
+        )
+        assertEquals(
+            "https://provider.example/live/fresh-user/fresh-pass/756.ts",
+            LiveStreamUrl.playable(channel, playlist)
+        )
+    }
 }

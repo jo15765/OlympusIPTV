@@ -11,12 +11,7 @@ struct LiveGuideView: View {
         NavigationStack {
             ZStack {
                 ClearCastTheme.obsidian.ignoresSafeArea()
-                if appState.isSyncing && appState.liveChannels.isEmpty {
-                    ProgressView("Loading Live TV Guide…")
-                        .foregroundStyle(ClearCastTheme.textSecondary)
-                } else {
-                    content
-                }
+                content
             }
             .navigationTitle("Live TV")
             .toolbar {

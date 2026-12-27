@@ -155,4 +155,6 @@ data class EpgNowNext(
         val shown = program.guideTitle.ifBlank { program.title }
         return "Next: ${program.timeRangeLabel()}  $shown"
     }
+
+    fun hasReadyListing(): Boolean = now != null || next != null
 }

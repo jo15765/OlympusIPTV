@@ -550,6 +550,10 @@ object DashboardHost {
             writeJson(socket, 404, mapOf("error" to "No playlist configured on this device"))
             return
         }
+        if (app.playbackHoldsDevice()) {
+            writeJson(socket, 200, mapOf("ok" to true, "running" to false, "message" to "Live playback is using the device. Catalog sync will wait."))
+            return
+        }
         if (app.catalogRefresh?.isActive == true) {
             writeJson(socket, 200, mapOf("ok" to true, "running" to true, "message" to "Catalog sync is already running on the TV."))
             return
@@ -2123,40 +2127,35 @@ object DashboardHost {
             val savedEmail = runBlocking { app.playlistStore.session.first()?.email.orEmpty() }
             val email = text(body, "email").ifBlank { savedEmail }
             val deviceId = text(body, "deviceId").ifBlank { runBlocking { app.playlistStore.deviceId() } }
-            val cloudBase = com.olympus.iptv.BuildConfig.PORTAL_CLOUD_URL.trim().trimEnd('/')
-            if (cloudBase.startsWith("http") && email.isNotBlank() && deviceId.isNotBlank()) {
-                runCatching {
-                    val token = com.olympus.iptv.playlist.LineupClient(app).ensureDeviceToken(email, deviceId)
-                    val payload = gson.toJson(mapOf("email" to email, "deviceId" to deviceId))
-                        .toRequestBody("application/json; charset=utf-8".toMediaType())
-                    val builder = Request.Builder()
-                        .url("$cloudBase/api/playlist/remove")
-                        .post(payload)
-                        .header("X-Device-Id", deviceId)
-                    if (!token.isNullOrBlank()) builder.header("X-Device-Token", token)
-                    val apiKey = com.olympus.iptv.BuildConfig.PORTAL_API_KEY.trim()
-                    if (apiKey.isNotEmpty()) builder.header("X-Olympus-Api-Key", apiKey)
-                    com.olympus.iptv.playlist.HttpClients.shared.newCall(builder.build()).execute().close()
-                }.let { }
-            }
             runBlocking {
-                runCatching { com.olympus.iptv.vpn.AppTunnel.disconnect(app) }.let { }
-                runCatching { app.stopService(android.content.Intent(app, com.olympus.iptv.record.RecordingService::class.java)) }.let { }
-                app.playlistStore.resetDevice()
-                app.catalogDb.wipeAll()
-                com.olympus.iptv.remind.ReminderStore.clear(app)
-                com.olympus.iptv.playlist.EpisodeCache.clear(app.filesDir)
-                runCatching { java.io.File(app.getExternalFilesDir(null), "recordings").deleteRecursively() }.let { }
-                runCatching { java.io.File(app.filesDir, "watchmode-week.json").delete() }.let { }
-                runCatching { java.io.File(app.filesDir, "fresh-cards.json").delete() }.let { }
+                app.clearLocalPlaylist()
                 guideHold = null
                 logoAllow.clear()
-                app.stagedLineup = null
             }
             val intent = android.content.Intent(app, com.olympus.iptv.ui.login.LoginActivity::class.java).apply {
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }
             app.startActivity(intent)
+            app.appScope.launch {
+                runCatching { com.olympus.iptv.vpn.AppTunnel.disconnect(app) }.let { }
+                runCatching { app.stopService(android.content.Intent(app, com.olympus.iptv.record.RecordingService::class.java)) }.let { }
+                val cloudBase = com.olympus.iptv.BuildConfig.PORTAL_CLOUD_URL.trim().trimEnd('/')
+                if (cloudBase.startsWith("http") && email.isNotBlank() && deviceId.isNotBlank()) {
+                    runCatching {
+                        val token = com.olympus.iptv.playlist.LineupClient(app).ensureDeviceToken(email, deviceId)
+                        val payload = gson.toJson(mapOf("email" to email, "deviceId" to deviceId))
+                            .toRequestBody("application/json; charset=utf-8".toMediaType())
+                        val builder = Request.Builder()
+                            .url("$cloudBase/api/playlist/remove")
+                            .post(payload)
+                            .header("X-Device-Id", deviceId)
+                        if (!token.isNullOrBlank()) builder.header("X-Device-Token", token)
+                        val apiKey = com.olympus.iptv.BuildConfig.PORTAL_API_KEY.trim()
+                        if (apiKey.isNotEmpty()) builder.header("X-Olympus-Api-Key", apiKey)
+                        com.olympus.iptv.playlist.HttpClients.shared.newCall(builder.build()).execute().close()
+                    }.let { }
+                }
+            }
         }.isSuccess
         if (ok) {
             writeJson(socket, 200, mapOf("ok" to true))
@@ -2483,7 +2482,7 @@ object DashboardHost {
         val includeVod = flag(body, "includeVod", true)
         val includeInternational = flag(body, "includeInternational", false)
         val playlist = try {
-            buildSetupPlaylist(body, email, zip, home, includeVod, includeInternational)
+            buildSetupPlaylist(body, email, zip, home, includeVod, includeInternational, session(app))
         } catch (error: Exception) {
             writeJson(socket, 400, mapOf("error" to (error.message ?: "Check the playlist details")))
             return
@@ -2506,6 +2505,7 @@ object DashboardHost {
         }
         val deviceId = runBlocking {
             app.playlistStore.saveSession(playlist)
+            app.resetProviderLogin()
             val lineup = app.playlistStore.lineup(playlist.id)
             val isFresh = (lineup.revision ?: 0L) == 0L
             app.playlistStore.saveLineup(
@@ -2521,6 +2521,7 @@ object DashboardHost {
         }
         clearGuideCache()
         CatalogIngest.start(app, playlist)
+        app.ensureCatalogRefreshLoop()
         writeJson(
             socket,
             200,
@@ -2538,14 +2539,15 @@ object DashboardHost {
         zip: String,
         home: Triple<Double, Double, String>,
         includeVod: Boolean,
-        includeInternational: Boolean
+        includeInternational: Boolean,
+        existing: SavedPlaylist?
     ): SavedPlaylist {
         val mode = text(body, "mode")
         return if (mode == "m3u") {
             val url = text(body, "url")
             require(url.startsWith("http")) { "M3U URL required" }
             SavedPlaylist(
-                id = PlaylistStore.newId(),
+                id = PlaylistStore.reuseId(existing, PlaylistType.M3U, url, text(body, "username"), url),
                 name = email.substringBefore("@"),
                 type = PlaylistType.M3U,
                 m3uUrl = url,
@@ -2566,11 +2568,12 @@ object DashboardHost {
             require(host.isNotBlank()) { "Host required" }
             require(user.isNotBlank()) { "Username required" }
             require(pass.isNotBlank()) { "Password required" }
+            val normalized = XtreamClient.normalizeHost(host)
             SavedPlaylist(
-                id = PlaylistStore.newId(),
+                id = PlaylistStore.reuseId(existing, PlaylistType.XTREAM, normalized, user, host),
                 name = user,
                 type = PlaylistType.XTREAM,
-                xtreamHost = XtreamClient.normalizeHost(host),
+                xtreamHost = normalized,
                 xtreamUsername = user,
                 xtreamPassword = pass,
                 username = user,

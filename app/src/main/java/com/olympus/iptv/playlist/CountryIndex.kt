@@ -168,6 +168,7 @@ object CountryIndex {
         if (groupTitle.isNullOrBlank()) return null
         val cleaned = stripDecorations(groupTitle)
         if (cleaned.isEmpty()) return null
+        usLocal(cleaned)?.let { return it }
         val pieces = cleaned.split(SPLITS).map { it.trim() }.filter { it.isNotEmpty() }
         for (piece in pieces) {
             val token = piece.substringBefore(" - ").trim()
@@ -175,6 +176,20 @@ object CountryIndex {
         }
         matchToken(cleaned.substringBefore(" - ").trim())?.let { return it }
         return null
+    }
+
+    /**
+     * US locals are named "AL | Birmingham | ABC 13". Those state codes collide with
+     * ISO countries (AL=Albania, IN=India, CA=Canada), so treat the 3-part local
+     * pattern as United States before any country alias match.
+     */
+    private fun usLocal(cleaned: String): Parsed? {
+        val parts = cleaned.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.size < 3) return null
+        val state = parts[0]
+        if (state.length != 2 || !state.all { it.isLetter() }) return null
+        if (state.uppercase(Locale.US) !in US_STATES) return null
+        return Parsed("us", "United States")
     }
 
     private fun matchToken(token: String): Parsed? {
@@ -199,6 +214,9 @@ object CountryIndex {
             rawFirst.all { it.isLetter() } &&
             rawFirst == rawFirst.uppercase(Locale.US) &&
             rawFirst.lowercase(Locale.US) !in SHORT_WORDS
+        // Two-letter codes only count when the whole token is the code.
+        // "NO EVENT" and "SE Louisiana" are not Norway or Sweden.
+        if (code && key != keyFirst) return null
         val word = rawFirst.length > 3
         if (!code && !word) return null
         return aliases[keyFirst]
@@ -231,6 +249,12 @@ object CountryIndex {
     }
 
     private val SHORT_WORDS = setOf("in", "it", "no", "be", "at", "id", "am", "do", "or", "an", "to", "my", "is", "as", "if", "so", "up", "on", "by")
+    private val US_STATES = setOf(
+        "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "IA", "ID",
+        "IL", "IN", "KS", "KY", "LA", "MA", "MD", "ME", "MI", "MN", "MO", "MS", "MT", "NC",
+        "ND", "NE", "NH", "NJ", "NM", "NV", "NY", "OH", "OK", "OR", "PA", "PR", "RI", "SC",
+        "SD", "TN", "TX", "UT", "VA", "VT", "WA", "WI", "WV", "WY"
+    )
 
     private fun origin(id: String, label: String, vararg keys: String): Pair<Origin, List<String>> {
         return Origin(id, label) to keys.toList()

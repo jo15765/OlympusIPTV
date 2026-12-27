@@ -28,16 +28,28 @@ struct MainShellView: View {
     #endif
 
     var body: some View {
-        Group {
-            #if os(iOS)
-            if horizontalSizeClass == .regular {
-                iPadSidebarShell
-            } else {
+        ZStack {
+            Group {
+                #if os(iOS)
+                if horizontalSizeClass == .regular {
+                    iPadSidebarShell
+                } else {
+                    tabShell
+                }
+                #else
                 tabShell
+                #endif
             }
-            #else
-            tabShell
-            #endif
+            if appState.isSyncing {
+                ClearCastTheme.obsidian.ignoresSafeArea()
+                VStack(spacing: 16) {
+                    ProgressView()
+                        .tint(ClearCastTheme.gold)
+                    Text("Standby while we grab your data")
+                        .font(.headline)
+                        .foregroundStyle(ClearCastTheme.textPrimary)
+                }
+            }
         }
         .fullScreenCover(item: $appState.activeChannel) { channel in
             PlayerView(channel: channel)

@@ -50,8 +50,8 @@ android {
         applicationId = "com.olympus.iptv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 386
-        versionName = "0.3.59"
+        versionCode = 387
+        versionName = "0.3.60"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
@@ -92,6 +92,11 @@ android {
                 storePassword = signingValue("storePassword")
                 keyAlias = signingValue("alias")
                 keyPassword = signingValue("keyPassword")
+                // AGP still drops v1 when minSdk >= 24. Shield/Fire TV installers
+                // often reject that v2-only APK as "App not installed".
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
@@ -175,7 +180,11 @@ kotlin {
 chaquopy {
     defaultConfig {
         version = "3.11"
-        buildPython("C:/Users/chalu/AppData/Local/Programs/Python/Python311/python.exe")
+        buildPython(
+            localProperty("chaquopy.buildPython").ifBlank {
+                "C:/Users/chalu/AppData/Local/Programs/Python/Python311/python.exe"
+            }
+        )
         pip {
             install("streamlink==8.6.3")
         }
@@ -236,32 +245,99 @@ val gzipDashboardHtml = tasks.register("gzipDashboardHtml") {
     }
 }
 
+fun sdkBuildToolsDir(): File? {
+    val sdkDir = localProperty("sdk.dir").ifBlank {
+        System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT").orEmpty()
+    }
+    if (sdkDir.isBlank()) return null
+    val buildTools = File(sdkDir, "build-tools")
+    return buildTools.listFiles()?.filter { it.isDirectory }?.maxByOrNull { it.name }
+}
+
+fun runApksigner(apksigner: File, args: List<String>, extraEnv: Map<String, String> = emptyMap()) {
+    val process = ProcessBuilder(listOf(apksigner.absolutePath) + args)
+        .redirectErrorStream(true)
+        .apply { extraEnv.forEach { (key, value) -> environment()[key] = value } }
+        .start()
+    val output = process.inputStream.bufferedReader().readText()
+    val code = process.waitFor()
+    if (code != 0) error("apksigner failed ($code): $output")
+}
+
+fun resignReleaseApkWithV1(apk: File) {
+    if (!apk.exists()) return
+    val keystore = signingValue("keystore")
+    if (keystore.isBlank()) return
+    val buildTools = sdkBuildToolsDir() ?: error("Android build-tools not found; cannot add v1 signing")
+    val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+    val apksigner = File(buildTools, if (windows) "apksigner.bat" else "apksigner")
+    if (!apksigner.exists()) error("apksigner not found at ${apksigner.absolutePath}")
+    // minSdk 24 makes AGP omit JAR/v1 signatures. Force v1+v2+v3 so Shield can install.
+    runApksigner(
+        apksigner,
+        listOf(
+            "sign",
+            "--ks", keystore,
+            "--ks-pass", "env:OLYMPUS_KS_PASS",
+            "--ks-key-alias", signingValue("alias"),
+            "--key-pass", "env:OLYMPUS_KEY_PASS",
+            "--min-sdk-version", "21",
+            "--v1-signing-enabled", "true",
+            "--v2-signing-enabled", "true",
+            "--v3-signing-enabled", "true",
+            apk.absolutePath
+        ),
+        mapOf(
+            "OLYMPUS_KS_PASS" to signingValue("storePassword"),
+            "OLYMPUS_KEY_PASS" to signingValue("keyPassword")
+        )
+    )
+    runApksigner(
+        apksigner,
+        listOf("verify", "--min-sdk-version", "21", apk.absolutePath)
+    )
+}
+
 listOf("tv", "mobile").forEach { flavor ->
     val cap = flavor.replaceFirstChar { it.uppercase() }
-    tasks.matching { it.name == "assemble${cap}Release" }.configureEach {
+    val resignRelease = tasks.register("resign${cap}ReleaseV1") {
         val releaseName = android.defaultConfig.versionName
         val apkProvider = layout.buildDirectory.file("outputs/apk/$flavor/release/app-$flavor-release.apk")
         val downloadsDir = File(System.getProperty("user.home"), "Downloads")
+        notCompatibleWithConfigurationCache("Re-signs the release APK with the local keystore")
+        outputs.upToDateWhen { false }
         doLast {
             val apk = apkProvider.get().asFile
             if (!apk.exists() || releaseName.isNullOrBlank()) return@doLast
+            resignReleaseApkWithV1(apk)
             val dest = File(downloadsDir, "olympus-iptv-$flavor-$releaseName.apk")
             apk.copyTo(dest, overwrite = true)
             println("${cap} Release APK: ${dest.absolutePath}")
         }
     }
-    tasks.matching { it.name == "assemble${cap}FastRelease" }.configureEach {
+    val resignFast = tasks.register("resign${cap}FastReleaseV1") {
         val releaseName = android.defaultConfig.versionName
         val apkProvider = layout.buildDirectory.file("outputs/apk/$flavor/fastRelease/app-$flavor-fastRelease.apk")
         val downloadsDir = File(System.getProperty("user.home"), "Downloads")
+        notCompatibleWithConfigurationCache("Re-signs the fast release APK with the local keystore")
+        outputs.upToDateWhen { false }
         doLast {
             val apk = apkProvider.get().asFile
             if (!apk.exists() || releaseName.isNullOrBlank()) return@doLast
+            resignReleaseApkWithV1(apk)
             val dest = File(downloadsDir, "olympus-iptv-$flavor-$releaseName-fast.apk")
             apk.copyTo(dest, overwrite = true)
             println("${cap} Fast Release APK: ${dest.absolutePath}")
         }
     }
+    tasks.matching { it.name == "assemble${cap}Release" }.configureEach {
+        finalizedBy(resignRelease)
+    }
+    tasks.matching { it.name == "assemble${cap}FastRelease" }.configureEach {
+        finalizedBy(resignFast)
+    }
+    resignRelease.configure { dependsOn("package${cap}Release") }
+    resignFast.configure { dependsOn("package${cap}FastRelease") }
 }
 
 tasks.named("preBuild").configure {

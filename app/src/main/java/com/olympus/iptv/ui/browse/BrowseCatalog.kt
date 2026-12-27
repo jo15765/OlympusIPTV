@@ -157,6 +157,7 @@ internal fun BrowseActivity.withoutEmptyGroups(categories: List<com.olympus.iptv
             category.id == PlaylistLoader.CONTINUE_ID ||
             category.id == PlaylistLoader.TOP_WATCHED_ID ||
             category.id == PlaylistLoader.FRESH_ID ||
+            category.id == com.olympus.iptv.playlist.CatalogDb.LIBRARY_ID ||
             (groupCounts[category.id] ?: 0) > 0
     }
 }

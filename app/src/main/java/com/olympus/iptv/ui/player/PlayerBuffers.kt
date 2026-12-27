@@ -19,15 +19,15 @@ import androidx.media3.extractor.ts.TsExtractor
 object PlayerBuffers {
     const val MIN_MS = 8_000
     const val MAX_MS = 30_000
-    const val PLAYBACK_MS = 1_000
+    const val PLAYBACK_MS = 400
     const val REBUFFER_MS = 2_000
     const val LIVE_TARGET_OFFSET_MS = 1_000L
     const val LIVE_MIN_OFFSET_MS = 700L
     const val LIVE_MAX_OFFSET_MS = 8_000L
     /** Media time held before a raw live file starts. */
-    const val RAW_CUSHION_MS = 1_200L
+    const val RAW_CUSHION_MS = 450L
     /** Shorter hold for a smaller app heap, so the first picture is not waiting on the full cushion. */
-    const val RAW_CUSHION_LIGHT_MS = 700L
+    const val RAW_CUSHION_LIGHT_MS = 300L
     /** Media time required again after a stall, so playback does not resume into the next gap. */
     const val RAW_REFILL_MS = 1_500L
     const val RAW_REFILL_LIGHT_MS = 900L
@@ -39,7 +39,7 @@ object PlayerBuffers {
             highEndTv -> 36_000
             else -> MAX_MS
         }
-        val start = if (lowRam) 650 else PLAYBACK_MS
+        val start = if (lowRam) 300 else PLAYBACK_MS
         val rebuffer = if (lowRam) 1_500 else REBUFFER_MS
         val extraBackMs = if (lowRam) 0 else (timeshiftMinutes.coerceIn(0, 60) * 15_000).coerceAtMost(120_000)
         val back = when {

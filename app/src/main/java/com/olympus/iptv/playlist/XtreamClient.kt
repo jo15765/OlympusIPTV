@@ -71,6 +71,15 @@ class XtreamClient(
         auth == "1" || userInfo.get("status")?.asString.equals("Active", ignoreCase = true)
     }
 
+    suspend fun checkLogin(playlist: SavedPlaylist): ProviderLoginState = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = xtreamRequest(buildApiUrl(playlist).toString())
+            http.newCall(request).execute().use { response ->
+                ProviderAuth.classifyXtream(response.code, response.body.string().orEmpty())
+            }
+        }.getOrDefault(ProviderLoginState.UNREACHABLE)
+    }
+
     data class AccountStatus(
         val status: String,
         val expires: String,
@@ -151,6 +160,113 @@ class XtreamClient(
         val user = playlist.xtreamUsername ?: playlist.username.orEmpty()
         val pass = playlist.xtreamPassword ?: playlist.password.orEmpty()
         liveCatalog(playlist, host, user, pass, onBatch, onPercent)
+    }
+
+    suspend fun vodCategories(playlist: SavedPlaylist): List<Category> = withContext(Dispatchers.IO) {
+        namedCategories(playlist, "get_vod_categories", "Movie")
+    }
+
+    suspend fun seriesCategories(playlist: SavedPlaylist): List<Category> = withContext(Dispatchers.IO) {
+        namedCategories(playlist, "get_series_categories", "Show")
+    }
+
+    suspend fun libraryStreamGroups(playlist: SavedPlaylist): Pair<Map<String, String>, Map<String, String>> =
+        withContext(Dispatchers.IO) {
+            val movies = HashMap<String, String>()
+            val shows = HashMap<String, String>()
+            val host = normalizeHost(playlist.xtreamHost.orEmpty())
+            val user = playlist.xtreamUsername ?: playlist.username.orEmpty()
+            val pass = playlist.xtreamPassword ?: playlist.password.orEmpty()
+            if (host.isBlank() || user.isBlank() || pass.isBlank()) return@withContext movies to shows
+            val url = "$host/get.php".toHttpUrlOrNull()?.newBuilder()
+                ?.addQueryParameter("username", user)
+                ?.addQueryParameter("password", pass)
+                ?.addQueryParameter("type", "m3u_plus")
+                ?.addQueryParameter("output", "ts")
+                ?.build()
+                ?: return@withContext movies to shows
+            val request = xtreamRequest(url.toString())
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Xtream HTTP ${response.code}")
+                }
+                val reader = response.body.byteStream().bufferedReader()
+                var group = ""
+                reader.useLines { lines ->
+                    for (raw in lines) {
+                        val line = raw.trim()
+                        if (line.startsWith("#EXTINF", ignoreCase = true)) {
+                            group = m3uGroupTitle(line)
+                            continue
+                        }
+                        if (line.isEmpty() || line.startsWith("#")) continue
+                        if (CatalogDb.numericGroup(group)) {
+                            group = ""
+                            continue
+                        }
+                        val movieId = streamIdFromUrl(line, "/movie/")
+                        if (movieId != null) {
+                            movies.putIfAbsent(movieId, group)
+                            group = ""
+                            continue
+                        }
+                        val showId = streamIdFromUrl(line, "/series/")
+                        if (showId != null) {
+                            shows.putIfAbsent(showId, group)
+                        }
+                        group = ""
+                    }
+                }
+            }
+            movies to shows
+        }
+
+    private fun namedCategories(playlist: SavedPlaylist, action: String, label: String): List<Category> {
+        var lastError: Throwable? = null
+        repeat(3) { attempt ->
+            val loaded = runCatching {
+                parseCategories(getJson(playlist, action), ContentKind.VOD, required = true)
+                    .filter { !CatalogDb.numericGroup(it.name) }
+            }
+            val categories = loaded.getOrDefault(emptyList())
+            if (categories.isNotEmpty()) return categories
+            lastError = loaded.exceptionOrNull()
+            if (attempt < 2) Thread.sleep(1_500L * (attempt + 1))
+        }
+        com.olympus.iptv.AppLog.error(
+            "Catalog",
+            "$label categories did not load: ${lastError?.message ?: "empty"}",
+            lastError
+        )
+        return emptyList()
+    }
+
+    private fun m3uGroupTitle(line: String): String {
+        val key = "group-title=\""
+        val start = line.indexOf(key, ignoreCase = true)
+        if (start < 0) return ""
+        val from = start + key.length
+        val end = line.indexOf('"', from)
+        if (end <= from) return ""
+        return line.substring(from, end).trim()
+    }
+
+    private fun xtreamRequest(url: String): Request =
+        Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", "VLC/3.0.20 LibVLC/3.0.20")
+            .header("Accept", "*/*")
+            .build()
+
+    private fun streamIdFromUrl(url: String, marker: String): String? {
+        val at = url.indexOf(marker, ignoreCase = true)
+        if (at < 0) return null
+        val stem = url.substring(at + marker.length)
+            .substringBefore('?')
+            .substringAfterLast('/')
+            .substringBefore('.')
+        return stem.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
     }
 
     suspend fun loadMovies(
@@ -306,9 +422,7 @@ class XtreamClient(
         onPercent: (Int) -> Unit = {},
         onBatch: ((List<Channel>) -> Unit)? = null
     ): Pair<List<Category>, List<Channel>> {
-        val categories = runCatching {
-            parseCategories(getJson(playlist, "get_vod_categories"), ContentKind.VOD, required = true)
-        }.getOrDefault(emptyList())
+        val categories = vodCategories(playlist)
         val names = categories.associate { it.id to it.name }
         val mapMovie: (Map<String, String>) -> Channel? = mapMovie@{ fields ->
             val streamId = fields["stream_id"] ?: return@mapMovie null
@@ -351,9 +465,7 @@ class XtreamClient(
         onPercent: (Int) -> Unit = {},
         onBatch: ((List<Channel>) -> Unit)? = null
     ): Pair<List<Category>, List<Channel>> {
-        val categories = runCatching {
-            parseCategories(getJson(playlist, "get_series_categories"), ContentKind.VOD, required = true)
-        }.getOrDefault(emptyList())
+        val categories = seriesCategories(playlist)
         val names = categories.associate { it.id to it.name }
         val mapShow: (Map<String, String>) -> Channel? = mapShow@{ fields ->
             val seriesId = fields["series_id"] ?: return@mapShow null
@@ -927,7 +1039,10 @@ class XtreamClient(
             ?.addQueryParameter("username", playlist.xtreamUsername ?: playlist.username.orEmpty())
             ?.addQueryParameter("password", playlist.xtreamPassword ?: playlist.password.orEmpty())
             ?.build() ?: return@withContext XmltvLoad()
-        val builder = Request.Builder().url(url).get()
+        val builder = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", "Olympus-IPTV")
         if (!previousEtag.isNullOrBlank()) builder.header("If-None-Match", previousEtag)
         val request = builder.build()
         runCatching {
@@ -1122,7 +1237,7 @@ class XtreamClient(
         extra: Map<String, String> = emptyMap(),
         map: (Map<String, String>) -> Channel?
     ): List<Channel> {
-        val request = Request.Builder().url(buildApiUrl(playlist, action, extra)).get().build()
+        val request = xtreamRequest(buildApiUrl(playlist, action, extra).toString())
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IllegalStateException("$label did not load (HTTP ${response.code})")
             val body = response.body
@@ -1483,7 +1598,7 @@ class XtreamClient(
         action: String? = null,
         extra: Map<String, String> = emptyMap()
     ): JsonElement? {
-        val request = Request.Builder().url(buildApiUrl(playlist, action, extra)).get().build()
+        val request = xtreamRequest(buildApiUrl(playlist, action, extra).toString())
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IllegalStateException("Xtream HTTP ${response.code}")

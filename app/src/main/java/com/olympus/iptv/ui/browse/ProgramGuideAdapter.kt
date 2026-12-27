@@ -324,7 +324,8 @@ class ProgramGuideAdapter(
             channel.groupTitle,
             channel.epgChannelId
         ).isEventSlot && !com.olympus.iptv.data.NameStrip.isBlankListing(channel.name)
-        if (loaded == null && !eventNamed) return emptyList()
+        val bingeHint = com.olympus.iptv.playlist.TwentyFourSeven.is247(channel.name, channel.groupTitle)
+        if (loaded == null && !eventNamed && !bingeHint) return emptyList()
         val source = loaded.orEmpty()
         val name = com.olympus.iptv.data.NameStrip.shown(channel.name, channel.groupTitle).trim()
         if (name.isEmpty()) return emptyList()
@@ -344,10 +345,18 @@ class ProgramGuideAdapter(
             channel.groupTitle,
             channel.epgChannelId
         ).isEventSlot
-        val binge = com.olympus.iptv.playlist.TwentyFourSeven.is247(channel.name, channel.groupTitle)
+        val binge = bingeHint
         val fillerOnly = clipped.isEmpty() || clipped.all { binge.not() && isChannelFiller(it.title, channel, name) }
         val segments = if (fillerOnly) {
-            if (eventSlot) hourSlices(name, windowStart, windowEnd) else emptyList()
+            when {
+                eventSlot -> hourSlices(name, windowStart, windowEnd)
+                binge -> hourSlices(
+                    com.olympus.iptv.playlist.TwentyFourSeven.listingTitle(channel.name),
+                    windowStart,
+                    windowEnd
+                )
+                else -> emptyList()
+            }
         } else {
             val out = ArrayList<EpgProgram>()
             var cursor = windowStart
@@ -461,9 +470,13 @@ class ProgramGuideAdapter(
     ): List<ProgramRowView.Cell> {
         val blocks = cachedBlocks(channel, loaded)
         if (blocks.isEmpty()) {
+            val fallback = com.olympus.iptv.playlist.TwentyFourSeven.fallbackProgram(
+                channel.name,
+                channel.groupTitle
+            )?.title
             return listOf(
                 ProgramRowView.Cell(
-                    title = appContext.getString(R.string.epg_none),
+                    title = fallback ?: appContext.getString(R.string.epg_none),
                     left = 0,
                     width = timelineWidth(),
                     kind = EpgKind.OTHER,
@@ -478,7 +491,10 @@ class ProgramGuideAdapter(
         val episode = com.olympus.iptv.playlist.ShowGuide.airingEpisode(channel.name)
         val catchupCapable = channel.supportsCatchup()
         return blocks.map { block ->
-            val rawTitle = block.program.guideTitle.ifEmpty { block.program.title }
+            val rawTitle = com.olympus.iptv.playlist.TwentyFourSeven.displayTitle(
+                channel,
+                block.program.guideTitle.ifEmpty { block.program.title }
+            )
             val masked = com.olympus.iptv.data.ProFilters.maskSportsSpoilers(rawTitle, maskSports)
             val shown = sportsTitle(masked, channel, block.program)
             val onNow = now >= block.program.startMillis && now < block.program.endMillis

@@ -71,6 +71,19 @@ object HttpClients {
         }.start()
     }
 
+    fun warmDns(hosts: List<String>) {
+        val unique = hosts.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(4)
+        if (unique.isEmpty()) return
+        Thread({
+            for (host in unique) {
+                runCatching { fastDns.lookup(host) }.let { }
+            }
+        }, "dns-warm").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY + 1
+        }.start()
+    }
+
     fun warmStreamHosts(urls: List<String>) {
         val origins = urls.mapNotNull { raw ->
             runCatching {
@@ -100,6 +113,7 @@ object HttpClients {
     }
 
     fun evictConnections() {
+        LiveHop.clear()
         dnsCache.clear()
         runCatching { shared.dispatcher.cancelAll() }.let { }
         runCatching { xtream.dispatcher.cancelAll() }.let { }

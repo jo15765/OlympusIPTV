@@ -13,28 +13,20 @@ import com.olympus.iptv.ui.prefetchLogos
 import com.olympus.iptv.data.Channel
 import com.olympus.iptv.data.ContentKind
 import com.olympus.iptv.data.Titles
-import com.olympus.iptv.databinding.ItemSearchHeaderBinding
 import com.olympus.iptv.databinding.ItemSearchTileBinding
 
 private val SEARCH_YEAR_REGEX = Regex("""\b(19|20)\d{2}\b""")
 
-data class SearchEntry(
-    val header: String? = null,
-    val channel: Channel? = null,
-    val indexInSection: Int = 0,
-    val section: List<Channel> = emptyList(),
-    val sectionKey: String = ""
-)
-
 class SearchTileAdapter(
+    private val sectionKey: String,
     private val isFavorite: (Channel, String) -> Boolean,
     private val onFavorite: (Channel, String) -> Unit,
     private val onClick: (Channel, Int, List<Channel>) -> Unit,
     private val onLongClick: (Channel, String) -> Unit = { _, _ -> },
     private val watchProgress: (Channel) -> Int? = { null }
-) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+) : RecyclerView.Adapter<SearchTileAdapter.TileHolder>() {
 
-    private val items = mutableListOf<SearchEntry>()
+    private val items = mutableListOf<Channel>()
     private var scrolling = false
 
     fun setScrolling(active: Boolean) {
@@ -53,46 +45,30 @@ class SearchTileAdapter(
         val urls = ArrayList<String>(count)
         val end = (start + count).coerceAtMost(items.size)
         for (index in start until end) {
-            items[index].channel?.logoUrl?.takeIf { it.isNotBlank() }?.let { urls.add(it) }
+            items[index].logoUrl?.takeIf { it.isNotBlank() }?.let { urls.add(it) }
         }
         val px = (120 * context.resources.displayMetrics.density).toInt().coerceAtLeast(1)
         prefetchLogos(context, urls, px)
     }
 
-    fun submit(list: List<SearchEntry>) {
+    fun submit(list: List<Channel>) {
         items.clear()
         items.addAll(list)
         notifyDataSetChanged()
     }
 
-    fun isHeader(position: Int): Boolean = items.getOrNull(position)?.header != null
-
-    fun indexOf(channel: Channel, section: String): Int =
-        items.indexOfFirst { it.channel?.id == channel.id && it.sectionKey == section }
-
-    override fun getItemViewType(position: Int): Int =
-        if (isHeader(position)) VIEW_HEADER else VIEW_TILE
-
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): TileHolder {
         val inflater = LayoutInflater.from(parent.context)
-        return if (viewType == VIEW_HEADER) {
-            HeaderHolder(ItemSearchHeaderBinding.inflate(inflater, parent, false))
-        } else {
-            TileHolder(ItemSearchTileBinding.inflate(inflater, parent, false))
-        }
+        return TileHolder(ItemSearchTileBinding.inflate(inflater, parent, false))
     }
 
-    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-        val entry = items[position]
-        when (holder) {
-            is HeaderHolder -> holder.bind(entry.header.orEmpty())
-            is TileHolder -> holder.bind(entry)
-        }
+    override fun onBindViewHolder(holder: TileHolder, position: Int) {
+        holder.bind(items[position], position)
     }
 
-    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
-        if (payloads.contains(PAYLOAD_LOGO) && holder is TileHolder) {
-            holder.bindLogo(items[position].channel)
+    override fun onBindViewHolder(holder: TileHolder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.contains(PAYLOAD_LOGO)) {
+            holder.bindLogo(items[position])
             return
         }
         super.onBindViewHolder(holder, position, payloads)
@@ -100,18 +76,10 @@ class SearchTileAdapter(
 
     override fun getItemCount(): Int = items.size
 
-    private class HeaderHolder(private val binding: ItemSearchHeaderBinding) :
-        RecyclerView.ViewHolder(binding.root) {
-        fun bind(title: String) {
-            binding.title.text = title
-        }
-    }
-
-    private inner class TileHolder(private val binding: ItemSearchTileBinding) :
+    inner class TileHolder(private val binding: ItemSearchTileBinding) :
         RecyclerView.ViewHolder(binding.root) {
 
-        fun bind(entry: SearchEntry) {
-            val item = entry.channel ?: return
+        fun bind(item: Channel, index: Int) {
             binding.name.text = if (item.kind == ContentKind.VOD || !item.seriesId.isNullOrBlank()) {
                 Titles.clean(item.name)
             } else {
@@ -119,21 +87,21 @@ class SearchTileAdapter(
             }
             binding.group.text = item.groupTitle.orEmpty()
             paintTileChrome(item)
-            val saved = isFavorite(item, entry.sectionKey)
+            val saved = isFavorite(item, sectionKey)
             binding.favorite.setImageResource(if (saved) R.drawable.ic_star else R.drawable.ic_star_outline)
             binding.favorite.imageTintList = android.content.res.ColorStateList.valueOf(
                 binding.root.context.getColor(if (saved) R.color.accent else R.color.text_secondary)
             )
             bindLogo(item)
             binding.playTarget.setOnClickListener {
-                onClick(entry.channel, entry.indexInSection, entry.section)
+                onClick(item, index, items)
             }
             binding.playTarget.setOnLongClickListener {
-                onLongClick(entry.channel, entry.sectionKey)
+                onLongClick(item, sectionKey)
                 true
             }
             binding.favorite.setOnClickListener {
-                onFavorite(entry.channel, entry.sectionKey)
+                onFavorite(item, sectionKey)
             }
         }
 
@@ -180,8 +148,6 @@ class SearchTileAdapter(
     }
 
     companion object {
-        private const val VIEW_HEADER = 0
-        private const val VIEW_TILE = 1
         private const val PAYLOAD_LOGO = "logo"
     }
 }

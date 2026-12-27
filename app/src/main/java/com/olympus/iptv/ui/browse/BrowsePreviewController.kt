@@ -105,6 +105,7 @@ class BrowsePreviewController(
                 if (immediate) {
                     attachSurface()
                     previewPlayer?.playWhenReady = true
+                    (activity.application as OlympusIptvApp).setPreviewPlayback(true)
                 } else {
                     previewJob = activity.lifecycleScope.launch {
                         delay(SETTLE_MS)
@@ -112,6 +113,7 @@ class BrowsePreviewController(
                         if (focusedChannelId() != channel.id) return@launch
                         attachSurface()
                         previewPlayer?.playWhenReady = true
+                        (activity.application as OlympusIptvApp).setPreviewPlayback(true)
                     }
                 }
             }
@@ -201,7 +203,12 @@ class BrowsePreviewController(
         previewChannelId = channel.id
         player.volume = 1f
         attachSurface()
-        val playUrl = com.olympus.iptv.playlist.LiveStreamUrl.playable(channel)
+        val playable = com.olympus.iptv.playlist.LiveStreamUrl.playable(
+            channel,
+            (activity as? BrowseActivity)?.playlist
+        )
+        com.olympus.iptv.playlist.LiveHop.prefetch(playable)
+        val playUrl = com.olympus.iptv.playlist.LiveHop.ready(playable)
         val path = playUrl.substringBefore('?').substringBefore('#')
         val media = if (channel.kind == ContentKind.LIVE && !path.endsWith(".ts", ignoreCase = true)) {
             MediaItem.Builder()
@@ -214,6 +221,7 @@ class BrowsePreviewController(
         player.setMediaItem(media)
         player.prepare()
         player.playWhenReady = true
+        (activity.application as OlympusIptvApp).setPreviewPlayback(true)
         StreamSessions.set("preview:${channel.id}", channel.name, "Guide preview")
         updateCaption(channel)
     }
@@ -230,6 +238,7 @@ class BrowsePreviewController(
             StreamSessions.remove("preview:${channel.id}")
             previewJob?.cancel()
             detachSurface(warm)
+            (activity.application as OlympusIptvApp).setPreviewPlayback(false)
         } else {
             stop()
         }
@@ -245,12 +254,16 @@ class BrowsePreviewController(
         previewPlayer?.clearMediaItems()
         previewPlayer?.release()
         previewPlayer = null
+        (activity.application as OlympusIptvApp).setPreviewPlayback(false)
+        (activity.application as OlympusIptvApp).releasePlaybackHold()
     }
 
     fun pause() {
         previewPlayer?.playWhenReady = false
         detachSurface(previewPlayer)
         if (previewChannelId != null) binding.previewStill.visibility = android.view.View.VISIBLE
+        (activity.application as OlympusIptvApp).setPreviewPlayback(false)
+        (activity.application as OlympusIptvApp).releasePlaybackHold()
     }
 
     fun release() {
@@ -263,6 +276,8 @@ class BrowsePreviewController(
         previewPlayer = null
         previewChannelId = null
         previewChannel = null
+        (activity.application as OlympusIptvApp).setPreviewPlayback(false)
+        (activity.application as OlympusIptvApp).releasePlaybackHold()
     }
 
     private fun attachSurface() {

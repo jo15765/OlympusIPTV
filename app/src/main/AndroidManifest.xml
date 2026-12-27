@@ -121,6 +121,7 @@
             android:name=".ui.browse.BrowseActivity"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|density"
             android:exported="true"
+            android:launchMode="singleTask"
             android:banner="@drawable/tv_banner"
             android:logo="@mipmap/ic_launcher"
             android:resizeableActivity="true">
@@ -225,6 +226,7 @@
             android:name=".ui.player.PlayerActivity"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:exported="false"
+            android:launchMode="singleTask"
             android:resizeableActivity="true"
             android:supportsPictureInPicture="true" />
 

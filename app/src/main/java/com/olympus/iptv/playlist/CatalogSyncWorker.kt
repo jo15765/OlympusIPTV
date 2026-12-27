@@ -6,44 +6,51 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
-import android.os.Build
 import com.olympus.iptv.OlympusIptvApp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 class CatalogSyncWorker : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val app = application as? OlympusIptvApp ?: return false
-        if (MeteredNetwork.limited(app)) {
-            jobFinished(params, false)
-            return false
-        }
         app.appScope.launch {
+            if (app.catalogPullActive()) {
+                jobFinished(params, false)
+                return@launch
+            }
             val saved = runCatching { app.playlistStore.session.first() }.getOrNull()
             if (saved != null) {
-                runCatching { CatalogIngest.start(app, saved).await() }.let { }
-                if (!MeteredNetwork.limited(app)) app.warmFresh(saved.id)
+                val minutes = runCatching { app.playlistStore.refreshIntervalMinutes() }
+                    .getOrDefault(com.olympus.iptv.data.PlaylistStore.DEFAULT_REFRESH_MINUTES)
+                    .coerceAtLeast(1)
+                val due = app.playlistStore.lastRefreshAt(saved.id) + minutes * 60_000L
+                if (due <= System.currentTimeMillis()) {
+                    runCatching { CatalogIngest.start(app, saved).await() }.let { }
+                    if (!MeteredNetwork.limited(app)) app.warmFresh(saved.id)
+                }
             }
             jobFinished(params, false)
         }
         return true
     }
 
-    override fun onStopJob(params: JobParameters): Boolean = false
+    override fun onStopJob(params: JobParameters): Boolean = true
 
     companion object {
         private const val JOB_ID = 2706
-        private const val PERIOD_MS = 60L * 60L * 1000L
 
         fun schedule(context: Context) {
+            val app = context.applicationContext as? OlympusIptvApp ?: return
             val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
+            val minutes = runCatching {
+                runBlocking { app.playlistStore.refreshIntervalMinutes() }
+            }.getOrDefault(com.olympus.iptv.data.PlaylistStore.DEFAULT_REFRESH_MINUTES)
+            val periodMs = minutes.coerceAtLeast(15) * 60_000L
             val builder = JobInfo.Builder(JOB_ID, ComponentName(context, CatalogSyncWorker::class.java))
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setPersisted(true)
-                .setPeriodic(PERIOD_MS)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                builder.setRequiresBatteryNotLow(true)
-            }
+                .setPeriodic(periodMs)
             scheduler.schedule(builder.build())
         }
     }

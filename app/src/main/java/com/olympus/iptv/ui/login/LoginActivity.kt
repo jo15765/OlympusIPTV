@@ -278,7 +278,8 @@ class LoginActivity : AppCompatActivity() {
                 showProblem(getString(R.string.login_zip_invalid))
                 return@launch
             }
-            val playlist = playlistFor(selected, email, url, user, pass, includeVod).copy(
+            val existing = withContext(Dispatchers.IO) { store.session.first() }
+            val playlist = playlistFor(selected, email, url, user, pass, includeVod, existing).copy(
                 homeZip = zip,
                 homeCountry = home.country,
                 homeLat = home.lat,
@@ -295,6 +296,9 @@ class LoginActivity : AppCompatActivity() {
                     return@launch
                 }
                 store.saveSession(playlist)
+                (application as OlympusIptvApp).resetProviderLogin()
+                (application as OlympusIptvApp).ensureCatalogRefreshLoop()
+                com.olympus.iptv.playlist.CatalogIngest.start(application as OlympusIptvApp, playlist)
                 val lineup = store.lineup(playlist.id)
                 val isFresh = (lineup.revision ?: 0L) == 0L
                 store.saveLineup(
@@ -324,11 +328,12 @@ class LoginActivity : AppCompatActivity() {
         url: String,
         user: String,
         pass: String,
-        includeVod: Boolean
+        includeVod: Boolean,
+        existing: SavedPlaylist?
     ): SavedPlaylist {
         return when (selected) {
             PlaylistType.M3U -> SavedPlaylist(
-                id = PlaylistStore.newId(),
+                id = PlaylistStore.reuseId(existing, PlaylistType.M3U, url, user, url),
                 name = user,
                 type = PlaylistType.M3U,
                 m3uUrl = url,
@@ -337,18 +342,21 @@ class LoginActivity : AppCompatActivity() {
                 includeVod = includeVod,
                 email = email
             )
-            PlaylistType.XTREAM -> SavedPlaylist(
-                id = PlaylistStore.newId(),
-                name = user,
-                type = PlaylistType.XTREAM,
-                xtreamHost = XtreamClient.normalizeHost(url),
-                xtreamUsername = user,
-                xtreamPassword = pass,
-                username = user,
-                password = pass,
-                includeVod = includeVod,
-                email = email
-            )
+            PlaylistType.XTREAM -> {
+                val host = XtreamClient.normalizeHost(url)
+                SavedPlaylist(
+                    id = PlaylistStore.reuseId(existing, PlaylistType.XTREAM, host, user, url),
+                    name = user,
+                    type = PlaylistType.XTREAM,
+                    xtreamHost = host,
+                    xtreamUsername = user,
+                    xtreamPassword = pass,
+                    username = user,
+                    password = pass,
+                    includeVod = includeVod,
+                    email = email
+                )
+            }
         }
     }
 
@@ -376,16 +384,11 @@ class LoginActivity : AppCompatActivity() {
     }
 
     private suspend fun openGuide(playlistId: String) {
-        val skip = when (store.favoritesSetupDone()) {
-            true -> true
-            false -> false
-            null -> {
-                val already = withContext(Dispatchers.IO) {
-                    (application as OlympusIptvApp).catalogDb.bucketCounts(playlistId).firstOrNull() ?: 0
-                } > 0
-                if (already) store.setFavoritesSetupDone(true)
-                already
-            }
+        val skip = withContext(Dispatchers.IO) {
+            if (store.favoritesSetupDone() == true) return@withContext true
+            val already = (application as OlympusIptvApp).catalogDb.hasLibrary(playlistId)
+            if (already) store.setFavoritesSetupDone(true)
+            already
         }
         val next = if (skip) {
             Intent(this, BrowseActivity::class.java)

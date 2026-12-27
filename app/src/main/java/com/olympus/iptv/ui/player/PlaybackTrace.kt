@@ -8,9 +8,11 @@ import java.net.URI
 
 object PlaybackTrace {
     fun start(channel: Channel) {
+        val playable = com.olympus.iptv.playlist.LiveStreamUrl.playable(channel)
+        val ready = com.olympus.iptv.playlist.LiveHop.ready(playable)
         AppLog.info(
             "Player",
-            "Start ${label(channel)} kind=${kind(channel)} ${streamHint(com.olympus.iptv.playlist.LiveStreamUrl.playable(channel))}"
+            "Start ${label(channel)} kind=${kind(channel)} ${streamHint(ready)}"
         )
     }
 
@@ -109,6 +111,24 @@ object PlaybackTrace {
         val nested = cause?.cause
         return (cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
             ?: (nested as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+    }
+
+    fun probeStatus(url: String, userAgent: String?): Int? {
+        if (url.isBlank()) return null
+        return runCatching {
+            val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            connection.instanceFollowRedirects = true
+            connection.connectTimeout = 2_500
+            connection.readTimeout = 2_500
+            connection.requestMethod = "GET"
+            connection.setRequestProperty("Range", "bytes=0-1")
+            connection.setRequestProperty("User-Agent", userAgent?.ifBlank { null } ?: "Olympus-IPTV")
+            try {
+                connection.responseCode
+            } finally {
+                connection.disconnect()
+            }
+        }.getOrNull()
     }
 
     fun streamHint(raw: String?): String {

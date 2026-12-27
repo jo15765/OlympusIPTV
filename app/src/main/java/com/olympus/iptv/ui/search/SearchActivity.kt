@@ -19,7 +19,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import com.olympus.iptv.OlympusIptvApp
 import com.olympus.iptv.R
 import com.olympus.iptv.data.Channel
@@ -47,7 +47,7 @@ import java.util.Locale
 
 class SearchActivity : AppCompatActivity() {
     private lateinit var binding: ActivitySearchBinding
-    private lateinit var adapter: SearchTileAdapter
+    private lateinit var adapter: SearchSectionAdapter
     private val favoriteIds = mutableSetOf<String>()
     private var hiddenCountries = emptySet<String>()
     private var hiddenGroups = emptySet<String>()
@@ -111,15 +111,7 @@ class SearchActivity : AppCompatActivity() {
             binding.btnHideKeyboard.isFocusableInTouchMode = false
         }
 
-        val span = if (touchPrimary) {
-            2
-        } else {
-            (resources.displayMetrics.widthPixels / resources.displayMetrics.density / 190f)
-                .toInt()
-                .coerceIn(5, 6)
-        }
-        val layout = GridLayoutManager(this, span)
-        adapter = SearchTileAdapter(
+        adapter = SearchSectionAdapter(
             isFavorite = { channel, section ->
                 Favorites.keyFor(channel, section) in favoriteIds ||
                     (section == Favorites.LIVE && channel.id in favoriteIds)
@@ -138,30 +130,11 @@ class SearchActivity : AppCompatActivity() {
             },
             watchProgress = { channel -> watchProgressOf(channel) }
         )
-        layout.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-            override fun getSpanSize(position: Int): Int =
-                if (adapter.isHeader(position)) span else 1
-        }.apply {
-            isSpanIndexCacheEnabled = true
-        }
-        layout.initialPrefetchItemCount = span * 2
-        binding.resultGrid.layoutManager = layout
+        binding.resultGrid.layoutManager = LinearLayoutManager(this)
         binding.resultGrid.adapter = adapter
-        binding.resultGrid.setHasFixedSize(true)
+        binding.resultGrid.setHasFixedSize(false)
         binding.resultGrid.itemAnimator = null
-        binding.resultGrid.setItemViewCacheSize(8)
-        binding.resultGrid.recycledViewPool.setMaxRecycledViews(1, 16)
-        binding.resultGrid.addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
-            override fun onScrollStateChanged(recyclerView: androidx.recyclerview.widget.RecyclerView, newState: Int) {
-                val idle = newState == androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE
-                adapter.setScrolling(!idle)
-                if (!idle) return
-                val first = layout.findFirstVisibleItemPosition()
-                val last = layout.findLastVisibleItemPosition()
-                adapter.refreshLogos(first, last)
-                adapter.prefetch(recyclerView.context, last + 1, 12)
-            }
-        })
+        binding.resultGrid.setItemViewCacheSize(4)
 
         binding.btnBack.setOnClickListener { finish() }
         SoftKeyboard.keepOffUntilAsked(this, binding.inputSearch)
@@ -326,7 +299,9 @@ class SearchActivity : AppCompatActivity() {
             binding.searchPreview.player = it
         }
         searchPreviewId = channel.id
-        player.setMediaItem(MediaItem.fromUri(com.olympus.iptv.playlist.LiveStreamUrl.playable(channel)))
+        val playable = com.olympus.iptv.playlist.LiveStreamUrl.playable(channel)
+        com.olympus.iptv.playlist.LiveHop.prefetch(playable)
+        player.setMediaItem(MediaItem.fromUri(com.olympus.iptv.playlist.LiveHop.ready(playable)))
         player.prepare()
         player.playWhenReady = true
     }
@@ -446,9 +421,15 @@ class SearchActivity : AppCompatActivity() {
         }
         SoftKeyboard.hide(this)
         binding.resultGrid.post {
-            val favorite = binding.resultGrid.findViewHolderForAdapterPosition(1)?.itemView
-                ?.findViewById<View>(R.id.favorite)
-            favorite?.requestFocus() ?: binding.btnHideKeyboard.requestFocus()
+            val tile = adapter.firstTile(binding.resultGrid)
+            if (tile != null) {
+                tile.requestFocus()
+            } else {
+                binding.resultGrid.post {
+                    adapter.firstTile(binding.resultGrid)?.requestFocus()
+                        ?: binding.btnHideKeyboard.requestFocus()
+                }
+            }
         }
     }
 
@@ -463,8 +444,7 @@ class SearchActivity : AppCompatActivity() {
             favoriteIds.remove(Favorites.key(channel))
             if (section == Favorites.LIVE) favoriteIds.remove(channel.id)
         }
-        val index = adapter.indexOf(channel, section)
-        if (index >= 0) adapter.notifyItemChanged(index)
+        adapter.notifyDataSetChanged()
         val app = application as OlympusIptvApp
         lifecycleScope.launch {
             val base = app.playlistStore.favoritesRevision(id)
@@ -550,9 +530,9 @@ class SearchActivity : AppCompatActivity() {
             }
             if (!isActive) return@launch
             val rows = buildList {
-                addSection("${getString(R.string.search_tv)} (${found.first.size})", found.first, Favorites.LIVE)
-                addSection("${getString(R.string.search_movies)} (${found.second.size})", found.second, Favorites.VOD)
-                addSection("${getString(R.string.search_shows)} (${found.third.size})", found.third, Favorites.SERIES)
+                addSection(getString(R.string.search_tv), found.first, Favorites.LIVE)
+                addSection(getString(R.string.search_movies), found.second, Favorites.VOD)
+                addSection(getString(R.string.search_shows), found.third, Favorites.SERIES)
             }
             adapter.submit(rows)
             val total = found.first.size + found.second.size + found.third.size
@@ -609,12 +589,9 @@ class SearchActivity : AppCompatActivity() {
         }
     }
 
-    private fun MutableList<SearchEntry>.addSection(title: String, channels: List<Channel>, sectionKey: String) {
+    private fun MutableList<SearchSection>.addSection(title: String, channels: List<Channel>, sectionKey: String) {
         if (channels.isEmpty()) return
-        add(SearchEntry(header = title))
-        channels.forEachIndexed { index, channel ->
-            add(SearchEntry(channel = channel, indexInSection = index, section = channels, sectionKey = sectionKey))
-        }
+        add(SearchSection(title = title, sectionKey = sectionKey, channels = channels))
     }
 
     private fun renamed(channel: Channel): Channel {

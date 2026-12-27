@@ -59,6 +59,8 @@ class LineupClient(
         val key = tokenKey(email, deviceId)
         if (!replaceRejected) {
             prefs.getString(key, null)?.takeIf { it.isNotBlank() }?.let { return it }
+            val failedAt = registerFailedAt[key] ?: 0L
+            if (failedAt > 0L && System.currentTimeMillis() - failedAt < REGISTER_RETRY_MS) return null
         }
         val payload = JsonObject().apply {
             addProperty("email", email)
@@ -76,9 +78,11 @@ class LineupClient(
         val resp = registered.getOrNull()
         val issued = resp?.get("deviceToken")?.takeIf { !it.isJsonNull }?.asString
         if (!issued.isNullOrBlank()) {
+            registerFailedAt.remove(key)
             prefs.edit().putString(key, issued).apply()
             return issued
         }
+        registerFailedAt[key] = System.currentTimeMillis()
         if (replaceRejected) {
             com.olympus.iptv.AppLog.info("Catalog", "Saved device credential was rejected and a replacement was not issued")
             return prefs.getString(key, null)?.takeIf { it.isNotBlank() }
@@ -534,6 +538,7 @@ class LineupClient(
             return XmltvLoad(programs = selected, etag = cached.etag, delivered = cached.delivered)
         }
         val token = ensureDeviceToken(email, deviceId)
+        if (token.isNullOrBlank()) return XmltvLoad(failed = true)
         val url = buildString {
             append(baseUrl())
             append("/api/catalog/epg?email=")
@@ -1161,6 +1166,9 @@ class LineupClient(
                 .callTimeout(0, TimeUnit.SECONDS)
                 .build()
         }
+
+        private const val REGISTER_RETRY_MS = 60_000L
+        private val registerFailedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
         private val sseHttp by lazy {
             HttpClients.shared.newBuilder()

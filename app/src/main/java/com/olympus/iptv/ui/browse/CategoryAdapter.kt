@@ -12,6 +12,8 @@ import coil3.size.Scale
 import com.olympus.iptv.R
 import com.olympus.iptv.data.Category
 import com.olympus.iptv.databinding.ItemCategoryBinding
+import com.olympus.iptv.playlist.DispatcharrGroups
+import com.olympus.iptv.playlist.PlaylistLoader
 import com.olympus.iptv.ui.FocusMotion
 import com.olympus.iptv.ui.Haptics
 import com.olympus.iptv.ui.channelLogo
@@ -90,6 +92,16 @@ class CategoryAdapter(
 
     fun currentGenreFilter(): GenreFilter = genreFilter
 
+    private fun matchesText(category: Category, query: String): Boolean {
+        if (query.isBlank()) return true
+        if (category.name.contains(query, ignoreCase = true) ||
+            category.id.contains(query, ignoreCase = true)
+        ) {
+            return true
+        }
+        return category.id == PlaylistLoader.FAVORITES_ID && DispatcharrGroups.isFavorites(query)
+    }
+
     private fun matchesGenre(category: Category, genre: GenreFilter): Boolean {
         if (genre == GenreFilter.ALL) return true
 
@@ -130,10 +142,7 @@ class CategoryAdapter(
         filterQuery = normalized
         genreFilter = genre
         val next = allItems.filter { category ->
-            val matchesText = normalized.isBlank() ||
-                category.name.contains(normalized, ignoreCase = true) ||
-                category.id.contains(normalized, ignoreCase = true)
-            matchesText && matchesGenre(category, genre)
+            matchesText(category, normalized) && matchesGenre(category, genre)
         }
         val old = items.toList()
         if (old.isEmpty() || next.isEmpty()) {

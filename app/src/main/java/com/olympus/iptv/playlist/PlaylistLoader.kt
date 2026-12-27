@@ -148,6 +148,23 @@ class PlaylistLoader(
         )
     }
 
+    suspend fun checkLogin(playlist: SavedPlaylist): ProviderLoginState = withContext(Dispatchers.IO) {
+        if (playlist.type != PlaylistType.M3U) return@withContext xtreamClient.checkLogin(playlist)
+        val url = playlist.m3uUrl.orEmpty()
+        if (!url.startsWith("http")) return@withContext ProviderLoginState.INVALID
+        runCatching {
+            val builder = Request.Builder().url(resolveM3uUrl(playlist)).get()
+            val username = playlist.username
+            val password = playlist.password
+            if (!username.isNullOrBlank() && !password.isNullOrBlank()) {
+                builder.header("Authorization", Credentials.basic(username, password))
+            }
+            http.newCall(builder.build()).execute().use { response ->
+                ProviderAuth.classifyHttp(response.code)
+            }
+        }.getOrDefault(ProviderLoginState.UNREACHABLE)
+    }
+
     suspend fun validate(playlist: SavedPlaylist): Boolean = withContext(Dispatchers.IO) {
         when (playlist.type) {
             PlaylistType.M3U -> {

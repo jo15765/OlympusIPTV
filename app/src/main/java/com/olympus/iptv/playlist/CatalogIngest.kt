@@ -14,6 +14,7 @@ import kotlinx.coroutines.channels.Channel as BatchChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 object CatalogIngest {
@@ -47,7 +48,10 @@ object CatalogIngest {
     fun start(app: OlympusIptvApp, playlist: SavedPlaylist): CompletableDeferred<Boolean> {
         val running = app.catalogRefresh
         val ready = app.catalogLiveReady
-        if (running?.isActive == true && ready != null && !ready.isCompleted) return ready
+        if (running?.isActive == true && app.catalogPlaylistId == playlist.id && ready != null && !ready.isCompleted) return ready
+        if (running?.isActive == true && app.catalogPlaylistId != playlist.id) {
+            running.cancel()
+        }
         if (!app.beginCatalogPull()) {
             val current = app.catalogLiveReady
             if (current != null && !current.isCompleted) return current
@@ -58,6 +62,7 @@ object CatalogIngest {
         progress.shows = 0
         val liveReady = CompletableDeferred<Boolean>()
         app.catalogLiveReady = liveReady
+        app.catalogPlaylistId = playlist.id
         val job = app.appScope.launch(start = CoroutineStart.LAZY) {
             try {
                 ingest(app, playlist, liveReady)
@@ -82,7 +87,20 @@ object CatalogIngest {
         liveReady: CompletableDeferred<Boolean>
     ) {
         val db = app.catalogDb
+        val login = ProviderAuth.check(playlist)
+        app.noteProviderLogin(playlist.id, login)
+        if (login == ProviderLoginState.INVALID) {
+            report("Provider login was rejected")
+            liveReady.complete(false)
+            return
+        }
+        if (!stillCurrent(app, playlist.id)) {
+            liveReady.complete(false)
+            return
+        }
         repairReplacedChannels(app, db, playlist.id)
+        db.repairUsLocalCountries(playlist.id)
+        db.repairLiveCountryTags(playlist.id)
         val lowRam = com.olympus.iptv.ui.DeviceForm.isLowRam(app)
         db.beginBulkSearch()
         var reached = false
@@ -119,7 +137,9 @@ object CatalogIngest {
                 reached = live || reached
                 if (!liveReady.isCompleted) liveReady.complete(live)
                 if (scoped.includeVod) {
+                    waitForPlayback(app)
                     if (pullShows(app, db, scoped)) reached = true
+                    waitForPlayback(app)
                     if (pullMovies(app, db, scoped)) reached = true
                 } else {
                     progress.shows = 100
@@ -127,23 +147,16 @@ object CatalogIngest {
                 }
             } else {
                 coroutineScope {
-                    val liveJob = async(CatalogLanes.dispatcher(CatalogKind.LIVE)) { pullLive(app, db, scoped) }
-                    val showJob = if (scoped.includeVod) {
-                        async(CatalogLanes.dispatcher(CatalogKind.SHOWS)) { pullShows(app, db, scoped) }
-                    } else {
-                        null
-                    }
-                    val movieJob = if (scoped.includeVod) {
-                        async(CatalogLanes.dispatcher(CatalogKind.MOVIES)) { pullMovies(app, db, scoped) }
-                    } else {
-                        null
-                    }
-                    val live = liveJob.await()
+                    val live = pullLive(app, db, scoped)
                     reached = live || reached
                     if (!liveReady.isCompleted) liveReady.complete(live)
-                    if (showJob != null && showJob.await()) reached = true
-                    if (movieJob != null && movieJob.await()) reached = true
-                    if (!scoped.includeVod) {
+                    if (scoped.includeVod) {
+                        waitForPlayback(app)
+                        val showJob = async(CatalogLanes.dispatcher(CatalogKind.SHOWS)) { pullShows(app, db, scoped) }
+                        val movieJob = async(CatalogLanes.dispatcher(CatalogKind.MOVIES)) { pullMovies(app, db, scoped) }
+                        if (showJob.await()) reached = true
+                        if (movieJob.await()) reached = true
+                    } else {
                         progress.shows = 100
                         progress.movies = 100
                     }
@@ -187,7 +200,7 @@ object CatalogIngest {
     )
 
     suspend fun syncBucket(app: OlympusIptvApp, playlist: SavedPlaylist, bucket: String): CloudSync =
-        pullCloudSync(app, playlist, bucket, full = false)
+        pullCloudSync(app, playlist, bucket, full = true)
 
     private suspend fun pullCloudSync(
         app: OlympusIptvApp,
@@ -318,11 +331,43 @@ object CatalogIngest {
         db: CatalogDb,
         playlist: SavedPlaylist
     ): Boolean {
+        if (!stillCurrent(app, playlist.id)) return false
         if (pullCloudSync(app, playlist, CatalogDb.LIVE, full = true).state != CloudSyncState.UNAVAILABLE) {
             progress.live = 100
             return true
         }
-        report("Cloud live catalog was not ready; kept the saved channels")
+        com.olympus.iptv.AppLog.info("Catalog", "Cloud live catalog was not ready; loading channels from the provider")
+        progress.live = 1
+        val fresh = runCatching {
+            CountryIndex.annotate(
+                loader.loadLive(playlist, onPercent = { value ->
+                    progress.live = value.coerceIn(1, 99)
+                })
+            )
+        }.getOrNull()
+        if (!stillCurrent(app, playlist.id)) return false
+        if (fresh != null && (fresh.liveChannels.isNotEmpty() || fresh.liveCategories.isNotEmpty())) {
+            StreamHeaders.remember(app, playlist.id, fresh.liveChannels)
+            val liveHashes = CatalogCache(app).readHashes(playlist.id, CatalogDb.LIVE).toMutableMap()
+            store(db, playlist.id, CatalogDb.LIVE, fresh.liveChannels, true, db.knownChannelIds(playlist.id, CatalogDb.LIVE), liveHashes)
+            CatalogCache(app).writeHashes(playlist.id, CatalogDb.LIVE, liveHashes)
+            db.insertMissing(playlist.id, CatalogDb.LIVE, fresh.liveCategories, emptyList())
+            if (fresh.liveChannels.isNotEmpty()) db.dropUnusedCategories(playlist.id, CatalogDb.LIVE)
+            db.repairUsLocalCountries(playlist.id)
+            db.repairLiveCountryTags(playlist.id)
+            progress.live = 100
+            com.olympus.iptv.AppLog.info("Catalog", "Provider live catalog stored ${fresh.liveChannels.size} channels")
+            return true
+        }
+        val saved = db.readCategoriesOnly(playlist.id, CatalogDb.LIVE)
+        if (saved.isNotEmpty()) {
+            db.repairUsLocalCountries(playlist.id)
+            db.repairLiveCountryTags(playlist.id)
+            report("Cloud live catalog was not ready; kept the saved channels")
+            progress.live = 100
+            return true
+        }
+        report("Live catalog did not load from the cloud or the provider")
         return false
     }
 
@@ -331,11 +376,79 @@ object CatalogIngest {
         db: CatalogDb,
         playlist: SavedPlaylist,
     ): Boolean {
+        waitForPlayback(app)
+        if (!stillCurrent(app, playlist.id)) return false
         if (pullCloudSync(app, playlist, CatalogDb.VOD, full = true).state != CloudSyncState.UNAVAILABLE) {
             progress.movies = 100
             return true
         }
-        report("Cloud movie catalog was not ready; kept the saved movies")
+        com.olympus.iptv.AppLog.info("Catalog", "Cloud movie catalog was not ready; loading movies from the provider")
+        val movieNames = runCatching { XtreamClient().vodCategories(playlist) }.getOrDefault(emptyList())
+        if (movieNames.isNotEmpty()) {
+            db.insertMissing(playlist.id, CatalogDb.VOD, movieNames, emptyList())
+            com.olympus.iptv.AppLog.info("Catalog", "Provider movie groups stored ${movieNames.size}")
+        }
+        val savedMovies = db.bucketCounts(playlist.id)[1]
+        var names = movieNames
+        if (savedMovies > 0 && (names.isEmpty() || db.needsNamedGroups(playlist.id, CatalogDb.VOD))) {
+            delay(20_000L)
+            names = runCatching { XtreamClient().vodCategories(playlist) }.getOrDefault(emptyList())
+            if (names.isNotEmpty()) {
+                db.insertMissing(playlist.id, CatalogDb.VOD, names, emptyList())
+                com.olympus.iptv.AppLog.info("Catalog", "Provider movie groups stored ${names.size}")
+            }
+        }
+        if (savedMovies > 0 && db.needsNamedGroups(playlist.id, CatalogDb.VOD)) {
+            recoverLibraryGroupNames(db, playlist)
+        }
+        if (savedMovies > 0 && db.needsNamedGroups(playlist.id, CatalogDb.VOD)) {
+            app.appScope.launch {
+                repeat(8) {
+                    delay(90_000L)
+                    waitForPlayback(app)
+                    if (!db.needsNamedGroups(playlist.id, CatalogDb.VOD)) return@launch
+                    val retry = runCatching { XtreamClient().vodCategories(playlist) }.getOrDefault(emptyList())
+                    if (retry.isNotEmpty()) {
+                        db.insertMissing(playlist.id, CatalogDb.VOD, retry, emptyList())
+                        com.olympus.iptv.AppLog.info("Catalog", "Provider movie groups stored ${retry.size}")
+                    }
+                    if (db.needsNamedGroups(playlist.id, CatalogDb.VOD)) recoverLibraryGroupNames(db, playlist)
+                    if (!db.needsNamedGroups(playlist.id, CatalogDb.VOD)) return@launch
+                }
+            }
+        }
+        if (savedMovies > 0 && names.isNotEmpty()) {
+            progress.movies = 100
+            com.olympus.iptv.AppLog.info("Catalog", "Kept $savedMovies saved movies and refreshed group names")
+            return true
+        }
+        if (savedMovies > 0 && !db.needsNamedGroups(playlist.id, CatalogDb.VOD)) {
+            progress.movies = 100
+            com.olympus.iptv.AppLog.info("Catalog", "Kept $savedMovies saved movies and refreshed group names")
+            return true
+        }
+        if (savedMovies > 0) {
+            progress.movies = 100
+            com.olympus.iptv.AppLog.info("Catalog", "Cloud movie catalog was not ready; kept the saved movies")
+            return true
+        }
+        val fresh = runCatching { loader.loadMovies(playlist) }.getOrNull()
+        if (fresh != null && (fresh.vodChannels.isNotEmpty() || fresh.vodCategories.isNotEmpty())) {
+            val vodHashes = CatalogCache(app).readHashes(playlist.id, CatalogDb.VOD).toMutableMap()
+            store(db, playlist.id, CatalogDb.VOD, fresh.vodChannels, true, db.knownChannelIds(playlist.id, CatalogDb.VOD), vodHashes)
+            CatalogCache(app).writeHashes(playlist.id, CatalogDb.VOD, vodHashes)
+            db.insertMissing(playlist.id, CatalogDb.VOD, fresh.vodCategories, emptyList())
+            if (fresh.vodChannels.isNotEmpty()) db.dropUnusedCategories(playlist.id, CatalogDb.VOD)
+            if (db.needsNamedGroups(playlist.id, CatalogDb.VOD)) recoverLibraryGroupNames(db, playlist)
+            progress.movies = 100
+            return true
+        }
+        if (db.readCategoriesOnly(playlist.id, CatalogDb.VOD).isNotEmpty()) {
+            report("Cloud movie catalog was not ready; kept the saved movies")
+            progress.movies = 100
+            return true
+        }
+        report("Movie catalog did not load from the cloud or the provider")
         return false
     }
 
@@ -344,12 +457,68 @@ object CatalogIngest {
         db: CatalogDb,
         playlist: SavedPlaylist,
     ): Boolean {
+        waitForPlayback(app)
+        if (!stillCurrent(app, playlist.id)) return false
         if (pullCloudSync(app, playlist, CatalogDb.SERIES, full = true).state != CloudSyncState.UNAVAILABLE) {
             progress.shows = 100
             return true
         }
-        report("Cloud shows catalog was not ready; kept the saved shows")
+        com.olympus.iptv.AppLog.info("Catalog", "Cloud shows catalog was not ready; loading shows from the provider")
+        val showNames = runCatching { XtreamClient().seriesCategories(playlist) }.getOrDefault(emptyList())
+        if (showNames.isNotEmpty()) {
+            db.insertMissing(playlist.id, CatalogDb.SERIES, showNames, emptyList())
+            com.olympus.iptv.AppLog.info("Catalog", "Provider show groups stored ${showNames.size}")
+        }
+        val savedShows = db.bucketCounts(playlist.id)[2]
+        if (savedShows > 0 && db.needsNamedGroups(playlist.id, CatalogDb.SERIES)) {
+            recoverLibraryGroupNames(db, playlist)
+        }
+        if (savedShows > 0) {
+            progress.shows = 100
+            com.olympus.iptv.AppLog.info("Catalog", "Cloud shows catalog was not ready; kept the saved shows")
+            return true
+        }
+        val fresh = runCatching { loader.loadShows(playlist) }.getOrNull()
+        val showChannels = fresh?.seriesChannels.orEmpty()
+        val showCategories = fresh?.seriesCategories.orEmpty()
+        if (showChannels.isNotEmpty() || showCategories.isNotEmpty()) {
+            val showHashes = CatalogCache(app).readHashes(playlist.id, CatalogDb.SERIES).toMutableMap()
+            store(db, playlist.id, CatalogDb.SERIES, showChannels, false, db.knownChannelIds(playlist.id, CatalogDb.SERIES), showHashes)
+            CatalogCache(app).writeHashes(playlist.id, CatalogDb.SERIES, showHashes)
+            db.insertMissing(playlist.id, CatalogDb.SERIES, showCategories, emptyList())
+            if (showChannels.isNotEmpty()) db.dropUnusedCategories(playlist.id, CatalogDb.SERIES)
+            progress.shows = 100
+            return true
+        }
+        if (db.readCategoriesOnly(playlist.id, CatalogDb.SERIES).isNotEmpty()) {
+            report("Cloud shows catalog was not ready; kept the saved shows")
+            progress.shows = 100
+            return true
+        }
+        report("Shows catalog did not load from the cloud or the provider")
         return false
+    }
+
+    private suspend fun recoverLibraryGroupNames(
+        db: CatalogDb,
+        playlist: SavedPlaylist
+    ) {
+        val loaded = runCatching { XtreamClient().libraryStreamGroups(playlist) }.getOrElse { error ->
+            com.olympus.iptv.AppLog.error("Catalog", "Playlist group names did not load: ${error.message}", error)
+            return
+        }
+        if (loaded.first.isNotEmpty()) {
+            val movies = db.applyStreamGroupNames(playlist.id, CatalogDb.VOD, loaded.first)
+            com.olympus.iptv.AppLog.info("Catalog", "Movie group names recovered $movies")
+        }
+        if (loaded.second.isNotEmpty()) {
+            val shows = db.applyStreamGroupNames(playlist.id, CatalogDb.SERIES, loaded.second)
+            com.olympus.iptv.AppLog.info("Catalog", "Show group names recovered $shows")
+        }
+    }
+
+    private suspend fun stillCurrent(app: OlympusIptvApp, playlistId: String): Boolean {
+        return app.playlistStore.session.first()?.id == playlistId
     }
 
     private fun store(
@@ -389,5 +558,9 @@ object CatalogIngest {
         }
         writer.join()
         result
+    }
+
+    private suspend fun waitForPlayback(@Suppress("UNUSED_PARAMETER") app: OlympusIptvApp) {
+        // Catalog refresh stays on background threads and continues during playback.
     }
 }

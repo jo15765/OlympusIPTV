@@ -204,6 +204,7 @@ class PlaylistStore(private val context: Context) {
     suspend fun saveRefreshIntervalMinutes(minutes: Int) {
         val chosen = if (minutes in REFRESH_INTERVALS) minutes else DEFAULT_REFRESH_MINUTES
         editPrefs { prefs -> prefs[refreshIntervalKey] = chosen }
+        com.olympus.iptv.playlist.CatalogSyncWorker.schedule(context)
     }
 
     suspend fun pictureMode(): String = devicePrefs().pictureMode
@@ -1074,6 +1075,25 @@ class PlaylistStore(private val context: Context) {
         val TMDB_ITEM_OPTIONS = intArrayOf(5, 10, 20, 40)
 
         fun newId(): String = UUID.randomUUID().toString()
+
+        fun reuseId(
+            existing: SavedPlaylist?,
+            type: PlaylistType,
+            host: String,
+            user: String,
+            m3uUrl: String
+        ): String {
+            if (existing == null) return newId()
+            val same = when (type) {
+                PlaylistType.XTREAM ->
+                    existing.type == PlaylistType.XTREAM &&
+                        existing.xtreamHost.orEmpty().equals(host, ignoreCase = true) &&
+                        existing.xtreamUsername.orEmpty().equals(user, ignoreCase = true)
+                PlaylistType.M3U ->
+                    existing.type == PlaylistType.M3U && existing.m3uUrl.orEmpty() == m3uUrl
+            }
+            return if (same) existing.id else newId()
+        }
 
         fun newDeviceId(): String {
             val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

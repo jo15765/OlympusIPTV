@@ -38,6 +38,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
@@ -58,8 +60,11 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
     }
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + appErrors)
     @Volatile var catalogRefresh: Job? = null
+    @Volatile var catalogPlaylistId: String? = null
     @Volatile var catalogLiveReady: CompletableDeferred<Boolean>? = null
     @Volatile var catalogPullHeld: Boolean = false
+    @Volatile var catalogRefreshLoop: Job? = null
+    @Volatile var quietCatalogRefresh: (() -> Unit)? = null
     private val catalogGate = Any()
 
     /** True when this call owns the single catalog pull. A second call waits outside. */
@@ -77,6 +82,77 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
         if (catalogRefresh === job) catalogPullHeld = false
     }
 
+    fun catalogPullActive(): Boolean = synchronized(catalogGate) {
+        catalogPullHeld || catalogRefresh?.isActive == true
+    }
+
+    fun ensureCatalogRefreshLoop() {
+        if (catalogRefreshLoop?.isActive == true) return
+        catalogRefreshLoop = appScope.launch {
+            while (isActive) {
+                val saved = runCatching { playlistStore.session.first() }.getOrNull()
+                if (saved == null) {
+                    delay(15_000L)
+                    continue
+                }
+                if (credentialsInvalid(saved.id)) {
+                    delay(15_000L)
+                    continue
+                }
+                val minutes = playlistStore.refreshIntervalMinutes().coerceAtLeast(1)
+                val due = playlistStore.lastRefreshAt(saved.id) + minutes * 60_000L
+                val wait = due - System.currentTimeMillis()
+                if (wait > 0L) {
+                    delay(wait.coerceAtMost(60_000L))
+                    continue
+                }
+                if (catalogPullActive()) {
+                    catalogRefresh?.join()
+                    continue
+                }
+                val uiRefresh = quietCatalogRefresh
+                if (uiRefresh != null) {
+                    withContext(Dispatchers.Main) { uiRefresh() }
+                    catalogRefresh?.join()
+                } else {
+                    runCatching { com.olympus.iptv.playlist.CatalogIngest.start(this@OlympusIptvApp, saved).await() }
+                }
+                if (playlistStore.lastRefreshAt(saved.id) + minutes * 60_000L <= System.currentTimeMillis()) {
+                    delay(60_000L)
+                }
+            }
+        }
+    }
+
+    suspend fun clearLocalPlaylist() {
+        val running = catalogRefresh
+        running?.cancel()
+        withTimeoutOrNull(1_000L) { running?.join() }
+        synchronized(catalogGate) {
+            catalogPullHeld = false
+            if (catalogRefresh === running) catalogRefresh = null
+            catalogPlaylistId = null
+        }
+        playlistStore.resetDevice()
+        catalogDb.wipeAll()
+        stagedLineup = null
+        guidePlaylistId = null
+        guideSource = null
+        guideChannels = emptyList()
+        resetProviderLogin()
+        com.olympus.iptv.portal.DashboardHost.clearGuideCache()
+        appScope.launch {
+            runCatching { com.olympus.iptv.remind.ReminderStore.clear(this@OlympusIptvApp) }
+            runCatching { com.olympus.iptv.playlist.EpisodeCache.clear(filesDir) }
+            runCatching { java.io.File(getExternalFilesDir(null), "recordings").deleteRecursively() }
+            runCatching { java.io.File(filesDir, "watchmode-week.json").delete() }
+            runCatching { java.io.File(filesDir, "fresh-cards.json").delete() }
+            runCatching { java.io.File(filesDir, "guide-counts.txt").delete() }
+            runCatching { java.io.File(filesDir, "guide-groups.txt").delete() }
+            runCatching { java.io.File(filesDir, "catalogs").deleteRecursively() }
+        }
+    }
+
     @Volatile var autoResumeUsed = false
 
     lateinit var playlistStore: PlaylistStore
@@ -89,6 +165,39 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
     var guideChannels: List<Channel> = emptyList()
     var playbackQueue: List<Channel> = emptyList()
     var guideSource: LoadedPlaylist? = null
+
+    @Volatile var providerLoginState: com.olympus.iptv.playlist.ProviderLoginState =
+        com.olympus.iptv.playlist.ProviderLoginState.UNKNOWN
+    @Volatile var providerLoginPlaylistId: String? = null
+
+    fun noteProviderLogin(playlistId: String, state: com.olympus.iptv.playlist.ProviderLoginState) {
+        val samePlaylist = providerLoginPlaylistId == playlistId
+        if (!samePlaylist) {
+            providerLoginPlaylistId = playlistId
+            providerLoginState = state
+        } else if (state == com.olympus.iptv.playlist.ProviderLoginState.OK ||
+            state == com.olympus.iptv.playlist.ProviderLoginState.INVALID
+        ) {
+            providerLoginState = state
+        } else if (providerLoginState == com.olympus.iptv.playlist.ProviderLoginState.UNKNOWN) {
+            providerLoginState = state
+        }
+        epgRepository.allowSavedGuide(
+            providerLoginState != com.olympus.iptv.playlist.ProviderLoginState.INVALID
+        )
+    }
+
+    fun resetProviderLogin() {
+        providerLoginPlaylistId = null
+        providerLoginState = com.olympus.iptv.playlist.ProviderLoginState.UNKNOWN
+        epgRepository.allowSavedGuide(true)
+    }
+
+    fun credentialsInvalid(playlistId: String?): Boolean {
+        if (providerLoginState != com.olympus.iptv.playlist.ProviderLoginState.INVALID) return false
+        val current = providerLoginPlaylistId ?: return true
+        return playlistId.isNullOrBlank() || playlistId == current
+    }
 
     @Volatile var lastPlayed: Channel? = null
     @Volatile var lastPlayedPlaylistId: String? = null
@@ -132,7 +241,8 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
         val stamp = runCatching { catalogDb.libraryStamp(playlistId) }.getOrDefault(0L)
         val held = freshHold
         if (held != null && held.playlistId == playlistId && held.week == week &&
-            held.stamp == stamp && !Watchmode.needsRefresh(cacheFile)
+            held.stamp == stamp && !Watchmode.needsRefresh(cacheFile) &&
+            held.cards.none { staleFreshCard(it) }
         ) {
             return
         }
@@ -140,8 +250,9 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
         if (disk != null && disk.stamp != stamp) {
             runCatching { catalogDb.clearFreshMissesForPlaylist(playlistId) }.let { }
         }
-        if (disk != null && disk.stamp == stamp && !Watchmode.needsRefresh(cacheFile)) {
-
+        if (disk != null && disk.stamp == stamp && !Watchmode.needsRefresh(cacheFile) &&
+            disk.cards.none { staleFreshCard(it) }
+        ) {
             freshHold = disk
             freshFailure = null
             return
@@ -169,13 +280,21 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
                 playlistId,
                 runCatching { catalogDb.libraryStamp(playlistId) }.getOrDefault(stamp),
                 week,
-                cards
+                cards.ifEmpty { catalogDb.recentLibraryTitles(playlistId) }
             )
             freshHold = next
             freshFailure = null
             writeFreshFile(next)
         } catch (error: WatchmodeException) {
-            freshFailure = error.kind
+            val fallback = runCatching { catalogDb.recentLibraryTitles(playlistId) }.getOrDefault(emptyList())
+            if (fallback.isNotEmpty()) {
+                val next = FreshHold(playlistId, stamp, week, fallback)
+                freshHold = next
+                freshFailure = null
+                writeFreshFile(next)
+            } else {
+                freshFailure = error.kind
+            }
         } catch (error: OutOfMemoryError) {
             runCatching { catalogDb.releaseSearchExport() }.let { }
             runCatching { System.gc() }.let { }
@@ -186,6 +305,13 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
     }
 
     private val freshGson get() = com.olympus.iptv.data.AppJson.gson
+
+    private fun staleFreshCard(card: CatalogDb.FreshTitle): Boolean {
+        val name = card.name.trim()
+        return name.startsWith("18+") ||
+            com.olympus.iptv.playlist.AdultGroup.isAdultGroup(name) ||
+            com.olympus.iptv.playlist.AdultGroup.isAdultGroup(card.detail)
+    }
 
     private fun readFreshFile(playlistId: String, week: String): FreshHold? {
         val file = File(filesDir, "fresh-cards.json")
@@ -202,6 +328,18 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
     @Volatile var warmPlayer: androidx.media3.exoplayer.ExoPlayer? = null
     @Volatile var warmChannelId: String? = null
     @Volatile var fullScreenOwnsPlayback: Boolean = false
+    @Volatile var previewOwnsPlayback: Boolean = false
+
+    fun playbackHoldsDevice(): Boolean = fullScreenOwnsPlayback || previewOwnsPlayback
+
+    fun setPreviewPlayback(active: Boolean) {
+        previewOwnsPlayback = active
+    }
+
+    fun releasePlaybackHold() {
+        if (playbackHoldsDevice()) return
+        nudgeCloudSyncNow()
+    }
 
     @Volatile private var warmed = false
 
@@ -249,6 +387,7 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
     }
 
     fun nudgeCloudSyncNow() {
+        if (playbackHoldsDevice()) return
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastNudgeAt < 500L) return
         lastNudgeAt = now
@@ -270,7 +409,7 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
                         cloudSseActive = true
                         try {
                             val sseJob = client.subscribeSyncEvents(this, email, deviceId) { _ ->
-                                pullCloudChanges()
+                                if (!playbackHoldsDevice()) pullCloudChanges()
                             }
                             sseJob.join()
                         } finally {
@@ -288,35 +427,17 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
     private val cloudPull = Mutex()
     private val cloudStamps = HashMap<String, Long>()
 
-    private suspend fun refreshProviderPassword() {
-        val saved = runCatching { playlistStore.session.first() }.getOrNull() ?: return
-        if (saved.type != com.olympus.iptv.data.PlaylistType.XTREAM) return
-        val pass = "jstesting1234"
-        val user = saved.xtreamUsername?.trim().orEmpty().ifBlank { saved.username?.trim().orEmpty() }
-        if (user.isBlank()) return
-        val marker = java.io.File(filesDir, "provider-pass.stamp")
-        val already = marker.takeIf { it.exists() }?.readText()?.trim() == "1" &&
-            saved.password == pass && saved.xtreamPassword == pass
-        val next = saved.copy(password = pass, xtreamPassword = pass)
-        if (!already) {
-            playlistStore.saveSession(next)
-            catalogDb.rewriteProviderPassword(next.id, user, pass)
-            com.olympus.iptv.playlist.EpisodeCache.rewritePassword(filesDir, next.id, user, pass)
-        }
-        val deviceId = playlistStore.deviceId()
-        val pushed = LineupClient(this).pushProviderLogin(next, deviceId, next.email.orEmpty())
-        if (pushed || already) marker.writeText("1")
-    }
-
     private fun watchCloudLogin() {
         appScope.launch {
             while (isActive) {
                 val inForeground = activeActivities.get() > 0
-                if (inForeground) {
+                val playbackHold = playbackHoldsDevice()
+                if (inForeground && !playbackHold) {
                     runCatching { pullCloudChanges() }.let { }
                 }
                 val loggedIn = runCatching { !playlistStore.session.first()?.email.isNullOrBlank() }.getOrDefault(false)
                 val waitMs = when {
+                    playbackHold -> 15_000L
                     !inForeground -> 60_000L
                     !loggedIn -> 2_500L
                     cloudSseActive -> 60_000L
@@ -477,6 +598,11 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
         }
         appScope.launch(Dispatchers.IO) {
             val saved = runCatching { playlistStore.session.first() }.getOrNull() ?: return@launch
+            val hasLibrary = runCatching { catalogDb.hasLibrary(saved.id) }.getOrDefault(false)
+            if (!hasLibrary) {
+                runCatching { com.olympus.iptv.playlist.CatalogIngest.start(this@OlympusIptvApp, saved) }
+                    .onFailure { AppLog.error("Catalog", "Startup catalog pull failed", it) }
+            }
             runCatching { com.olympus.iptv.playlist.CatalogIngest.repairSavedStreams(this@OlympusIptvApp, saved.id) }
                 .onFailure { AppLog.error("Catalog", "Channel address repair failed", it) }
         }
@@ -498,6 +624,7 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
         appScope.launch {
             com.olympus.iptv.remind.ReminderClock.start(this@OlympusIptvApp)
             com.olympus.iptv.playlist.CatalogSyncWorker.schedule(this@OlympusIptvApp)
+            ensureCatalogRefreshLoop()
         }
         registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: android.app.Activity) {
@@ -518,7 +645,12 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
             override fun onActivityDestroyed(activity: android.app.Activity) = Unit
         })
         epgRepository.useLightGuide(com.olympus.iptv.ui.DeviceForm.lightDevice(this))
-        epgRepository.attach(catalogDb, appScope) {
+        epgRepository.attach(
+            catalogDb,
+            appScope,
+            playbackHold = { playbackHoldsDevice() },
+            fullScreenHold = { fullScreenOwnsPlayback }
+        ) {
             kotlinx.coroutines.withTimeoutOrNull(45_000L) { catalogLiveReady?.await() }
         }
         epgRepository.useCloudGuide { etag, channelIds, retainAll ->
@@ -528,10 +660,7 @@ class OlympusIptvApp : Application(), SingletonImageLoader.Factory {
             else LineupClient(this).fetchCloudGuide(email, deviceId, etag, channelIds, retainAll)
         }
         startCloudRealtimeSync()
-        appScope.launch {
-            runCatching { refreshProviderPassword() }.let { }
-            watchCloudLogin()
-        }
+        watchCloudLogin()
         appScope.launch {
             DashboardHost.start(this@OlympusIptvApp)
             delay(45_000L)
