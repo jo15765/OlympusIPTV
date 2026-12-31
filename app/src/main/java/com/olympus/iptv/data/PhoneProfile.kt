@@ -32,7 +32,7 @@ object PhoneProfile {
     }
 
     fun id(totalRamMb: Long, lowRamDevice: Boolean, cores: Int, smallestWidthDp: Int): String {
-        if (lowRamDevice || totalRamMb in 1..3584 || (cores in 1..4 && totalRamMb in 1..4096)) {
+        if (lowRamDevice || totalRamMb in 1..3584) {
             return BUDGET
         }
         if (totalRamMb >= 6144 && smallestWidthDp >= 400) return FLAGSHIP

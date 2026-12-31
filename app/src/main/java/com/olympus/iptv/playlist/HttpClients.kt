@@ -12,7 +12,11 @@ import java.io.File
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.Proxy
+import java.net.ProxySelector
 import java.net.Socket
+import java.net.SocketAddress
+import java.net.URI
 import javax.net.SocketFactory
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -40,6 +44,14 @@ object HttpClients {
             if (dnsCache.size > 128) dnsCache.clear()
             dnsCache[hostname] = DnsEntry(ordered, now + DNS_TTL_MS)
             return ordered
+        }
+    }
+
+    private val streamDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val resolved = fastDns.lookup(hostname)
+            com.olympus.iptv.vpn.AppTunnel.includeStreamAddresses(resolved)
+            return resolved
         }
     }
 
@@ -159,10 +171,27 @@ object HttpClients {
         }
     }
 
+    private val streamProxySelector = object : ProxySelector() {
+        override fun select(uri: URI?): List<Proxy> {
+            val host = uri?.host.orEmpty()
+            if (host == "127.0.0.1" || host == "localhost" || host == "::1") {
+                return listOf(Proxy.NO_PROXY)
+            }
+            val proxy = com.olympus.iptv.vpn.AppTunnel.streamProxy()
+            return if (proxy != null) {
+                listOf(Proxy(Proxy.Type.HTTP, proxy))
+            } else {
+                listOf(Proxy.NO_PROXY)
+            }
+        }
+
+        override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) = Unit
+    }
+
     val stream: OkHttpClient by lazy {
         val poolSize = if (lowRamDevice) 4 else 8
         OkHttpClient.Builder()
-            .dns(fastDns)
+            .dns(streamDns)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .writeTimeout(0, TimeUnit.MILLISECONDS)
@@ -174,6 +203,7 @@ object HttpClients {
             })
             .protocols(listOf(Protocol.HTTP_1_1))
             .socketFactory(streamSockets)
+            .proxySelector(streamProxySelector)
             .retryOnConnectionFailure(true)
             .cache(null)
             .build()

@@ -3,6 +3,7 @@ package com.olympus.iptv.ui.search
 import android.content.Context
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil3.load
 import coil3.request.error
@@ -52,9 +53,23 @@ class SearchTileAdapter(
     }
 
     fun submit(list: List<Channel>) {
+        val previous = items.toList()
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = previous.size
+            override fun getNewListSize(): Int = list.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                previous[oldItemPosition].id == list[newItemPosition].id
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                val left = previous[oldItemPosition]
+                val right = list[newItemPosition]
+                return left.name == right.name &&
+                    left.logoUrl == right.logoUrl &&
+                    left.groupTitle == right.groupTitle
+            }
+        })
         items.clear()
         items.addAll(list)
-        notifyDataSetChanged()
+        diff.dispatchUpdatesTo(this)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): TileHolder {

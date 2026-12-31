@@ -67,6 +67,7 @@ class EpgRepository(
     private val programCache = LinkedHashMap<String, List<EpgProgram>>(CACHE_CAP, 0.75f, true)
     private val programCacheLock = Any()
     private val windows = LruCache<String, List<EpgProgram>>(512)
+    private val nowAiring = ConcurrentHashMap<String, EpgNowNext>()
     private val parsedNames = ConcurrentHashMap<String, List<EpgProgram>>()
     private val inflight = ConcurrentHashMap<String, Mutex>()
     private val shortEpgGate = Semaphore(4)
@@ -86,6 +87,9 @@ class EpgRepository(
     private var awaitGuideIds: (suspend () -> Unit)? = null
     private var playbackHold: () -> Boolean = { false }
     private var fullScreenHold: () -> Boolean = { false }
+    private var tuneHold: () -> Boolean = { false }
+    private var warmupJob: Job? = null
+    private var warmupPlaylistId: String? = null
     private var cloudGuide: (suspend (String?, List<String>, Boolean) -> XmltvLoad)? = null
     @Volatile private var nameEpg = false
     @Volatile private var retryAt = 0L
@@ -120,12 +124,14 @@ class EpgRepository(
         scope: kotlinx.coroutines.CoroutineScope,
         playbackHold: () -> Boolean = { false },
         fullScreenHold: () -> Boolean = { false },
+        tuneHold: () -> Boolean = { false },
         awaitIds: (suspend () -> Unit)? = null
     ) {
         disk = db
         refreshScope = scope
         this.playbackHold = playbackHold
         this.fullScreenHold = fullScreenHold
+        this.tuneHold = tuneHold
         awaitGuideIds = awaitIds
     }
 
@@ -185,8 +191,18 @@ class EpgRepository(
         playlist: SavedPlaylist?,
         channel: Channel
     ): EpgNowNext = withContext(Dispatchers.IO) {
+            val cacheKeyNow = playlist?.id?.let { "$it:${channel.id}" }
+            val now = System.currentTimeMillis()
+            cacheKeyNow?.let { key ->
+                nowAiring[key]?.takeIf { held ->
+                    val end = held.now?.endMillis ?: 0L
+                    end > now && held.hasReadyListing()
+                }?.let { return@withContext it }
+            }
             val programs = loadPrograms(playlist, channel).programs
-            EpgUtils.nowNext(programs)
+            val painted = EpgUtils.nowNext(programs)
+            if (cacheKeyNow != null && painted.hasReadyListing()) nowAiring[cacheKeyNow] = painted
+            painted
     }
 
     suspend fun upcoming(playlist: SavedPlaylist?, channel: Channel): List<EpgProgram> =
@@ -432,7 +448,9 @@ class EpgRepository(
     fun warmupXtreamGuide(playlist: SavedPlaylist) {
         if (!savedGuideAllowed) return
         if (playlist.type != PlaylistType.XTREAM) return
-        refreshScope?.launch(Dispatchers.IO) {
+        if (warmupJob?.isActive == true && warmupPlaylistId == playlist.id) return
+        warmupPlaylistId = playlist.id
+        warmupJob = refreshScope?.launch(Dispatchers.IO) {
             loadStoredGuideMisses(playlist.id)
             if (disk?.guideSaved(playlist.id) != true) {
                 guideMissUntil.clear()
@@ -440,6 +458,32 @@ class EpgRepository(
             }
             ensureXtreamGuide(playlist)
         }
+    }
+
+    private suspend fun waitForPictureWindow() {
+        while (fullScreenHold() || playbackHold() || tuneHold()) delay(400)
+    }
+
+    private fun liveKeepChannels(db: CatalogDb, playlistId: String): Set<String> {
+        val keep = HashSet<String>()
+        var after = ""
+        while (true) {
+            val rows = db.liveGuideRows(playlistId, after, GUIDE_PAGE)
+            if (rows.isEmpty()) break
+            after = rows.last().id
+            for (row in rows) {
+                if (row.id.isNotBlank()) {
+                    keep.add(row.id)
+                    keep.add(XmltvIndex.foldKey(row.id))
+                }
+                row.epgId?.takeIf { it.isNotBlank() }?.let { epgId ->
+                    keep.add(epgId)
+                    keep.add(XmltvIndex.foldKey(epgId))
+                }
+                row.streamKey?.takeIf { it.isNotBlank() }?.let { keep.add(it) }
+            }
+        }
+        return keep
     }
 
     private val fillOwner = Any()
@@ -498,7 +542,7 @@ class EpgRepository(
         for (channel in channels) {
             if (channel.kind != ContentKind.LIVE || channel.id.isBlank()) continue
             want.add(channel.id)
-            if (want.size == 40) break
+            if (want.size == 80) break
         }
         if (want.isEmpty()) return emptyMap()
         val scope = refreshScope
@@ -578,8 +622,9 @@ class EpgRepository(
                 db.readEpgForChannels(
                     playlist.id,
                     storedIds,
-                    now - 3_600_000L,
-                    now + 14L * 3_600_000L
+                    EpgPaint.fromMs(now),
+                    EpgPaint.toMs(now),
+                    titlesOnly = true
                 )
             }
             for (channel in channels) {
@@ -594,6 +639,7 @@ class EpgRepository(
                 } else {
                     out[channel.id] = upcoming
                     putCache(cacheKey(playlist, channel), upcoming)
+                    if (!EpgDiff.coversNow(upcoming, now)) need.add(channel)
                 }
             }
         } else {
@@ -607,14 +653,50 @@ class EpgRepository(
             noteVisibleGuide(startedNs, channels.size, out.size, "cache")
             return out
         }
-        refreshVisibleGuideIds(playlist.id, need)
-        val ids = LinkedHashSet<String>()
-        for (channel in need) {
-            for (key in guideKeys(channel)) {
-                if (key.isNotBlank()) ids.add(key)
+        if (db != null) {
+            rememberEpgIds(playlist.id)
+            linkGuideIdsByStreamKey(db, playlist.id)
+            val remain = ArrayList<Channel>()
+            val storedIds = LinkedHashSet<String>()
+            for (channel in need) {
+                for (key in guideKeys(channel)) {
+                    if (key.isNotBlank()) storedIds.add(key)
+                }
             }
-            if (ids.size >= 40) break
+            val cached = if (storedIds.isEmpty()) {
+                emptyMap()
+            } else {
+                db.readEpgForChannels(
+                    playlist.id,
+                    storedIds,
+                    EpgPaint.fromMs(now),
+                    EpgPaint.toMs(now),
+                    titlesOnly = true
+                )
+            }
+            for (channel in need) {
+                val list = guideKeys(channel).firstNotNullOfOrNull { key ->
+                    cached[key]?.takeIf { it.isNotEmpty() }
+                }
+                val upcoming = list?.filter { it.endMillis > now }?.sortedBy { it.startMillis }?.take(96).orEmpty()
+                if (upcoming.isEmpty()) {
+                    remain.add(channel)
+                } else {
+                    out[channel.id] = upcoming
+                    putCache(cacheKey(playlist, channel), upcoming)
+                    if (!EpgDiff.coversNow(upcoming, now)) remain.add(channel)
+                }
+            }
+            need.clear()
+            need.addAll(remain)
+            if (need.isEmpty()) {
+                noteVisibleGuide(startedNs, channels.size, out.size, "linked")
+                return out
+            }
         }
+        refreshVisibleGuideIds(playlist.id, need)
+        rememberEpgIds(playlist.id)
+        val ids = cloudGuideAskIds(need)
         if (ids.isEmpty()) return out
         val fetched = try {
             cloudGuide?.invoke(null, ids.toList(), false)
@@ -657,6 +739,38 @@ class EpgRepository(
             if (!epg.isNullOrBlank() && epg != channel.id) pending.add(epg to real)
         }
         if (pending.isNotEmpty()) disk?.writeGuideRows(playlist.id, pending)
+        val store = disk
+        if (pending.isEmpty() && fetched.programs.isNotEmpty() && store != null) {
+            val stored = ArrayList<Pair<String, List<EpgProgram>>>(fetched.programs.size)
+            for ((id, programs) in fetched.programs) {
+                if (id.isBlank() || programs.isEmpty()) continue
+                stored.add(id to programs)
+            }
+            if (stored.isNotEmpty()) {
+                for (chunk in stored.chunked(200)) store.writeGuideRows(playlist.id, chunk)
+                linkGuideIdsByStreamKey(store, playlist.id)
+                val storedIds = LinkedHashSet<String>()
+                for (channel in need) storedIds.addAll(guideKeys(channel))
+                val cached = store.readEpgForChannels(
+                    playlist.id,
+                    storedIds,
+                    EpgPaint.fromMs(now),
+                    EpgPaint.toMs(now),
+                    titlesOnly = true
+                )
+                for (channel in need) {
+                    if (channel.id in out) continue
+                    val list = guideKeys(channel).firstNotNullOfOrNull { key ->
+                        cached[key]?.takeIf { it.isNotEmpty() }
+                    } ?: continue
+                    val upcoming = list.filter { it.endMillis > now }.sortedBy { it.startMillis }.take(96)
+                    if (upcoming.isEmpty()) continue
+                    out[channel.id] = upcoming
+                    putCache(cacheKey(playlist, channel), upcoming)
+                    pending.add(channel.id to upcoming)
+                }
+            }
+        }
         val returned = HashSet<String>(pending.size)
         for ((id, _) in pending) returned.add(id)
         forgetGuideMisses(returned)
@@ -678,8 +792,9 @@ class EpgRepository(
         out: LinkedHashMap<String, List<EpgProgram>>
     ) {
         if (channels.isEmpty()) return
+        val asked = if (channels.size > PROVIDER_FALLBACK) channels.take(PROVIDER_FALLBACK) else channels
         val listed = coroutineScope {
-            channels.map { channel ->
+            asked.map { channel ->
                 async(Dispatchers.IO) {
                     channel to runCatching { quickProviderListing(playlist, channel) }.getOrDefault(emptyList())
                 }
@@ -724,6 +839,7 @@ class EpgRepository(
 
     private suspend fun runShelf(playlist: SavedPlaylist) {
         val db = disk ?: return
+        waitForPictureWindow()
         val startedNs = System.nanoTime()
         val now = System.currentTimeMillis()
         val bypassMisses = lightGuide && lightMissesBypassed.compareAndSet(false, true)
@@ -759,9 +875,13 @@ class EpgRepository(
                 )
             }
             var repeated = false
-            for (batch in missing.chunked(40)) {
+            for (batch in missing.chunked(80)) {
                 yieldToGuide()
                 val pull = pullShelf(playlist, batch, retainAll = true)
+                if (pull.failed) {
+                    repeated = true
+                    break
+                }
                 var added = 0
                 for (id in pull.savedIds) {
                     if (fresh.add(id)) added++
@@ -774,6 +894,7 @@ class EpgRepository(
                 }
             }
             if (repeated) break
+            if (LineupClient.cloudAuthPaused()) break
         }
         val shelfMs = (System.nanoTime() - startedNs) / 1_000_000L
         com.olympus.iptv.AppLog.info(
@@ -793,7 +914,7 @@ class EpgRepository(
         }
     }
 
-    private data class ShelfPull(val savedIds: Set<String>, val delivered: Int)
+    private data class ShelfPull(val savedIds: Set<String>, val delivered: Int, val failed: Boolean = false)
 
     private suspend fun pullShelf(
         playlist: SavedPlaylist,
@@ -803,13 +924,8 @@ class EpgRepository(
         if (channels.isEmpty()) return ShelfPull(emptySet(), 0)
         val now = System.currentTimeMillis()
         val horizon = now + GUIDE_AHEAD_MS
-        val ids = LinkedHashSet<String>()
-        for (channel in channels) {
-            for (key in guideKeys(channel)) {
-                if (key.isNotBlank()) ids.add(key)
-            }
-            if (ids.size >= 40) break
-        }
+        rememberEpgIds(playlist.id)
+        val ids = cloudGuideAskIds(channels)
         if (ids.isEmpty()) return ShelfPull(emptySet(), 0)
         val fetched = try {
             cloudGuide?.invoke(null, ids.toList(), retainAll) ?: return ShelfPull(emptySet(), 0)
@@ -823,7 +939,7 @@ class EpgRepository(
             return ShelfPull(emptySet(), 0)
         }
         if (fetched.failed) {
-            return ShelfPull(emptySet(), 0)
+            return ShelfPull(emptySet(), 0, failed = true)
         }
         if (fetched.programs.isEmpty() && fetched.delivered <= 0) {
             return ShelfPull(emptySet(), 0)
@@ -920,9 +1036,15 @@ class EpgRepository(
             ) {
                 return@withLock null
             }
-            while (fullScreenHold()) delay(400)
+            waitForPictureWindow()
+            val cloudIds = db?.let { cloudGuideIdsForPlaylist(it, playlist.id) }.orEmpty()
             var fetched = try {
-                cloudGuide?.invoke(db?.guideEtag(playlist.id), emptyList(), false) ?: XmltvLoad()
+                if (cloudIds.isEmpty()) {
+                    XmltvLoad()
+                } else {
+                    waitForPictureWindow()
+                    cloudGuide?.invoke(db?.guideEtag(playlist.id), cloudIds, false) ?: XmltvLoad()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -930,21 +1052,36 @@ class EpgRepository(
                 XmltvLoad(failed = true)
             }
             if (fetched.failed || (fetched.programs.isEmpty() && !fetched.unchanged)) {
-                while (fullScreenHold()) delay(400)
-                val provider = try {
-                    xtreamClient.fetchXmltv(playlist, previousEtag = db?.guideEtag(playlist.id))
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Throwable) {
-                    guideFailed(playlist, unreachable = isUnreachable(error), empty = false)
-                    return@withLock null
-                }
-                if (provider.unchanged || provider.programs.isNotEmpty()) {
-                    fetched = provider
-                    com.olympus.iptv.AppLog.info("Guide", "Cloud guide missed; loaded the provider XMLTV")
+                waitForPictureWindow()
+                val grid = if (DispatcharrLive.apiReady(playlist)) {
+                    runCatching { DispatcharrLive.fetchEpgGrid(playlist) }.getOrDefault(emptyMap())
                 } else {
-                    guideFailed(playlist, unreachable = false, empty = true)
-                    return@withLock null
+                    emptyMap()
+                }
+                if (grid.isNotEmpty()) {
+                    fetched = XmltvLoad(programs = grid, etag = "dispatcharr-grid")
+                    com.olympus.iptv.AppLog.info("Guide", "Cloud guide missed; loaded the Dispatcharr grid")
+                } else {
+                    val keep = db?.let { liveKeepChannels(it, playlist.id) }?.takeIf { it.isNotEmpty() }
+                    val provider = try {
+                        xtreamClient.fetchXmltv(
+                            playlist,
+                            keepChannels = keep,
+                            previousEtag = db?.guideEtag(playlist.id)
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Throwable) {
+                        guideFailed(playlist, unreachable = isUnreachable(error), empty = false)
+                        return@withLock null
+                    }
+                    if (provider.unchanged || provider.programs.isNotEmpty()) {
+                        fetched = provider
+                        com.olympus.iptv.AppLog.info("Guide", "Cloud guide missed; loaded the provider XMLTV")
+                    } else {
+                        guideFailed(playlist, unreachable = false, empty = true)
+                        return@withLock null
+                    }
                 }
             }
             if (fetched.unchanged) {
@@ -982,6 +1119,7 @@ class EpgRepository(
         } ?: return
         val (now, index, etag) = published
         val db = disk ?: return
+        waitForPictureWindow()
         val result = runCatching {
             withContext(storeDispatcher) { storeGuide(db, playlist.id, index) }
         }.onFailure { error ->
@@ -996,6 +1134,7 @@ class EpgRepository(
         db.saveGuideStamp(playlist.id, now)
         db.markGuideSaved(playlist.id, etag?.takeIf { it.isNotBlank() } ?: "provider-xmltv")
         guideStamps[playlist.id] = now
+        streamLinksPlaylist = null
         guide = XmltvIndex.Guide.EMPTY
         val secs = (System.currentTimeMillis() - now) / 1000L
         com.olympus.iptv.AppLog.info(
@@ -1106,6 +1245,44 @@ class EpgRepository(
         return out.toList()
     }
 
+    private fun cloudGuideIdsForPlaylist(db: CatalogDb, playlistId: String): List<String> {
+        val ids = LinkedHashSet<String>()
+        var after = ""
+        while (true) {
+            val rows = db.liveGuideRows(playlistId, after, GUIDE_PAGE)
+            if (rows.isEmpty()) break
+            after = rows.last().id
+            for (row in rows) {
+                row.epgId?.takeIf { it.isNotBlank() }?.let { ids.add(it) }
+                if (row.id.isNotBlank()) ids.add(row.id)
+            }
+        }
+        return ids.toList()
+    }
+
+    private fun cloudGuideAskIds(channels: List<Channel>): List<String> {
+        val epg = LinkedHashSet<String>()
+        val stream = LinkedHashSet<String>()
+        for (channel in channels) {
+            val mapped = epgIdFor(channel)
+            if (!mapped.isNullOrBlank()) epg.add(mapped)
+            val own = channel.epgChannelId?.takeIf { it.isNotBlank() }
+            if (!own.isNullOrBlank()) epg.add(own)
+            if (channel.id.isNotBlank()) stream.add(channel.id)
+        }
+        val out = ArrayList<String>(80)
+        for (id in epg) {
+            out.add(id)
+            if (out.size == 80) return out
+        }
+        for (id in stream) {
+            if (id in epg) continue
+            out.add(id)
+            if (out.size == 80) return out
+        }
+        return out
+    }
+
     private fun linkGuideIdsByStreamKey(db: CatalogDb, playlistId: String) {
         val byKey = HashMap<String, String>(liveEpgIds.size)
         for ((id, epg) in liveEpgIds) {
@@ -1124,7 +1301,7 @@ class EpgRepository(
                 } ?: liveEpgIds[row.id]?.takeIf {
                     it.isNotBlank() && !com.olympus.iptv.data.NameStrip.isDummyEpgId(it)
                 }
-                val nameKey = row.name.trim().lowercase(java.util.Locale.US)
+                val nameKey = com.olympus.iptv.data.NameStrip.guideAliasKey(row.name)
                 if (nameKey.length >= 4) {
                     byName.getOrPut(nameKey) { ArrayList(2) }.add(row)
                 }
@@ -1159,33 +1336,83 @@ class EpgRepository(
             if (named.size < 2) continue
             var donorId: String? = null
             var donorEpg: String? = null
+            var donorSaved: List<com.olympus.iptv.data.EpgProgram>? = null
             var conflict = false
             for (row in named) {
+                val saved = savedGuideListing(db, playlistId, row) ?: continue
                 val epg = row.epgId?.takeIf {
                     it.isNotBlank() && !com.olympus.iptv.data.NameStrip.isDummyEpgId(it)
                 } ?: liveEpgIds[row.id]?.takeIf {
                     it.isNotBlank() && !com.olympus.iptv.data.NameStrip.isDummyEpgId(it)
-                } ?: continue
-                if (donorEpg == null) {
+                } ?: row.id
+                if (donorSaved == null) {
+                    donorSaved = saved
                     donorEpg = epg
                     donorId = row.id
-                } else if (donorEpg != epg) {
+                } else if (!sameGuideListing(donorSaved, saved)) {
                     conflict = true
                     break
                 }
             }
+            if (donorSaved == null) {
+                for (row in named) {
+                    val epg = row.epgId?.takeIf {
+                        it.isNotBlank() && !com.olympus.iptv.data.NameStrip.isDummyEpgId(it)
+                    } ?: liveEpgIds[row.id]?.takeIf {
+                        it.isNotBlank() && !com.olympus.iptv.data.NameStrip.isDummyEpgId(it)
+                    } ?: continue
+                    if (donorEpg == null) {
+                        donorEpg = epg
+                        donorId = row.id
+                    } else if (donorEpg != epg) {
+                        conflict = true
+                        break
+                    }
+                }
+            }
             if (conflict || donorEpg == null || donorId == null) continue
-            val saved = db.readEpg(playlistId, donorId)?.second ?: db.readEpg(playlistId, donorEpg)?.second
+            val saved = donorSaved
+                ?: db.readEpg(playlistId, donorId)?.second
+                ?: db.readEpg(playlistId, donorEpg)?.second
             for (row in named) {
-                if (!liveEpgIds[row.id].isNullOrBlank()) continue
-                liveEpgIds[row.id] = donorEpg
-                patch[row.id] = donorEpg
-                if (!saved.isNullOrEmpty()) db.writeEpg(playlistId, row.id, saved)
+                if (!savedGuideListing(db, playlistId, row).isNullOrEmpty()) continue
+                if (liveEpgIds[row.id].isNullOrBlank()) {
+                    liveEpgIds[row.id] = donorEpg
+                    patch[row.id] = donorEpg
+                }
+                if (!saved.isNullOrEmpty()) {
+                    db.writeEpg(playlistId, row.id, saved)
+                    row.epgId?.takeIf { it.isNotBlank() && it != row.id }?.let { own ->
+                        db.writeEpg(playlistId, own, saved)
+                    }
+                }
             }
         }
         if (patch.isEmpty()) return
         db.patchLiveEpgChannelIds(playlistId, patch)
         com.olympus.iptv.AppLog.info("Guide", "Guide ids linked ${patch.size} by stream id")
+    }
+
+    private fun savedGuideListing(
+        db: CatalogDb,
+        playlistId: String,
+        row: CatalogDb.LiveGuideRow
+    ): List<com.olympus.iptv.data.EpgProgram>? {
+        db.readEpg(playlistId, row.id)?.second?.takeIf { it.isNotEmpty() }?.let { return it }
+        val epg = row.epgId?.takeIf { it.isNotBlank() } ?: liveEpgIds[row.id]
+        if (!epg.isNullOrBlank() && epg != row.id) {
+            db.readEpg(playlistId, epg)?.second?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        return null
+    }
+
+    private fun sameGuideListing(
+        left: List<com.olympus.iptv.data.EpgProgram>,
+        right: List<com.olympus.iptv.data.EpgProgram>
+    ): Boolean {
+        val a = left.firstOrNull { it.title.isNotBlank() } ?: return false
+        val b = right.firstOrNull { it.title.isNotBlank() } ?: return false
+        return a.title.equals(b.title, ignoreCase = true) && a.startMillis == b.startMillis
     }
 
     private fun absorbStoredGuideIds(db: CatalogDb, playlistId: String) {
@@ -1596,6 +1823,7 @@ class EpgRepository(
         private const val QUIET_CAP = 4_000
         private const val GUIDE_PAGE = 1_000
         private const val GUIDE_BATCH = 250
+        private const val PROVIDER_FALLBACK = 12
         private const val AUTO_RETRIES = 12
     }
 }

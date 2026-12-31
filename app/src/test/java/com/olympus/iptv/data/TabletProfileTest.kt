@@ -31,6 +31,13 @@ class TabletProfileTest {
     }
 
     @Test
+    fun fourCoreTabletWithFourGigKeepsTheFullPath() {
+        val profile = TabletProfile.id(4096, false, 4, 800)
+        assertEquals(TabletProfile.MID, profile)
+        assertFalse(TabletProfile.light(profile))
+    }
+
+    @Test
     fun phoneWidthIsNotATablet() {
         assertFalse(TabletProfile.isTablet(411))
         assertTrue(MobileProfile.light(TabletProfile.BUDGET))

@@ -68,6 +68,10 @@ class EpisodesActivity : AppCompatActivity() {
             binding.markSeason.isFocusableInTouchMode = false
         }
         binding.showTitle.text = showName
+        if (com.olympus.iptv.ui.DeviceForm.isTouchPrimary(this)) {
+            binding.episodesBack.visibility = android.view.View.VISIBLE
+            binding.episodesBack.setOnClickListener { finish() }
+        }
         binding.seasonList.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.seasonList.itemAnimator = null
         binding.seasonList.adapter = seasons

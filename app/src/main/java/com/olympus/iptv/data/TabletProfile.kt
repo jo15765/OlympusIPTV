@@ -49,7 +49,7 @@ object TabletProfile {
     }
 
     fun id(totalRamMb: Long, lowRamDevice: Boolean, cores: Int, smallestWidthDp: Int): String {
-        if (lowRamDevice || totalRamMb in 1..3072 || (cores in 1..4 && totalRamMb in 1..4096)) {
+        if (lowRamDevice || totalRamMb in 1..3072) {
             return BUDGET
         }
         if (totalRamMb >= 6144 && smallestWidthDp >= 720) return FLAGSHIP

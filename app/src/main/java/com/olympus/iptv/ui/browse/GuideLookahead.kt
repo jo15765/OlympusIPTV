@@ -9,13 +9,13 @@ internal object GuideLookahead {
     const val ON_SCREEN_AHEAD_TV = 24
     const val ON_SCREEN_AHEAD_PHONE = 32
     const val PREFETCH_TV = 40
-    const val PREFETCH_PHONE = 40
+    const val PREFETCH_PHONE = 80
     const val BACKGROUND_AHEAD_TV = 80
-    const val BACKGROUND_AHEAD_PHONE = 64
-    const val CACHED_FILL = 48
+    const val BACKGROUND_AHEAD_PHONE = 80
+    const val CACHED_FILL = 80
     const val SCHEDULE_TV = 40
     const val SCHEDULE_TABLET = 24
-    const val SCHEDULE_PHONE = 40
+    const val SCHEDULE_PHONE = 80
 
     fun aheadCount(touchPrimary: Boolean, phoneLive: Boolean): Int = when {
         phoneLive -> ON_SCREEN_AHEAD_PHONE

@@ -210,6 +210,15 @@
                 android:value="Sends this app through the selected VPN while the home network stays open" />
         </service>
 
+        <service
+            android:name=".vpn.StreamTunnelService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse|dataSync">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Sends phone streams through WireGuard without turning on the device VPN" />
+        </service>
+
         <activity
             android:name=".remind.ReminderActivity"
             android:excludeFromRecents="true"

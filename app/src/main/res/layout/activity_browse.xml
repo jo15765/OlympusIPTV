@@ -237,6 +237,14 @@
                 android:text="@string/nav_shows" />
 
             <TextView
+                android:id="@+id/navFresh"
+                style="@style/OlympusIptvNavItem"
+                android:drawableStart="@drawable/ic_nav_new"
+                android:drawablePadding="8dp"
+                android:drawableTint="@color/nav_icon"
+                android:text="@string/nav_fresh" />
+
+            <TextView
                 android:id="@+id/tabMusic"
                 style="@style/OlympusIptvNavItem"
                 android:drawableStart="@drawable/ic_nav_music"
@@ -372,7 +380,7 @@
                         android:drawableStart="@drawable/ic_nav_queue"
                         android:nextFocusDown="@id/categoryList"
                         android:nextFocusLeft="@id/btnFavoritesSetup"
-                        android:nextFocusRight="@id/btnFresh"
+                        android:nextFocusRight="@id/btnRemind"
                         android:text="@string/nav_queue" />
 
                     <TextView
@@ -382,7 +390,8 @@
                         android:nextFocusDown="@id/categoryList"
                         android:nextFocusLeft="@id/btnQueue"
                         android:nextFocusRight="@id/btnRemind"
-                        android:text="@string/nav_fresh" />
+                        android:text="@string/nav_fresh"
+                        android:visibility="gone" />
 
                     <TextView
                         android:id="@+id/freshCount"
@@ -396,7 +405,7 @@
                         style="@style/OlympusIptvChip"
                         android:drawableStart="@drawable/ic_nav_remind"
                         android:nextFocusDown="@id/categoryList"
-                        android:nextFocusLeft="@id/btnFresh"
+                        android:nextFocusLeft="@id/btnQueue"
                         android:nextFocusRight="@id/btnParental"
                         android:text="@string/nav_reminders" />
 
@@ -574,58 +583,6 @@
                 android:textColorHint="@color/text_secondary"
                 android:textSize="15sp"
                 android:visibility="gone" />
-
-            <LinearLayout
-                android:id="@+id/nowPlayingBar"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="16dp"
-                android:layout_marginBottom="8dp"
-                android:background="@drawable/bg_continue"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="14dp"
-                android:paddingVertical="10dp"
-                android:visibility="gone">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/nowPlayingLabel"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/now_playing"
-                        android:textColor="@color/accent"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/nowPlayingTitle"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:textColor="@color/text_primary"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/nowPlayingResume"
-                    android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:background="@drawable/bg_button"
-                    android:gravity="center"
-                    android:paddingHorizontal="14dp"
-                    android:text="@string/now_playing_resume"
-                    android:textColor="@color/bg"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
 
             <HorizontalScrollView
                 android:id="@+id/groupGenreRow"
@@ -1152,6 +1109,67 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/nowPlayingBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/bg_continue"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="10dp"
+        android:visibility="gone">
+
+        <androidx.media3.ui.PlayerView
+            android:id="@+id/nowPlayingPreview"
+            android:layout_width="72dp"
+            android:layout_height="42dp"
+            android:layout_marginEnd="10dp"
+            android:visibility="gone"
+            app:surface_type="texture_view"
+            app:use_controller="false" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/nowPlayingLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/now_playing"
+                android:textColor="@color/accent"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/nowPlayingTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/nowPlayingResume"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_button"
+            android:gravity="center"
+            android:paddingHorizontal="14dp"
+            android:text="@string/now_playing_resume"
+            android:textColor="@color/bg"
+            android:textSize="14sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <LinearLayout

@@ -83,6 +83,7 @@ data class Channel(
     val catchupDays: Int? = null,
     val tvArchive: Boolean? = null,
     val tvArchiveDuration: Int? = null,
+    val dispatcharrUuid: String? = null,
 
     val userAgent: String? = null,
     val httpReferer: String? = null

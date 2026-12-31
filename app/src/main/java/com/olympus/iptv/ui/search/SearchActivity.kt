@@ -36,6 +36,7 @@ import com.olympus.iptv.ui.browse.MediaDetailActivity
 import com.olympus.iptv.ui.SoftKeyboard
 import com.olympus.iptv.ui.player.PlayerActivity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -81,12 +82,12 @@ class SearchActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as OlympusIptvApp
-        if (app.guideSource?.liveChannels.isNullOrEmpty() && app.guidePlaylistId.isNullOrBlank()) {
-            finish()
-            return
-        }
         binding = ActivitySearchBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        if (app.guidePlaylistId.isNullOrBlank()) {
+            binding.emptyText.visibility = View.VISIBLE
+            binding.emptyText.text = getString(R.string.search_loading)
+        }
         com.olympus.iptv.ui.DeviceCompat.applySafeInsets(binding.root)
         binding.root.post {
             val seeded = intent.getStringExtra("query")?.trim().orEmpty()
@@ -204,14 +205,32 @@ class SearchActivity : AppCompatActivity() {
         val staged = app.stagedLineup?.takeIf { it.first == playlistId }?.second
         if (staged != null) applyConfig(staged)
         lifecycleScope.launch {
-            val id = playlistId
-            if (id != null) {
-                if (staged == null) {
-                    applyConfig(withContext(Dispatchers.IO) { app.playlistStore.lineup(id) })
-                }
-                favoriteIds.clear()
-                favoriteIds.addAll(withContext(Dispatchers.IO) { app.playlistStore.favoriteIds(id) })
+            var id = playlistId
+            if (id.isNullOrBlank()) {
+                id = withContext(Dispatchers.IO) { app.playlistStore.opening().first?.id }
+                playlistId = id
             }
+            if (id.isNullOrBlank()) {
+                binding.emptyText.visibility = View.VISIBLE
+                binding.emptyText.text = getString(R.string.search_loading)
+                repeat(40) {
+                    delay(250)
+                    id = app.guidePlaylistId
+                    if (!id.isNullOrBlank()) return@repeat
+                }
+                playlistId = id
+            }
+            if (id.isNullOrBlank()) {
+                binding.emptyText.visibility = View.VISIBLE
+                binding.emptyText.text = getString(R.string.search_library_missing)
+                return@launch
+            }
+            withContext(Dispatchers.IO) { app.catalogDb.warmSearchIndex() }
+            if (staged == null) {
+                applyConfig(withContext(Dispatchers.IO) { app.playlistStore.lineup(id) })
+            }
+            favoriteIds.clear()
+            favoriteIds.addAll(withContext(Dispatchers.IO) { app.playlistStore.favoriteIds(id) })
             if (!isFinishing) showMatches(binding.inputSearch.text?.toString().orEmpty())
         }
         binding.inputSearch.requestFocus()
@@ -301,7 +320,18 @@ class SearchActivity : AppCompatActivity() {
         searchPreviewId = channel.id
         val playable = com.olympus.iptv.playlist.LiveStreamUrl.playable(channel)
         com.olympus.iptv.playlist.LiveHop.prefetch(playable)
-        player.setMediaItem(MediaItem.fromUri(com.olympus.iptv.playlist.LiveHop.ready(playable)))
+        val playUrl = com.olympus.iptv.playlist.LiveHop.ready(playable)
+        val media = if (channel.kind == ContentKind.LIVE &&
+            com.olympus.iptv.ui.player.PlayerBuffers.isRawLiveUrl(playUrl)
+        ) {
+            MediaItem.Builder()
+                .setUri(playUrl)
+                .setMimeType(androidx.media3.common.MimeTypes.VIDEO_MP2T)
+                .build()
+        } else {
+            MediaItem.fromUri(playUrl)
+        }
+        player.setMediaItem(media)
         player.prepare()
         player.playWhenReady = true
     }
@@ -535,6 +565,9 @@ class SearchActivity : AppCompatActivity() {
                 addSection(getString(R.string.search_shows), found.third, Favorites.SERIES)
             }
             adapter.submit(rows)
+            found.first.firstOrNull { it.streamUrl.isNotBlank() }?.streamUrl?.let { url ->
+                com.olympus.iptv.playlist.HttpClients.warmStreamHosts(listOf(url))
+            }
             val total = found.first.size + found.second.size + found.third.size
             binding.resultCount.text = getString(R.string.search_count, total)
             val empty = rows.isEmpty()
@@ -647,6 +680,10 @@ class SearchActivity : AppCompatActivity() {
 
     private fun openPlayer(channel: Channel, index: Int, queue: List<Channel>) {
         val app = application as OlympusIptvApp
+        app.beginTune()
+        if (channel.streamUrl.isNotBlank()) {
+            com.olympus.iptv.playlist.HttpClients.warmStreamHosts(listOf(channel.streamUrl))
+        }
         app.playbackQueue = queue
         startActivity(
             PlayerActivity.intent(

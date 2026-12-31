@@ -46,6 +46,11 @@ object CatalogIngest {
     fun alreadySettled(playlistId: String): Boolean = synchronized(settled) { playlistId in settled }
 
     fun start(app: OlympusIptvApp, playlist: SavedPlaylist): CompletableDeferred<Boolean> {
+        if (app.playbackHoldsDevice()) {
+            val current = app.catalogLiveReady
+            if (current != null && !current.isCompleted) return current
+            return CompletableDeferred(true)
+        }
         val running = app.catalogRefresh
         val ready = app.catalogLiveReady
         if (running?.isActive == true && app.catalogPlaylistId == playlist.id && ready != null && !ready.isCompleted) return ready
@@ -98,6 +103,7 @@ object CatalogIngest {
             liveReady.complete(false)
             return
         }
+        DispatcharrLive.ensure(playlist)
         repairReplacedChannels(app, db, playlist.id)
         db.repairUsLocalCountries(playlist.id)
         db.repairLiveCountryTags(playlist.id)
@@ -164,6 +170,7 @@ object CatalogIngest {
             }
         } finally {
             runCatching { db.endBulkSearch() }.let { }
+            runCatching { db.warmSearchIndex() }.let { }
             if (!liveReady.isCompleted) liveReady.complete(false)
             if (reached) {
                 synchronized(settled) { settled.add(playlist.id) }
@@ -202,6 +209,28 @@ object CatalogIngest {
     suspend fun syncBucket(app: OlympusIptvApp, playlist: SavedPlaylist, bucket: String): CloudSync =
         pullCloudSync(app, playlist, bucket, full = true)
 
+    suspend fun pullDispatcharrUuids(app: OlympusIptvApp, playlist: SavedPlaylist) {
+        if (app.playbackHoldsDevice()) return
+        val email = app.playlistStore.session.first()?.email?.trim().orEmpty()
+        if (email.isBlank()) return
+        val deviceId = app.playlistStore.deviceId()
+        val client = LineupClient(app)
+        val mobile = withContext(Dispatchers.IO) { client.fetchMobileUuids(email, deviceId) }
+        val channels = if (mobile.isNotEmpty()) {
+            mobile
+        } else {
+            val cloud = withContext(Dispatchers.IO) {
+                client.fetchCloudCatalog(email, deviceId, CatalogDb.LIVE, 0L, null)
+            } ?: return
+            if (cloud.unchanged || cloud.channels.isEmpty()) return
+            cloud.channels
+        }
+        app.catalogDb.saveDispatcharrUuids(playlist.id, channels)
+        DispatcharrLive.rememberCloudMap(playlist, channels)
+        val uuidCount = channels.count { !it.dispatcharrUuid.isNullOrBlank() }
+        com.olympus.iptv.AppLog.info("Catalog", "Cloud live catalog carried $uuidCount Dispatcharr UUIDs")
+    }
+
     private suspend fun pullCloudSync(
         app: OlympusIptvApp,
         playlist: SavedPlaylist,
@@ -218,7 +247,7 @@ object CatalogIngest {
         val db = app.catalogDb
         val known = db.knownChannelIds(playlist.id, bucket)
         val stampPrefs = app.getSharedPreferences("olympus_cloud_stamps", android.content.Context.MODE_PRIVATE)
-        val stampKey = "${playlist.id}:$bucket"
+        val stampKey = "${playlist.id}:$bucket:uuid1"
         val lastStamp = stampPrefs.getLong(stampKey, 0L)
         val savedEtag = if (known.isNotEmpty()) stampPrefs.getString("$stampKey:etag", null) else null
         val since = if (full || bucket == CatalogDb.LIVE || known.isEmpty()) 0L else lastStamp
@@ -238,6 +267,7 @@ object CatalogIngest {
         rememberCloudValidators(stampPrefs, stampKey, cloud)
         if (cloud.unchanged) {
             if (known.isEmpty()) return CloudSync(CloudSyncState.UNAVAILABLE)
+            if (bucket == CatalogDb.LIVE) DispatcharrLive.ensure(playlist)
             return CloudSync(CloudSyncState.UNCHANGED)
         }
         if (cloud.channels.isEmpty() && cloud.categories.isEmpty()) {
@@ -255,6 +285,10 @@ object CatalogIngest {
         if (bucket == CatalogDb.LIVE) {
             applyCloudGuideIds(db, playlist.id, cloud.channels, stampPrefs)
             app.epgRepository.noteGuideIds(playlist.id)
+            db.saveDispatcharrUuids(playlist.id, cloud.channels)
+            DispatcharrLive.rememberCloudMap(playlist, cloud.channels)
+            val uuidCount = cloud.channels.count { !it.dispatcharrUuid.isNullOrBlank() }
+            com.olympus.iptv.AppLog.info("Catalog", "Cloud live catalog carried $uuidCount Dispatcharr UUIDs")
         }
         val cache = CatalogCache(app)
         val hashes = cache.readHashes(playlist.id, bucket).toMutableMap()
@@ -262,11 +296,21 @@ object CatalogIngest {
         val added = store(db, playlist.id, bucket, cloud.channels, bucket != CatalogDb.SERIES, known, hashes)
         if (!cloud.delta && cloud.channels.isNotEmpty()) db.dropUnusedCategories(playlist.id, bucket)
         if (!cloud.delta && cloud.channels.size >= 100) {
-            db.pruneMissingChannels(
-                playlist.id,
-                bucket,
-                cloud.channels.mapTo(HashSet(cloud.channels.size)) { it.id }
-            )
+            val cloudSmallerThanSaved = bucket == CatalogDb.LIVE &&
+                known.isNotEmpty() &&
+                cloud.channels.size < known.size
+            if (!cloudSmallerThanSaved) {
+                db.pruneMissingChannels(
+                    playlist.id,
+                    bucket,
+                    cloud.channels.mapTo(HashSet(cloud.channels.size)) { it.id }
+                )
+            } else {
+                com.olympus.iptv.AppLog.info(
+                    "Catalog",
+                    "Cloud live catalog carried ${cloud.channels.size} channels; kept ${known.size} saved channels"
+                )
+            }
         }
         cache.writeHashes(playlist.id, bucket, hashes)
         return CloudSync(CloudSyncState.UPDATED, added, inserted.categories)

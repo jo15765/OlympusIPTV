@@ -20,6 +20,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -84,6 +85,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -146,12 +148,14 @@ class PlayerActivity : AppCompatActivity() {
     private var recoverAttempt = 0
     private var playlistFallback = false
     private var tvPlayerRecreated = false
+    private var phonePlayerRecreated = false
     private var stallJob: Job? = null
     private var stallMarkPosition = Long.MIN_VALUE
     private var stallMarkAt = 0L
     private var stallHealthySince = 0L
     private var stallStrikes = 0
     private var stallBusyUntil = 0L
+    private var silentRecoverMs = 12_000L
     private var stallFamily: String? = null
     private val stallTried = LinkedHashSet<String>()
     private val rebufferAt = ArrayDeque<Long>()
@@ -160,6 +164,8 @@ class PlayerActivity : AppCompatActivity() {
     private var hadPlaybackReady = false
     private var bufferStartedAt = 0L
     private var bufferWatchToken = 0
+    private var reserveWaitToken = 0
+    private var reserveWaitStartedAt = 0L
     private var playbackWatch: Player.Listener? = null
     private var loadWatch: AnalyticsListener? = null
     private var watchedPlayer: ExoPlayer? = null
@@ -230,6 +236,10 @@ class PlayerActivity : AppCompatActivity() {
     internal val sleepFire = Runnable { stopForSleep() }
     internal val epgRepo: EpgRepository
         get() = (application as OlympusIptvApp).epgRepository
+
+    private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) com.olympus.iptv.vpn.AppTunnel.connect(this)
+    }
 
     internal val hideHandler = Handler(Looper.getMainLooper())
     private val hideOverlay = Runnable { hideTransportChrome(animated = true) }
@@ -351,7 +361,8 @@ class PlayerActivity : AppCompatActivity() {
 
         videoDecoder = (application as OlympusIptvApp).playlistStore.videoDecoderCached()
             ?: PlayerDecoder.HARDWARE
-        player = newPlayer().also { exo ->
+        val held = current?.id?.let { HeldLive.take(it) }
+        player = (held ?: newPlayer()).also { exo ->
             binding.playerView.player = exo
         }
         rawPace.start()
@@ -767,6 +778,11 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
         unregisterPipReceiver()
+        if (parkLiveIfPossible()) {
+            armBrowseBack()
+            finish()
+            return
+        }
         dropOpenStreams()
         armBrowseBack()
         finish()
@@ -778,7 +794,7 @@ class PlayerActivity : AppCompatActivity() {
         pipPending = false
         unregisterPipReceiver()
         dropOpenStreams()
-        runCatching { finishAndRemoveTask() }.onFailure { finish() }
+        finish()
     }
 
     private fun handlePlayerBack() {
@@ -806,6 +822,11 @@ class PlayerActivity : AppCompatActivity() {
 
         if (touchPrimary) {
             leavingToGuide = true
+            if (parkLiveIfPossible()) {
+                armBrowseBack()
+                finish()
+                return
+            }
             exitToGuide()
             return
         }
@@ -895,10 +916,18 @@ class PlayerActivity : AppCompatActivity() {
             queue.getOrNull(index - 1)?.streamUrl,
             queue.getOrNull(index + 2)?.streamUrl
         )
-        if (upcomingUrls.isNotEmpty()) {
+        if (upcomingUrls.isNotEmpty() &&
+            !(com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD && com.olympus.iptv.vpn.AppTunnel.usesStreamTunnel())
+        ) {
             com.olympus.iptv.playlist.HttpClients.warmStreamHosts(upcomingUrls)
         }
         acceptReconnectAt = SystemClock.elapsedRealtime() + 2_000L
+        silentRecoverMs = com.olympus.iptv.playlist.FirstByteStore.walkAfterMs(this, seed.id)
+        (application as OlympusIptvApp).beginTune()
+        com.olympus.iptv.playlist.FirstByteStore.noteStart(seed.id)
+        reserveWaitToken += 1
+        reserveWaitStartedAt = 0L
+        if (!isVod) showConnectingBadge(true)
         resetChannelScopedWork()
         playJob?.cancel()
         recoverJob?.cancel()
@@ -913,6 +942,7 @@ class PlayerActivity : AppCompatActivity() {
             recoverAttempt = 0
             playlistFallback = false
             tvPlayerRecreated = false
+            phonePlayerRecreated = false
         }
         if (!failover) {
             stallTried.clear()
@@ -963,11 +993,54 @@ class PlayerActivity : AppCompatActivity() {
                 StreamlinkBridge.stop()
             }
             val playSeed = if (!isVod && seed.streamUrl.isBlank()) hydrate(seed) else seed
+            if (savedId != null && cachedPlaylist == null) {
+                withContext(Dispatchers.IO) { savedPlaylist(savedId) }
+            }
+            if (com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD) {
+                com.olympus.iptv.vpn.AppTunnel.restore(this@PlayerActivity)
+                if (com.olympus.iptv.vpn.AppTunnel.needsConsent) {
+                    val consent = android.net.VpnService.prepare(this@PlayerActivity)
+                    com.olympus.iptv.vpn.AppTunnel.needsConsent = false
+                    if (consent != null) vpnConsent.launch(consent)
+                    else com.olympus.iptv.vpn.AppTunnel.connect(this@PlayerActivity)
+                }
+                withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        val tunnelWait = async {
+                            com.olympus.iptv.vpn.AppTunnel.awaitStreamTunnel(this@PlayerActivity, 20_000L)
+                        }
+                        val dispatchWait = async {
+                            com.olympus.iptv.playlist.DispatcharrLive.awaitReady(cachedPlaylist, 4_000L)
+                        }
+                        tunnelWait.await()
+                        dispatchWait.await()
+                    }
+                }
+            }
             val fastLive = !isVod && playSeed.streamUrl.isNotBlank()
             if (fastLive) {
                 val hopUrl = com.olympus.iptv.playlist.LiveStreamUrl.playable(playSeed, cachedPlaylist)
                 withContext(Dispatchers.IO) {
-                    com.olympus.iptv.playlist.LiveHop.resolve(hopUrl, waitMs = 220L)
+                    if (com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD &&
+                        !com.olympus.iptv.playlist.DispatcharrClient.isProxyUrl(hopUrl)
+                    ) {
+                        val app = application as OlympusIptvApp
+                        val email = runCatching { app.playlistStore.session.first() }.getOrNull()?.email?.trim().orEmpty()
+                        val deviceId = runCatching { app.playlistStore.deviceId() }.getOrDefault("")
+                        val playPath = if (email.isNotBlank() && deviceId.isNotBlank()) {
+                            com.olympus.iptv.playlist.LineupClient(app).fetchMobilePlayPath(email, deviceId, playSeed.id)
+                        } else {
+                            null
+                        }
+                        val uuid = playPath?.substringAfterLast('/')?.substringBefore('?')?.trim().orEmpty()
+                        val playlist = cachedPlaylist
+                        if (uuid.isNotBlank() && playlist != null) {
+                            com.olympus.iptv.playlist.DispatcharrLive.rememberUuid(playlist, playSeed.id, uuid)
+                        }
+                    }
+                    val readyUrl = com.olympus.iptv.playlist.LiveStreamUrl.playable(playSeed, cachedPlaylist)
+                    com.olympus.iptv.vpn.AppTunnel.includeStreamUrl(readyUrl)
+                    com.olympus.iptv.playlist.LiveHop.resolve(readyUrl, waitMs = 0L)
                 }
             }
             var earlyExo: ExoPlayer? = null
@@ -992,10 +1065,28 @@ class PlayerActivity : AppCompatActivity() {
                 showConnectingBadge(true)
             } else if (fastLive && !useStreamlink) {
                 hideVlcSurface()
-                val warmed = takeGuideWarm(playSeed.id) ?: takeSpare(playSeed.id)
+                val held = HeldLive.take(playSeed.id)
+                val resumed = held ?: player?.takeIf {
+                    it.mediaItemCount > 0 && it.playbackState != Player.STATE_IDLE
+                }
+                val warmed = held ?: takeGuideWarm(playSeed.id) ?: takeSpare(playSeed.id)
                 current = playSeed
                 applyChannelDelay(playSeed)
-                if (warmed != null) {
+                if (resumed != null) {
+                    val previous = player
+                    player = resumed
+                    MobileBitrateCap.apply(this@PlayerActivity, resumed)
+                    resumed.addListener(trackListener)
+                    watchPlaybackEvents(resumed)
+                    binding.playerView.player = resumed
+                    resumed.playWhenReady = true
+                    syncConnectingFromPlayer(resumed)
+                    StreamSessions.set(seed.id, seed.name, "Playing")
+                    binding.playerView.post { syncConnectingFromPlayer(resumed) }
+                    if (previous != null && previous !== resumed) recycle(previous)
+                    holdRadioSurface()
+                    earlyExo = resumed
+                } else if (warmed != null) {
                     val previous = player
                     player = warmed
                     MobileBitrateCap.apply(this@PlayerActivity, warmed)
@@ -1061,7 +1152,7 @@ class PlayerActivity : AppCompatActivity() {
                 showConnectingBadge(true)
             }
             hidePlaybackError()
-            PlaybackTrace.start(channel)
+            PlaybackTrace.start(channel, cachedPlaylist)
             if (zapMode == ZAP_LIST && index in queue.indices) {
                 val updated = queue.toMutableList()
                 updated[index] = channel
@@ -1109,7 +1200,19 @@ class PlayerActivity : AppCompatActivity() {
             ) {
                 val hopUrl = com.olympus.iptv.playlist.LiveStreamUrl.playable(channel, cachedPlaylist)
                 withContext(Dispatchers.IO) {
-                    com.olympus.iptv.playlist.LiveHop.resolve(hopUrl, waitMs = 220L)
+                    com.olympus.iptv.playlist.LiveHop.resolve(hopUrl, waitMs = 0L)
+                }
+            }
+            if (earlyExo != null && !useVlc && !useStreamlink && lastVideoFrameAt == 0L &&
+                earlyExo.playbackState == Player.STATE_IDLE
+            ) {
+                val want = mediaItem(channel)
+                val have = earlyExo.currentMediaItem?.localConfiguration?.uri?.toString()
+                val next = want.localConfiguration?.uri?.toString()
+                if (!next.isNullOrBlank() && have != next) {
+                    earlyExo.setMediaItem(want, true)
+                    earlyExo.prepare()
+                    earlyExo.playWhenReady = true
                 }
             }
             if (useVlc) {
@@ -1125,7 +1228,10 @@ class PlayerActivity : AppCompatActivity() {
                                 this@PlayerActivity,
                                 playable,
                                 headers.userAgent,
-                                headers.referer
+                                headers.referer,
+                                com.olympus.iptv.vpn.AppTunnel.streamProxy()?.let { proxy ->
+                                    "http://${proxy.hostString}:${proxy.port}"
+                                }
                             )
                         }
                     } catch (error: Exception) {
@@ -1145,7 +1251,8 @@ class PlayerActivity : AppCompatActivity() {
                 } else {
                     resumeAt
                 }
-                val warmed = takeGuideWarm(channel.id) ?: takeSpare(channel.id)
+                val held = HeldLive.take(channel.id)
+                val warmed = held ?: takeGuideWarm(channel.id) ?: takeSpare(channel.id)
                 if (warmed != null) {
                     val previous = player
                     player = warmed
@@ -1153,7 +1260,7 @@ class PlayerActivity : AppCompatActivity() {
                     warmed.addListener(trackListener)
                     watchPlaybackEvents(warmed)
                     binding.playerView.player = warmed
-                    if (playAt > 0L) warmed.seekTo(playAt)
+                    if (held == null && playAt > 0L) warmed.seekTo(playAt)
                     warmed.playWhenReady = true
                     syncConnectingFromPlayer(warmed)
                     StreamSessions.set(channel.id, channel.name, "Playing")
@@ -1166,6 +1273,13 @@ class PlayerActivity : AppCompatActivity() {
                         binding.playerView.player = it
                     }
                     watchPlaybackEvents(exo)
+                    if (exo.playbackState != Player.STATE_IDLE && exo.mediaItemCount > 0) {
+                        exo.playWhenReady = true
+                        syncConnectingFromPlayer(exo)
+                        StreamSessions.set(channel.id, channel.name, "Playing")
+                        holdRadioSurface()
+                        return@launch
+                    }
                     exo.setMediaItem(mediaItem(channel), true)
                     if (playAt > 0L) exo.seekTo(playAt)
                     exo.prepare()
@@ -1267,6 +1381,7 @@ class PlayerActivity : AppCompatActivity() {
             onPlaying = {
                 if (!isDestroyed && vlcLive) {
                     playbackReady = true
+                    markPictureUp()
                     showConnectingBadge(false)
                     prefetchNeighborHops()
                 }
@@ -1283,6 +1398,14 @@ class PlayerActivity : AppCompatActivity() {
                         if (isDestroyed || !vlcLive) return@launch
                         com.olympus.iptv.playlist.LiveHop.invalidate(failedUrl)
                         PlaybackTrace.loadFailed(playing, status, "VLC could not open this channel")
+                        val walked = withContext(Dispatchers.IO) {
+                            com.olympus.iptv.playlist.DispatcharrLive.walk(playing, cachedPlaylist)
+                        }
+                        if (isDestroyed || !vlcLive) return@launch
+                        if (walked) {
+                            startVlc(playing)
+                            return@launch
+                        }
                         if (PlaybackTrace.advice(status, -1) == PlaybackTrace.ACCOUNT) {
                             showPlaybackError(getString(R.string.playback_rejected), PlaybackTrace.ACCOUNT)
                         } else {
@@ -1318,7 +1441,15 @@ class PlayerActivity : AppCompatActivity() {
             builder.setMimeType(androidx.media3.common.MimeTypes.AUDIO_WEBM)
         }
         val path = playUrl.substringBefore('?').substringBefore('#')
-        if (channel.kind == ContentKind.LIVE && !path.endsWith(".ts", ignoreCase = true)) {
+        val rawLive = channel.kind == ContentKind.LIVE && PlayerBuffers.isRawLiveUrl(playUrl)
+        if (rawLive) {
+            builder.setMimeType(androidx.media3.common.MimeTypes.VIDEO_MP2T)
+        } else if (channel.kind == ContentKind.LIVE &&
+            (path.endsWith(".m3u8", ignoreCase = true) || playUrl.contains("output_format=hls"))
+        ) {
+            builder.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+        }
+        if (channel.kind == ContentKind.LIVE && !rawLive) {
             builder.setLiveConfiguration(PlayerBuffers.liveConfig())
         }
         return builder.build()
@@ -1329,17 +1460,26 @@ class PlayerActivity : AppCompatActivity() {
         playersDecoder = mode
         decoderDirty = false
         val light = DeviceForm.lightDevice(this)
+        val mobileLive = com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD
         val control = PlayerBuffers.channelControl(
             PlayerBuffers.live(
-                lowRam = DeviceForm.isLowRam(this) || light,
+                lowRam = !mobileLive && (DeviceForm.isLowRam(this) || light),
                 highEndTv = DeviceForm.isHighEndTv(this) && !light,
-                timeshiftMinutes = com.olympus.iptv.data.ProFeatureStore.playback(this).timeshiftMinutes
+                timeshiftMinutes = com.olympus.iptv.data.ProFeatureStore.playback(this).timeshiftMinutes,
+                phoneLive = mobileLive
             )
         )
-        control.lightStart = light
+        control.tunnelLive = com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD
+        control.lightStart = light && !control.tunnelLive
         val http = StreamHeaders.httpFactory(this, { playlistId }, { current })
-        val loadPolicy = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(3) {
+        val loadPolicy = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(4) {
             override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val error = loadErrorInfo.exception
+                if (error is HttpDataSource.InvalidResponseCodeException &&
+                    error.responseCode in intArrayOf(502, 503, 504)
+                ) {
+                    return (350L * loadErrorInfo.errorCount).coerceAtMost(1_400L)
+                }
                 val base = super.getRetryDelayMsFor(loadErrorInfo)
                 return if (base == androidx.media3.common.C.TIME_UNSET) base else base.coerceAtMost(2_500L)
             }
@@ -1487,6 +1627,8 @@ class PlayerActivity : AppCompatActivity() {
                         val rawStream = error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
                         if (http == 404 && offerPlaylist(exo, channel, toPlaylist = true)) return
                         if (rawStream && offerPlaylist(exo, channel, toPlaylist = false)) return
+                        val playing = exo.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
+                        if (playing.contains("output_format=hls") && offerPlaylist(exo, channel, toPlaylist = false)) return
                         val catchUp = error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW || http == 404
                         if (!catchUp) PlaybackTrace.error(channel, error, recovering = true)
                         recoverLive(exo, channel, error)
@@ -1508,6 +1650,7 @@ class PlayerActivity : AppCompatActivity() {
             override fun onRenderedFirstFrame() {
                 if (player !== exo) return
                 lastVideoFrameAt = SystemClock.elapsedRealtime()
+                markPictureUp()
                 onBufferingEnded()
                 matchFrameRate()
                 prefetchNeighborHops()
@@ -1610,14 +1753,16 @@ class PlayerActivity : AppCompatActivity() {
                 val ready = if (channel.streamUrl.isNotBlank()) channel else hydrate(channel)
                 com.olympus.iptv.playlist.LiveStreamUrl.playable(ready, cachedPlaylist)
             }
-            com.olympus.iptv.playlist.LiveHop.prefetch(urls)
+            if (!(com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD && com.olympus.iptv.vpn.AppTunnel.usesStreamTunnel())) {
+                com.olympus.iptv.playlist.HttpClients.warmStreamHosts(urls)
+            }
         }
     }
 
     private fun pictureShowing(): Boolean {
         if (vlcSession?.isPlaying() == true) return true
         val active = player ?: return false
-        if (active.isPlaying || active.playbackState == Player.STATE_READY) return true
+        if (active.isPlaying) return true
         val frameAge = if (lastVideoFrameAt > 0L) SystemClock.elapsedRealtime() - lastVideoFrameAt else Long.MAX_VALUE
         return frameAge < 2_500L
     }
@@ -1682,6 +1827,13 @@ class PlayerActivity : AppCompatActivity() {
                 recoverFrozenLive(active, channel)
                 return@postDelayed
             }
+            if (recoverAttempt >= 2 && !DeviceForm.isTelevision(this) && !phonePlayerRecreated) {
+                phonePlayerRecreated = true
+                runCatching { active.stop() }.let { }
+                discardSparePlayers()
+                playCurrent(rebuilding = true)
+                return@postDelayed
+            }
             if (recoverAttempt >= 2 && !DeviceForm.isTelevision(this) && videoDecoder != PlayerDecoder.SOFTWARE) {
                 videoDecoder = PlayerDecoder.SOFTWARE
                 decoderDirty = true
@@ -1697,19 +1849,59 @@ class PlayerActivity : AppCompatActivity() {
                 tvPlayerRecreated = true
                 runCatching { active.stop() }.let { }
                 discardSparePlayers()
-                runCatching { active.release() }.let { }
-                if (player === active) player = null
                 playCurrent(rebuilding = true)
                 return@postDelayed
             }
             recoverLive(active, channel, null)
-        }, 12_000L)
+        }, silentRecoverMs)
+    }
+
+    private fun markPictureUp() {
+        val app = application as OlympusIptvApp
+        if (shouldHoldTuneForReserve()) {
+            holdTuneUntilReserve()
+        } else {
+            app.pictureUp()
+        }
+        current?.id?.let { id ->
+            com.olympus.iptv.playlist.FirstByteStore.noteReady(this, id)
+        }
+    }
+
+    private fun shouldHoldTuneForReserve(): Boolean {
+        if (!com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD) return false
+        val channel = current ?: return false
+        if (channel.kind != ContentKind.LIVE || !channel.seriesId.isNullOrBlank()) return false
+        val exo = player ?: return false
+        return exo.totalBufferedDuration < PlayerBuffers.RAW_RESERVE_TUNNEL_MS
+    }
+
+    private fun holdTuneUntilReserve() {
+        val app = application as OlympusIptvApp
+        app.beginTune()
+        if (reserveWaitStartedAt == 0L) reserveWaitStartedAt = SystemClock.elapsedRealtime()
+        val token = ++reserveWaitToken
+        hideHandler.post(object : Runnable {
+            override fun run() {
+                if (isDestroyed || token != reserveWaitToken) return
+                val exo = player
+                val waited = SystemClock.elapsedRealtime() - reserveWaitStartedAt
+                val filled = exo != null && exo.totalBufferedDuration >= PlayerBuffers.RAW_RESERVE_TUNNEL_MS
+                if (filled || waited >= 35_000L || exo == null) {
+                    reserveWaitStartedAt = 0L
+                    app.pictureUp()
+                    return
+                }
+                hideHandler.postDelayed(this, 250L)
+            }
+        })
     }
 
     private fun onBufferingEnded() {
         val started = bufferStartedAt
         bufferStartedAt = 0L
         bufferWatchToken += 1
+        markPictureUp()
         showConnectingBadge(false)
         if (binding.channelMeta.text == getString(R.string.playback_reconnecting)) {
             val meta = intent.getStringExtra(EXTRA_META).orEmpty()
@@ -1741,7 +1933,7 @@ class PlayerActivity : AppCompatActivity() {
         val isHealthy = pictureShowing()
         if (!show || isHealthy) {
             binding.connectingBadge.visibility = View.GONE
-            binding.connectingBadge.setText(R.string.playback_connecting)
+            setConnectingText(R.string.playback_buffering_start)
             if (binding.channelMeta.text == getString(R.string.playback_reconnecting)) {
                 val meta = intent.getStringExtra(EXTRA_META).orEmpty()
                 binding.channelMeta.text = meta.ifBlank { current?.name.orEmpty() }
@@ -1757,15 +1949,24 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun paintConnectingBadge(waitedMs: Long) {
         if (!::binding.isInitialized) return
-        binding.connectingBadge.text = when {
-            recoverAttempt >= 2 || waitedMs >= 8_000L ->
-                getString(R.string.playback_connecting_poor)
-            waitedMs >= STILL_SPOOL_MS ->
-                getString(R.string.playback_connecting_slow)
-            waitedMs >= 2_000L ->
-                getString(R.string.playback_connecting_wait, (waitedMs / 1000L).toInt().coerceAtLeast(1))
-            else -> getString(R.string.playback_connecting)
-        }
+        setConnectingText(
+            if (!hadPlaybackReady) R.string.playback_buffering_start
+            else when {
+                recoverAttempt >= 2 || waitedMs >= 8_000L -> R.string.playback_connecting_poor
+                waitedMs >= STILL_SPOOL_MS -> R.string.playback_connecting_slow
+                else -> R.string.playback_buffering_start
+            }
+        )
+    }
+
+    private fun setConnectingText(text: CharSequence) {
+        if (!::binding.isInitialized) return
+        binding.connectingBadgeText.text = text
+    }
+
+    private fun setConnectingText(resId: Int) {
+        if (!::binding.isInitialized) return
+        binding.connectingBadgeText.setText(resId)
     }
 
     private val trackListener = object : Player.Listener {
@@ -1810,10 +2011,32 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (playbackErrorOpen()) return
         binding.channelMeta.text = getString(R.string.playback_reconnecting)
-        binding.connectingBadge.text = "↻ Reconnecting ($recoverAttempt/$MAX_LIVE_RECOVER)…"
+        setConnectingText("↻ Reconnecting ($recoverAttempt/$MAX_LIVE_RECOVER)…")
         binding.connectingBadge.visibility = View.VISIBLE
         val wait = 1_000L shl (recoverAttempt - 1).coerceAtMost(3)
         recoverJob = lifecycleScope.launch {
+            val formatMiss = error?.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                error?.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                error?.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
+                error?.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
+            if (formatMiss) {
+                val playable = com.olympus.iptv.playlist.LiveStreamUrl.playable(channel, cachedPlaylist)
+                com.olympus.iptv.playlist.LiveHop.invalidate(playable)
+                withContext(Dispatchers.IO) {
+                    com.olympus.iptv.playlist.LiveHop.resolve(playable, waitMs = 800L)
+                }
+            }
+            val walked = withContext(Dispatchers.IO) {
+                com.olympus.iptv.playlist.DispatcharrLive.walk(channel, cachedPlaylist)
+            }
+            if (token != playbackToken || player !== exo || isDestroyed) return@launch
+            if (walked || formatMiss) {
+                hadPlaybackReady = false
+                bufferStartedAt = 0L
+                bufferWatchToken += 1
+                reloadLiveEdge(exo, channel)
+                return@launch
+            }
             delay(wait.coerceAtMost(8_000L))
             if (token != playbackToken || player !== exo || isDestroyed) return@launch
             hadPlaybackReady = false
@@ -1853,6 +2076,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun showPlaybackError(message: String, advice: String = "") {
         if (!::binding.isInitialized) return
+        (application as OlympusIptvApp).pictureUp()
         showConnectingBadge(false)
         hidePlaybackMenu()
         binding.playbackErrorBody.text = message
@@ -1975,13 +2199,23 @@ class PlayerActivity : AppCompatActivity() {
         if (::binding.isInitialized) {
             binding.channelMeta.text = getString(R.string.playback_reconnecting)
             paintConnectingBadge(now - bufferStartedAt.let { if (it > 0) it else now })
-            binding.connectingBadge.setText(R.string.playback_reconnecting_pill)
+            setConnectingText(R.string.playback_reconnecting_pill)
             binding.connectingBadge.visibility = View.VISIBLE
         }
         if (!watchingCatchup && stallStrikes >= 2) {
-            switchToBackup(stallTried) { switched ->
-                if (!switched && !isDestroyed && player === exo && current?.id == channel.id) {
-                    rebuildLivePlayer(exo, channel)
+            lifecycleScope.launch {
+                val walked = withContext(Dispatchers.IO) {
+                    com.olympus.iptv.playlist.DispatcharrLive.walk(channel, cachedPlaylist)
+                }
+                if (isDestroyed || player !== exo || current?.id != channel.id) return@launch
+                if (walked) {
+                    reloadLiveEdge(exo, channel)
+                    return@launch
+                }
+                switchToBackup(stallTried) { switched ->
+                    if (!switched && !isDestroyed && player === exo && current?.id == channel.id) {
+                        rebuildLivePlayer(exo, channel)
+                    }
                 }
             }
             return
@@ -1992,19 +2226,19 @@ class PlayerActivity : AppCompatActivity() {
     private fun rebuildLivePlayer(stale: ExoPlayer, channel: Channel) {
         if (vlcLive || player !== stale || isDestroyed) return
         runCatching {
-            val fresh = newPlayer()
-            player = fresh
-            binding.playerView.player = fresh
-            runCatching { stale.stop() }.let { }
-            runCatching { stale.release() }.let { }
             lastVideoFrameAt = 0L
             hadPlaybackReady = false
             bufferStartedAt = 0L
             bufferWatchToken += 1
-            fresh.setMediaItem(mediaItem(channel))
-            if (!watchingCatchup) fresh.seekToDefaultPosition()
-            fresh.prepare()
-            fresh.playWhenReady = true
+            (application as OlympusIptvApp).beginTune()
+            com.olympus.iptv.playlist.FirstByteStore.noteStart(channel.id)
+            silentRecoverMs = com.olympus.iptv.playlist.FirstByteStore.walkAfterMs(this, channel.id)
+            runCatching { stale.stop() }.let { }
+            stale.clearMediaItems()
+            stale.setMediaItem(mediaItem(channel))
+            if (!watchingCatchup) stale.seekToDefaultPosition()
+            stale.prepare()
+            stale.playWhenReady = true
             holdRadioSurface()
         }.onFailure { error ->
             PlaybackTrace.loadFailed(channel, null, error.message)
@@ -2016,6 +2250,8 @@ class PlayerActivity : AppCompatActivity() {
         val playing = exo.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
         val next = playlistSibling(playing, toPlaylist)
             ?: playlistSibling(channel.streamUrl, toPlaylist)
+            ?: hlsTransportFallback(playing)
+            ?: hlsTransportFallback(channel.streamUrl)
             ?: return false
         playlistFallback = true
         val swapped = channel.copy(streamUrl = next)
@@ -2050,13 +2286,19 @@ class PlayerActivity : AppCompatActivity() {
         return if (query.isEmpty() || !url.contains('?')) swapped else "$swapped?$query"
     }
 
+    private fun hlsTransportFallback(url: String): String? {
+        if (!url.contains("output_format=hls")) return null
+        val path = url.substringBefore('?').substringBefore('#')
+        return path.takeIf { it.isNotBlank() }
+    }
+
     private fun reloadLiveEdge(exo: ExoPlayer, channel: Channel) {
         if (vlcLive) return
         if (player !== exo || isDestroyed) return
         runCatching {
-            val item = exo.currentMediaItem ?: mediaItem(channel)
+            val item = mediaItem(channel)
             exo.stop()
-            exo.setMediaItem(item)
+            exo.setMediaItem(item, true)
             if (!watchingCatchup) exo.seekToDefaultPosition()
             exo.prepare()
             exo.playWhenReady = true
@@ -2240,34 +2482,6 @@ class PlayerActivity : AppCompatActivity() {
         return newPlayer()
     }
 
-    private fun prepareSpare(direction: Int, channel: Channel?) {
-
-        if (touchPrimary || com.olympus.iptv.ui.DeviceForm.isTelevision(this)) {
-            clearSpare(direction)
-            return
-        }
-        if (channel == null || channel.kind != ContentKind.LIVE || channel.streamUrl.isBlank() || channel.id == current?.id) {
-            clearSpare(direction)
-            return
-        }
-        val preparedId = if (direction > 0) nextPreparedId else prevPreparedId
-        if (preparedId == channel.id) return
-        clearSpare(direction)
-        val spare = obtainSpare()
-        spare.volume = 0f
-        spare.setMediaItem(mediaItem(channel))
-        spare.prepare()
-        spare.playWhenReady = false
-        StreamSessions.set(channel.id, channel.name, if (direction > 0) "Next channel" else "Previous channel")
-        if (direction > 0) {
-            nextPlayer = spare
-            nextPreparedId = channel.id
-        } else {
-            prevPlayer = spare
-            prevPreparedId = channel.id
-        }
-    }
-
     private fun clearSpare(direction: Int) {
         val spare = if (direction > 0) nextPlayer else prevPlayer
         val prepared = if (direction > 0) nextPreparedId else prevPreparedId
@@ -2285,27 +2499,33 @@ class PlayerActivity : AppCompatActivity() {
     private fun preloadAround(playingId: String) {
         val now = current ?: return
         if (now.kind != ContentKind.LIVE) return
-        if (touchPrimary || com.olympus.iptv.ui.DeviceForm.isTelevision(this)) {
-            clearSpare(1)
-            clearSpare(-1)
-            return
-        }
         preloadJob?.cancel()
         preloadJob = lifecycleScope.launch {
             val lowRam = DeviceForm.isLowRam(this@PlayerActivity)
-            delay(if (lowRam) 3_000L else 150L)
-            if (!isActive || current?.id != playingId) return@launch
+            val television = DeviceForm.isTelevision(this@PlayerActivity)
+            var spins = 0
+            while (isActive && current?.id == playingId && !pictureShowing() && spins < 40) {
+                delay(100)
+                spins += 1
+            }
+            if (!isActive || current?.id != playingId || !pictureShowing()) return@launch
+            delay(
+                when {
+                    lowRam -> 3_000L
+                    television -> 400L
+                    else -> 150L
+                }
+            )
+            if (!isActive || current?.id != playingId || !pictureShowing()) return@launch
             val nextChannel = withContext(Dispatchers.IO) { adjacent(now, 1) }
+            val prevChannel = withContext(Dispatchers.IO) { adjacent(now, -1) }
             if (!isActive || current?.id != playingId) return@launch
             if (nextChannel != null) {
                 warmEpg(nextChannel)
-                if (!lowRam) {
-                    prepareSpare(1, nextChannel)
-                } else {
-                    clearSpare(1)
-                }
-            } else {
-                clearSpare(1)
+            }
+            clearSpare(1)
+            if (prevChannel != null && prevChannel.id != nextChannel?.id) {
+                warmEpg(prevChannel)
             }
             clearSpare(-1)
         }
@@ -2341,9 +2561,7 @@ class PlayerActivity : AppCompatActivity() {
         val db = (application as OlympusIptvApp).catalogDb
         return withContext(Dispatchers.IO) {
             db.readChannel(savedId, bucketOf(channel), channel.id)
-                ?: db.readChannel(savedId, CatalogDb.LIVE, channel.id)
-                ?: db.readChannel(savedId, CatalogDb.VOD, channel.id)
-                ?: db.readChannel(savedId, CatalogDb.SERIES, channel.id)
+                ?: db.readChannelAny(savedId, channel.id)
                 ?: channel
         }
     }
@@ -2397,6 +2615,7 @@ class PlayerActivity : AppCompatActivity() {
         val found = store.session.first()?.takeIf { it.id == savedId }
             ?: store.playlists.first().firstOrNull { it.id == savedId }
         cachedPlaylist = found
+        com.olympus.iptv.playlist.DispatcharrLive.ensure(found)
         return found
     }
 
@@ -2925,7 +3144,7 @@ class PlayerActivity : AppCompatActivity() {
         hideHandler.removeCallbacks(hideCatchup)
         catchupUrl = null
         binding.catchupStart.visibility = View.GONE
-        binding.connectingBadge.setText(R.string.playback_catchup_rewind)
+        setConnectingText(R.string.playback_catchup_rewind)
         binding.connectingBadge.visibility = View.VISIBLE
         watchingCatchup = true
         exo.setMediaItem(mediaItem(channel.copy(streamUrl = url)))
@@ -2965,9 +3184,7 @@ class PlayerActivity : AppCompatActivity() {
         val fps = player?.videoFormat?.frameRate ?: return
         val target = FrameRateMatch.targetHz(fps)
         if (target <= 0f || target == lastAppliedFrameRateHz) return
-        val surfaceView = binding.playerView.videoSurfaceView as? android.view.SurfaceView ?: return
-        val surface = surfaceView.holder.surface
-        if (!surface.isValid) return
+        val surface = playbackSurface() ?: return
         lastAppliedFrameRateHz = target
         val applied = runCatching {
             if (Build.VERSION.SDK_INT >= 31) {
@@ -2980,20 +3197,50 @@ class PlayerActivity : AppCompatActivity() {
                 surface.setFrameRate(target, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
             }
         }.isSuccess
+        runCatching {
+            val attrs = window.attributes
+            attrs.preferredRefreshRate = target
+            window.attributes = attrs
+        }.let { }
         if (applied) {
             com.olympus.iptv.AppLog.info("Player", "Frame rate ${target}Hz for ${fps}fps")
+        }
+    }
+
+    private fun playbackSurface(): android.view.Surface? {
+        return when (val view = binding.playerView.videoSurfaceView) {
+            is android.view.SurfaceView -> view.holder.surface.takeIf { it.isValid }
+            is android.view.TextureView -> view.surfaceTexture?.let { android.view.Surface(it) }?.takeIf { it.isValid }
+            else -> null
         }
     }
 
     private fun clearFrameRate() {
         lastAppliedFrameRateHz = 0f
         if (Build.VERSION.SDK_INT < 30 || !::binding.isInitialized) return
-        val surfaceView = binding.playerView.videoSurfaceView as? android.view.SurfaceView ?: return
-        val surface = surfaceView.holder.surface
-        if (!surface.isValid) return
+        val surface = playbackSurface() ?: return
         runCatching {
             surface.setFrameRate(0f, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
         }.let { }
+        runCatching {
+            val attrs = window.attributes
+            attrs.preferredRefreshRate = 0f
+            window.attributes = attrs
+        }.let { }
+    }
+
+    private var parkedLive = false
+
+    private fun parkLiveIfPossible(): Boolean {
+        if (!touchPrimary || vlcSession != null || streamlinkLocal != null) return false
+        val playing = current ?: return false
+        val exo = player ?: return false
+        if (playing.kind != ContentKind.LIVE || !playing.seriesId.isNullOrBlank()) return false
+        binding.playerView.player = null
+        HeldLive.park(exo, playing, playlistId)
+        player = null
+        parkedLive = true
+        return true
     }
 
     private fun tunnelingRequested(): Boolean {
@@ -3185,7 +3432,7 @@ class PlayerActivity : AppCompatActivity() {
             )
             val url = com.olympus.iptv.playlist.CatchupUrls.url(playlist, channel, program) ?: return@launch
             val exo = player ?: return@launch
-            binding.connectingBadge.setText(R.string.playback_catchup_rewind)
+            setConnectingText(R.string.playback_catchup_rewind)
             binding.connectingBadge.visibility = View.VISIBLE
             watchingCatchup = true
             exo.setMediaItem(mediaItem(channel.copy(streamUrl = url)))
@@ -3722,8 +3969,12 @@ class PlayerActivity : AppCompatActivity() {
             player?.playWhenReady = true
             registerPipReceiver()
             refreshPipActions()
+            (application as OlympusIptvApp).fullScreenOwnsPlayback = false
         } else {
             unregisterPipReceiver()
+            if (player?.playWhenReady == true || vlcLive) {
+                (application as OlympusIptvApp).fullScreenOwnsPlayback = true
+            }
         }
     }
 
@@ -3836,13 +4087,15 @@ class PlayerActivity : AppCompatActivity() {
         super.onStop()
         if (!keepPip) {
             (application as OlympusIptvApp).fullScreenOwnsPlayback = false
+            com.olympus.iptv.vpn.AppTunnel.flushPendingStreamRoutes()
             (application as OlympusIptvApp).releasePlaybackHold()
             clearFrameRate()
-            dropOpenStreams()
+            if (!parkedLive) dropOpenStreams()
         }
     }
 
     private fun dropOpenStreams() {
+        if (!parkedLive) HeldLive.release()
         preloadJob?.cancel()
         discardSparePlayers()
         secondaryPlayer?.let {
@@ -3890,6 +4143,8 @@ class PlayerActivity : AppCompatActivity() {
         hideHandler.removeCallbacks(hideZapBanner)
         hideHandler.removeCallbacks(seekTick)
         hideHandler.removeCallbacks(sleepFire)
+        reserveWaitToken += 1
+        reserveWaitStartedAt = 0L
         preloadJob?.cancel()
         stopSecondary()
         secondaryPlayer?.release()
@@ -3898,11 +4153,12 @@ class PlayerActivity : AppCompatActivity() {
         prevPlayer?.release()
         idlePlayer?.release()
         rawPace.stop()
-        player?.release()
+        if (!parkedLive) player?.release()
         player = null
         streamlinkLocal = null
         StreamlinkBridge.stop()
         (application as OlympusIptvApp).fullScreenOwnsPlayback = false
+        (application as OlympusIptvApp).pictureUp()
         (application as OlympusIptvApp).releasePlaybackHold()
         clearFrameRate()
         StreamSessions.clear()

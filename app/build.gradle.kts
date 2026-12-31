@@ -50,12 +50,9 @@ android {
         applicationId = "com.olympus.iptv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 387
-        versionName = "0.3.60"
+        versionCode = 404
+        versionName = "0.3.77"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk {
-            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
-        }
         buildConfigField("String", "WATCHMODE_API_KEY", "\"$watchmodeKey\"")
         buildConfigField("String", "OPENSUBTITLES_API_KEY", "\"$opensubtitlesKey\"")
         buildConfigField("String", "MAILGUN_API_KEY", "\"$mailgunKey\"")
@@ -76,12 +73,18 @@ android {
             buildConfigField("String", "FORM_FACTOR", "\"tv\"")
             buildConfigField("boolean", "IS_TV_BUILD", "true")
             buildConfigField("boolean", "IS_MOBILE_BUILD", "false")
+            ndk {
+                abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
+            }
         }
         create("mobile") {
             dimension = "formFactor"
             buildConfigField("String", "FORM_FACTOR", "\"mobile\"")
             buildConfigField("boolean", "IS_TV_BUILD", "false")
             buildConfigField("boolean", "IS_MOBILE_BUILD", "true")
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
         }
     }
 
@@ -113,9 +116,6 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            ndk {
-                abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
-            }
         }
         create("fastRelease") {
             initWith(getByName("release"))
@@ -186,7 +186,7 @@ chaquopy {
             }
         )
         pip {
-            install("streamlink==8.6.3")
+            install("streamlink==8.7.0")
         }
     }
 }
@@ -393,9 +393,39 @@ dependencies {
     implementation(libs.coil.network.okhttp)
     implementation(libs.androidx.profileinstaller)
     implementation(libs.libvlc)
-    implementation(libs.nextlib.media3ext)
+    implementation(libs.nextlib.media3ext) {
+        exclude(group = "androidx.media3")
+    }
     implementation(libs.smbj)
     implementation(libs.bouncycastle)
+    // Mobile release uses the same runtime set. These stay on the mobile flavor
+    // so the phone APK keeps playback, Cast, Streamlink, VLC, and FFmpeg.
+    add("mobileImplementation", libs.androidx.core.ktx)
+    add("mobileImplementation", libs.androidx.appcompat)
+    add("mobileImplementation", libs.androidx.constraintlayout)
+    add("mobileImplementation", libs.androidx.recyclerview)
+    add("mobileImplementation", libs.androidx.swiperefreshlayout)
+    add("mobileImplementation", libs.androidx.lifecycle.runtime.ktx)
+    add("mobileImplementation", libs.androidx.lifecycle.viewmodel.ktx)
+    add("mobileImplementation", libs.androidx.datastore.preferences)
+    add("mobileImplementation", libs.material)
+    add("mobileImplementation", libs.media3.exoplayer)
+    add("mobileImplementation", libs.media3.ui)
+    add("mobileImplementation", libs.media3.exoplayer.hls)
+    add("mobileImplementation", libs.media3.exoplayer.dash)
+    add("mobileImplementation", libs.media3.datasource.okhttp)
+    add("mobileImplementation", libs.play.services.cast.framework)
+    add("mobileImplementation", libs.androidx.mediarouter)
+    add("mobileImplementation", libs.okhttp)
+    add("mobileImplementation", libs.gson)
+    add("mobileImplementation", libs.kotlinx.coroutines.android)
+    add("mobileImplementation", libs.coil)
+    add("mobileImplementation", libs.coil.network.okhttp)
+    add("mobileImplementation", libs.androidx.profileinstaller)
+    add("mobileImplementation", libs.libvlc)
+    add("mobileImplementation", libs.nextlib.media3ext)
+    add("mobileImplementation", libs.smbj)
+    add("mobileImplementation", libs.bouncycastle)
     testImplementation(libs.junit)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.ext.junit)

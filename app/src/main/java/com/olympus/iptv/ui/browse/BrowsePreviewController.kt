@@ -189,6 +189,17 @@ class BrowsePreviewController(
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playbackState == Player.STATE_READY) {
                             binding.previewStill.visibility = android.view.View.GONE
+                            (activity.application as OlympusIptvApp).pictureUp()
+                            previewChannelId?.let { id ->
+                                com.olympus.iptv.playlist.FirstByteStore.noteReady(activity, id)
+                            }
+                        }
+                    }
+
+                    override fun onRenderedFirstFrame() {
+                        (activity.application as OlympusIptvApp).pictureUp()
+                        previewChannelId?.let { id ->
+                            com.olympus.iptv.playlist.FirstByteStore.noteReady(activity, id)
                         }
                     }
                 })
@@ -203,17 +214,25 @@ class BrowsePreviewController(
         previewChannelId = channel.id
         player.volume = 1f
         attachSurface()
+        val previewPlaylist = (activity as? BrowseActivity)?.playlist
+        com.olympus.iptv.playlist.DispatcharrLive.ensure(previewPlaylist)
         val playable = com.olympus.iptv.playlist.LiveStreamUrl.playable(
             channel,
-            (activity as? BrowseActivity)?.playlist
+            previewPlaylist
         )
         com.olympus.iptv.playlist.LiveHop.prefetch(playable)
         val playUrl = com.olympus.iptv.playlist.LiveHop.ready(playable)
-        val path = playUrl.substringBefore('?').substringBefore('#')
-        val media = if (channel.kind == ContentKind.LIVE && !path.endsWith(".ts", ignoreCase = true)) {
+        val media = if (channel.kind == ContentKind.LIVE &&
+            !com.olympus.iptv.ui.player.PlayerBuffers.isRawLiveUrl(playUrl)
+        ) {
             MediaItem.Builder()
                 .setUri(playUrl)
                 .setLiveConfiguration(com.olympus.iptv.ui.player.PlayerBuffers.liveConfig())
+                .build()
+        } else if (channel.kind == ContentKind.LIVE) {
+            MediaItem.Builder()
+                .setUri(playUrl)
+                .setMimeType(androidx.media3.common.MimeTypes.VIDEO_MP2T)
                 .build()
         } else {
             MediaItem.fromUri(playUrl)
@@ -221,6 +240,8 @@ class BrowsePreviewController(
         player.setMediaItem(media)
         player.prepare()
         player.playWhenReady = true
+        (activity.application as OlympusIptvApp).beginTune()
+        com.olympus.iptv.playlist.FirstByteStore.noteStart(channel.id)
         (activity.application as OlympusIptvApp).setPreviewPlayback(true)
         StreamSessions.set("preview:${channel.id}", channel.name, "Guide preview")
         updateCaption(channel)

@@ -6,10 +6,10 @@ import org.junit.Test
 
 class PlaybackProfileTest {
     @Test
-    fun shieldKeepsTheCurrentDefaultPlayer() {
+    fun shieldStartsOnTheBuiltInPlayer() {
         val profile = PlaybackProfile.id("NVIDIA", "SHIELD Android TV", "mdarcy", "mdarcy")
         assertEquals(PlaybackProfile.SHIELD, profile)
-        assertEquals(PlayerEngine.VLC, PlaybackProfile.defaultEngine(profile))
+        assertEquals(PlayerEngine.BUILTIN, PlaybackProfile.defaultEngine(profile))
     }
 
     @Test
@@ -22,6 +22,6 @@ class PlaybackProfileTest {
     @Test
     fun otherBoxesStayUnprofiled() {
         assertNull(PlaybackProfile.id("Google", "Chromecast", "sabrina", "sabrina"))
-        assertEquals(PlayerEngine.VLC, PlaybackProfile.defaultEngine(null))
+        assertEquals(PlayerEngine.BUILTIN, PlaybackProfile.defaultEngine(null))
     }
 }

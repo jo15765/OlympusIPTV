@@ -15,8 +15,8 @@ class CatalogSyncWorker : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val app = application as? OlympusIptvApp ?: return false
         app.appScope.launch {
-            if (app.catalogPullActive()) {
-                jobFinished(params, false)
+            if (app.catalogPullActive() || app.playbackHoldsDevice()) {
+                jobFinished(params, app.playbackHoldsDevice())
                 return@launch
             }
             val saved = runCatching { app.playlistStore.session.first() }.getOrNull()

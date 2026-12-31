@@ -4,11 +4,13 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -106,6 +108,22 @@ class MediaDetailActivity : AppCompatActivity() {
         binding.castCarousel.itemAnimator = null
         binding.castCarousel.setItemViewCacheSize(6)
 
+        if (com.olympus.iptv.ui.DeviceForm.isTouchPrimary(this) &&
+            com.olympus.iptv.ui.DeviceForm.isCompact(this)
+        ) {
+            (binding.btnHeroPlay.parent as? LinearLayout)?.let { actions ->
+                actions.orientation = LinearLayout.VERTICAL
+                actions.gravity = Gravity.START
+                val gap = (10 * resources.displayMetrics.density).toInt()
+                for (index in 1 until actions.childCount) {
+                    val child = actions.getChildAt(index)
+                    val params = child.layoutParams as LinearLayout.LayoutParams
+                    params.marginStart = 0
+                    params.topMargin = gap
+                    child.layoutParams = params
+                }
+            }
+        }
         binding.btnDetailBack.setOnClickListener { finish() }
         binding.btnDetailCast.setOnClickListener { CastBridge.showChooser(this, channel) }
         binding.btnDetailUser.setOnClickListener {

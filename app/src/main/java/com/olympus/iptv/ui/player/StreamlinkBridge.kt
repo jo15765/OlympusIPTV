@@ -6,11 +6,17 @@ import com.chaquo.python.android.AndroidPlatform
 import com.olympus.iptv.AppLog
 
 object StreamlinkBridge {
-    fun start(context: Context, url: String, userAgent: String?, referer: String?): String {
+    fun start(
+        context: Context,
+        url: String,
+        userAgent: String?,
+        referer: String?,
+        proxy: String? = null
+    ): String {
         ensure(context)
         val local = Python.getInstance()
             .getModule("stream_bridge")
-            .callAttr("start", url, userAgent.orEmpty(), referer.orEmpty())
+            .callAttr("start", url, userAgent.orEmpty(), referer.orEmpty(), proxy.orEmpty())
             .toString()
         AppLog.info("Player", "Live player Streamlink")
         return local

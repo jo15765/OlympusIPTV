@@ -5,6 +5,7 @@ import java.security.SecureRandom
 import org.bouncycastle.crypto.agreement.X25519Agreement
 import org.bouncycastle.crypto.digests.Blake2sDigest
 import org.bouncycastle.crypto.generators.X25519KeyPairGenerator
+import org.bouncycastle.crypto.macs.HMac
 import org.bouncycastle.crypto.modes.ChaCha20Poly1305
 import org.bouncycastle.crypto.params.AEADParameters
 import org.bouncycastle.crypto.params.KeyParameter
@@ -335,7 +336,7 @@ private class ReplayWindow {
 }
 
 private fun mix(left: ByteArray, right: ByteArray): ByteArray {
-    val digest = Blake2sDigest(32)
+    val digest = Blake2sDigest(256)
     digest.update(left, 0, left.size)
     digest.update(right, 0, right.size)
     val out = ByteArray(32)
@@ -344,7 +345,7 @@ private fun mix(left: ByteArray, right: ByteArray): ByteArray {
 }
 
 private fun blake(data: ByteArray): ByteArray {
-    val digest = Blake2sDigest(32)
+    val digest = Blake2sDigest(256)
     digest.update(data, 0, data.size)
     val out = ByteArray(32)
     digest.doFinal(out, 0)
@@ -359,23 +360,32 @@ private fun blakeKeyed(key: ByteArray, data: ByteArray, size: Int): ByteArray {
     return out
 }
 
+private fun hmac(key: ByteArray, data: ByteArray): ByteArray {
+    val mac = HMac(Blake2sDigest(256))
+    mac.init(KeyParameter(key))
+    mac.update(data, 0, data.size)
+    val out = ByteArray(32)
+    mac.doFinal(out, 0)
+    return out
+}
+
 private fun kdf1(key: ByteArray, input: ByteArray): ByteArray {
-    val secret = blakeKeyed(key, input, 32)
-    return blakeKeyed(secret, byteArrayOf(1), 32)
+    val secret = hmac(key, input)
+    return hmac(secret, byteArrayOf(1))
 }
 
 private fun kdf2(key: ByteArray, input: ByteArray): Pair<ByteArray, ByteArray> {
-    val secret = blakeKeyed(key, input, 32)
-    val first = blakeKeyed(secret, byteArrayOf(1), 32)
-    val second = blakeKeyed(secret, first + byteArrayOf(2), 32)
+    val secret = hmac(key, input)
+    val first = hmac(secret, byteArrayOf(1))
+    val second = hmac(secret, first + byteArrayOf(2))
     return first to second
 }
 
 private fun kdf3(key: ByteArray, input: ByteArray): Triple<ByteArray, ByteArray, ByteArray> {
-    val secret = blakeKeyed(key, input, 32)
-    val first = blakeKeyed(secret, byteArrayOf(1), 32)
-    val second = blakeKeyed(secret, first + byteArrayOf(2), 32)
-    val third = blakeKeyed(secret, second + byteArrayOf(3), 32)
+    val secret = hmac(key, input)
+    val first = hmac(secret, byteArrayOf(1))
+    val second = hmac(secret, first + byteArrayOf(2))
+    val third = hmac(secret, second + byteArrayOf(3))
     return Triple(first, second, third)
 }
 

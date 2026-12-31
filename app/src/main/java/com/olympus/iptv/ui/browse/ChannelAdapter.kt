@@ -120,6 +120,7 @@ class ChannelAdapter(
             rebindForViewType = true
             rebuildIndex()
         }
+    var deferPhoneExtras = false
     var plainRows = false
         set(value) {
             if (field == value) return
@@ -291,6 +292,7 @@ class ChannelAdapter(
 
     fun refreshLogos(first: Int, last: Int) {
         scrolling = false
+        deferPhoneExtras = false
         if (first < 0 || last < first || first >= items.size) return
         val end = last.coerceAtMost(items.lastIndex)
         notifyItemRangeChanged(first, end - first + 1, PAYLOAD_LOGO)
@@ -687,6 +689,12 @@ class ChannelAdapter(
                 binding.epgNext.visibility = View.GONE
                 return
             }
+            if (deferPhoneExtras) {
+                binding.epgNow.visibility = View.GONE
+                binding.epgProgress.visibility = View.GONE
+                binding.epgNext.visibility = View.GONE
+                return
+            }
             val context = binding.root.context
 
             val phoneCard = DeviceForm.isTouchPrimary(context) && DeviceForm.isCompact(context)
@@ -747,7 +755,6 @@ class ChannelAdapter(
             } else {
                 binding.epgNext.visibility = View.GONE
             }
-            if (card) binding.root.requestLayout()
         }
     }
 
@@ -772,7 +779,7 @@ class ChannelAdapter(
             return
         }
         if (view.getTag(R.id.logo) == key && view.drawable != null) return
-        if (scrolling) {
+        if ((scrolling || deferPhoneExtras) && !poster) {
             view.setTag(R.id.logo, null)
             view.setImageResource(R.drawable.ic_channel_placeholder)
             return

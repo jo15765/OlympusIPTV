@@ -40,7 +40,7 @@ internal fun BrowseActivity.wireGuidePinPad() {
         binding.guidePinClearDigit.setOnClickListener { clearGuidePinDigit() }
         binding.groupPinCancel.setOnClickListener { cancelGroupPinToGroups() }
         binding.groupPinWrongOk.setOnClickListener { dismissWrongPinToGroups() }
-        binding.groupPinScrim.setOnClickListener {  }
+        binding.groupPinScrim.setOnClickListener { cancelGroupPinToGroups() }
         for ((index, key) in guidePinKeys.withIndex()) {
             val col = index % 3
             val row = index / 3

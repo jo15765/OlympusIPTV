@@ -28,4 +28,11 @@ class PhoneProfileTest {
         assertEquals(PhoneProfile.MID, profile)
         assertFalse(PhoneProfile.light(profile))
     }
+
+    @Test
+    fun fourCorePhoneWithFourGigKeepsTheFullPath() {
+        val profile = PhoneProfile.id(4096, false, 4, 400)
+        assertEquals(PhoneProfile.MID, profile)
+        assertFalse(PhoneProfile.light(profile))
+    }
 }

@@ -26,17 +26,15 @@ class LiveHopTest {
         LiveHop.resetClient()
     }
 
+    private fun hopped(request: String): String =
+        if (com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD) request
+        else "http://provider.example/live/user/secret/422124.ts"
+
     @Test
     fun resolvesDispatcharrRedirectToProvider() {
         val request = "http://dispatcharr.example/live/user/secret/191719.ts"
-        assertEquals(
-            "http://provider.example/live/user/secret/422124.ts",
-            LiveHop.resolve(request)
-        )
-        assertEquals(
-            "http://provider.example/live/user/secret/422124.ts",
-            LiveHop.ready(request)
-        )
+        assertEquals(hopped(request), LiveHop.resolve(request))
+        assertEquals(hopped(request), LiveHop.ready(request))
     }
 
     @Test
@@ -51,11 +49,8 @@ class LiveHopTest {
             }
         }
         val request = "http://dispatcharr.example/live/user/secret/191719.ts"
-        assertEquals(
-            "http://provider.example/live/user/secret/422124.ts",
-            LiveHop.resolve(request)
-        )
-        assertEquals(1, probes)
+        assertEquals(hopped(request), LiveHop.resolve(request))
+        assertEquals(if (com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD) 0 else 1, probes)
     }
 
     @Test
@@ -75,7 +70,11 @@ class LiveHopTest {
                 "/proxy/live.ts"
             )
         )
-        assertTrue(LiveHop.shouldProbe("http://dispatcharr.example/live/user/secret/1.ts"))
+        if (com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD) {
+            assertFalse(LiveHop.shouldProbe("http://dispatcharr.example/live/user/secret/1.ts"))
+        } else {
+            assertTrue(LiveHop.shouldProbe("http://dispatcharr.example/live/user/secret/1.ts"))
+        }
         assertFalse(LiveHop.shouldProbe("http://cdn.example/movie/user/secret/9.mp4"))
         assertEquals(
             "http://cdn.example/movie/user/secret/9.mp4",
@@ -95,6 +94,10 @@ class LiveHopTest {
         }
         val request = "http://dispatcharr.example/live/user/secret/191719.ts"
         assertEquals(request, LiveHop.resolve(request, waitMs = 20L))
+        if (com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD) {
+            assertEquals(request, LiveHop.ready(request))
+            return
+        }
         val deadline = System.currentTimeMillis() + 1_000L
         while (System.currentTimeMillis() < deadline &&
             LiveHop.ready(request) == request

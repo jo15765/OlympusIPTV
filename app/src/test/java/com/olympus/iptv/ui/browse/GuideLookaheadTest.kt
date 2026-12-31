@@ -23,4 +23,12 @@ class GuideLookaheadTest {
     fun emptyGuideHasNoWindow() {
         assertEquals(-1, GuideLookahead.endIndex(lastVisible = 0, size = 0, ahead = 24))
     }
+
+    @Test
+    fun phoneLooksAsFarAheadAsTv() {
+        assertEquals(80, GuideLookahead.PREFETCH_PHONE)
+        assertEquals(80, GuideLookahead.BACKGROUND_AHEAD_PHONE)
+        assertEquals(80, GuideLookahead.CACHED_FILL)
+        assertEquals(80, GuideLookahead.scheduleCount(touchPrimary = true, phoneLive = true))
+    }
 }

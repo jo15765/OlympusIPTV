@@ -54,7 +54,7 @@ def stop():
             pass
 
 
-def start(url, user_agent, referer):
+def start(url, user_agent, referer, proxy=""):
     global _server, _stream, _thread
     stop()
     session = Streamlink()
@@ -65,6 +65,8 @@ def start(url, user_agent, referer):
         headers["Referer"] = referer
     if headers:
         session.set_option("http-headers", headers)
+    if proxy:
+        session.set_option("http-proxy", proxy)
     streams = None
     try:
         streams = session.streams(url)

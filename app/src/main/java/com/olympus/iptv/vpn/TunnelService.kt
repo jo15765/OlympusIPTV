@@ -68,6 +68,10 @@ class TunnelService : VpnService() {
 
     fun note(text: String) = show(text)
 
+    fun refreshStreamRoutes() {
+        engine?.refreshRoutes()
+    }
+
     private fun shutdown() {
         engine?.stop()
         engine = null
@@ -175,21 +179,37 @@ internal class TunnelEngine(
         runCatching { tun?.close() }.let { }
     }
 
-    private fun run() {
-        val builder = service.Builder()
-        val address = config.address.substringBefore(",").trim().split("/")
+    fun refreshRoutes() {
+        if (!running || !streamSplit()) return
+        synchronized(sendLock) {
+            reopen(config)
+        }
+    }
+
+    private fun streamSplit(): Boolean = com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD
+
+    private fun tunnelMtu(): Int = if (streamSplit()) 1420 else 1280
+
+    private fun applyTunnel(builder: android.net.VpnService.Builder, next: TunnelConfig) {
+        val address = next.address.substringBefore(",").trim().split("/")
         builder.addAddress(address[0], address.getOrNull(1)?.toIntOrNull() ?: 32)
-        builder.setMtu(1280)
-        builder.setSession(config.label.take(50).ifBlank { "Olympus IPTV" })
+        builder.setMtu(tunnelMtu())
+        builder.setSession(next.label.take(50).ifBlank { "Olympus IPTV" })
         builder.setBlocking(true)
         builder.addAllowedApplication(service.packageName)
         if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
         check(LanRoutes.excludesRfc1918()) { "VPN routes must leave RFC1918 LAN addresses on the local network." }
+        if (streamSplit()) {
+            StreamRoutes.seed(service)
+            val routes = StreamRoutes.snapshot()
+            check(routes.isNotEmpty()) { "The stream tunnel has no route yet." }
+            for (host in routes) builder.addRoute(host, 32)
+            return
+        }
         for ((host, prefix) in LanRoutes.publicV4()) builder.addRoute(host, prefix)
-        for (dns in config.dns) {
+        for (dns in next.dns) {
             val literal = dns.substringBefore("%").trim()
             if (LanRoutes.parse(literal) == null) continue
-
             if (LanRoutes.isPrivateV4(literal)) continue
             runCatching { builder.addDnsServer(literal) }.let { }
         }
@@ -197,6 +217,11 @@ internal class TunnelEngine(
             builder.addAddress("fd00:ffff:ffff::2", 128)
             builder.addRoute("2000::", 3)
         }.let { }
+    }
+
+    private fun run() {
+        val builder = service.Builder()
+        applyTunnel(builder, config)
         val parcel = builder.establish() ?: throw IllegalStateException("The VPN permission was not granted.")
         tun = parcel
         openAddress = config.address
@@ -394,25 +419,7 @@ internal class TunnelEngine(
 
     private fun reopen(next: TunnelConfig) {
         val builder = service.Builder()
-        val address = next.address.substringBefore(",").trim().split("/")
-        builder.addAddress(address[0], address.getOrNull(1)?.toIntOrNull() ?: 32)
-        builder.setMtu(1280)
-        builder.setSession(next.label.take(50).ifBlank { "Olympus IPTV" })
-        builder.setBlocking(true)
-        builder.addAllowedApplication(service.packageName)
-        if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
-        check(LanRoutes.excludesRfc1918()) { "VPN routes must leave RFC1918 LAN addresses on the local network." }
-        for ((host, prefix) in LanRoutes.publicV4()) builder.addRoute(host, prefix)
-        for (dns in next.dns) {
-            val literal = dns.substringBefore("%").trim()
-            if (LanRoutes.parse(literal) == null) continue
-            if (LanRoutes.isPrivateV4(literal)) continue
-            runCatching { builder.addDnsServer(literal) }.let { }
-        }
-        runCatching {
-            builder.addAddress("fd00:ffff:ffff::2", 128)
-            builder.addRoute("2000::", 3)
-        }.let { }
+        applyTunnel(builder, next)
         val parcel = builder.establish() ?: return
         val old = tun
         tun = parcel
@@ -521,6 +528,8 @@ object AppTunnel {
     @Volatile var needsConsent = false
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<(TunnelState) -> Unit>()
     @Volatile private var service: TunnelService? = null
+    @Volatile private var stream: StreamTunnelService? = null
+    @Volatile private var nextStreamRetryAt = 0L
 
     fun addListener(listener: (TunnelState) -> Unit) {
         listeners.add(listener)
@@ -543,21 +552,120 @@ object AppTunnel {
         if (service === value) service = null
     }
 
+    fun attachStream(value: StreamTunnelService) {
+        stream = value
+    }
+
+    fun detachStream(value: StreamTunnelService) {
+        if (stream === value) stream = null
+    }
+
     fun protect(socket: java.net.Socket): Boolean = service?.protect(socket) == true
 
+    fun usesStreamTunnel(): Boolean = com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD
+
+    fun streamProxy(): java.net.InetSocketAddress? = null
+
+    fun openStreamHttp(url: String, userAgent: String, referer: String?): TunnelHttp? = null
+
+    fun streamReady(): Boolean = state is TunnelState.On
+
+    @Volatile private var pendingRouteRefresh = false
+
+    fun includeStreamUrl(url: String) {
+        if (!usesStreamTunnel() || url.isBlank()) return
+        val added = StreamRoutes.includeUrl(url)
+        if (!added) return
+        pendingRouteRefresh = false
+        if (streamReady()) service?.refreshStreamRoutes()
+    }
+
+    fun includeStreamAddresses(addresses: List<java.net.InetAddress>) {
+        if (!usesStreamTunnel()) return
+        if (!StreamRoutes.includeAddresses(addresses) || !streamReady()) return
+        if (playbackHoldsTunnel()) {
+            pendingRouteRefresh = true
+            return
+        }
+        pendingRouteRefresh = false
+        service?.refreshStreamRoutes()
+    }
+
+    fun flushPendingStreamRoutes() {
+        if (!pendingRouteRefresh || playbackHoldsTunnel()) return
+        pendingRouteRefresh = false
+        if (streamReady()) service?.refreshStreamRoutes()
+    }
+
+    private fun playbackHoldsTunnel(): Boolean {
+        val app = service?.applicationContext as? com.olympus.iptv.OlympusIptvApp ?: return false
+        return app.fullScreenOwnsPlayback || app.previewOwnsPlayback
+    }
+
     fun connect(context: Context) {
+        runCatching {
+            context.stopService(Intent(context, StreamTunnelService::class.java))
+        }.let { }
+        if (usesStreamTunnel()) StreamRoutes.seed(context)
+        if (VpnService.prepare(context) != null) {
+            needsConsent = true
+            val label = VpnStore.load(context)?.label.orEmpty().ifBlank { "Olympus" }
+            publish(TunnelState.Connecting(label))
+            return
+        }
+        needsConsent = false
         ContextCompat.startForegroundService(context, Intent(context, TunnelService::class.java))
     }
 
     fun disconnect(context: Context) {
+        runCatching {
+            context.startService(Intent(context, StreamTunnelService::class.java).setAction(STOP))
+        }.let { }
         context.startService(Intent(context, TunnelService::class.java).setAction(STOP))
         publish(TunnelState.Off)
     }
 
     fun restore(context: Context) {
+        if (usesStreamTunnel()) {
+            StreamTunnelEnroll.ensure(context)
+            val saved = VpnStore.load(context) ?: return
+            if (saved.toConfig() == null) return
+            if (streamReady()) return
+            if (state is TunnelState.Connecting && !needsConsent) return
+            if (saved.connected == false) {
+                val now = System.currentTimeMillis()
+                if (now < nextStreamRetryAt) return
+                nextStreamRetryAt = now + 30_000L
+            }
+            connect(context)
+            return
+        }
         val saved = VpnStore.load(context) ?: return
-        if (saved.connected != true || saved.toConfig() == null) return
+        if (saved.toConfig() == null) return
+        if (saved.connected != true) return
         if (VpnService.prepare(context) != null) return
         connect(context)
+    }
+
+    fun awaitStreamProxy(context: Context, timeoutMs: Long = 8_000L) {
+        awaitStreamTunnel(context, timeoutMs)
+    }
+
+    fun awaitStreamTunnel(context: Context, timeoutMs: Long = 8_000L) {
+        if (!usesStreamTunnel()) return
+        StreamTunnelEnroll.ensure(context)
+        val saved = VpnStore.load(context) ?: return
+        if (saved.toConfig() == null) return
+        restore(context)
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (streamReady()) return
+            if (state is TunnelState.Failed) return
+            try {
+                Thread.sleep(40L)
+            } catch (_: InterruptedException) {
+                return
+            }
+        }
     }
 }

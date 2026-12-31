@@ -3,9 +3,9 @@ package com.olympus.iptv.data
 import android.os.Build
 
 /**
- * Device playback profiles. Shield keeps the player already saved on that box.
- * An Onn 4K Pro uses Streamlink for full-screen live playback until the Player
- * card is changed. More profiles can be added here later.
+ * Device playback profiles. Live TV starts on the built-in player unless the
+ * Player card has a later choice. An Onn 4K Pro uses Streamlink for full-screen
+ * live playback until the Player card is changed. More profiles can be added here later.
  */
 object PlaybackProfile {
     const val SHIELD = "shield"
@@ -35,6 +35,6 @@ object PlaybackProfile {
 
     fun defaultEngine(profile: String?): String = when (profile) {
         ONN -> PlayerEngine.STREAMLINK
-        else -> PlayerEngine.VLC
+        else -> PlayerEngine.BUILTIN
     }
 }

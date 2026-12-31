@@ -91,6 +91,9 @@ class VpnUi(
             binding.vpnUser.setText(saved.username)
         }
         render(AppTunnel.state)
+        if (AppTunnel.usesStreamTunnel()) {
+            binding.vpnWgNote.text = activity.getString(R.string.vpn_stream_detail)
+        }
         binding.vpnBack.post { binding.vpnBack.requestFocus() }
     }
 
@@ -282,7 +285,11 @@ class VpnUi(
     private fun render(state: TunnelState) {
         if (busy && state is TunnelState.Off) return
         when (state) {
-            is TunnelState.Off -> status(activity.getString(R.string.vpn_status_off))
+            is TunnelState.Off -> status(
+                activity.getString(
+                    if (AppTunnel.usesStreamTunnel()) R.string.vpn_stream_detail else R.string.vpn_status_off
+                )
+            )
             is TunnelState.Connecting -> {
                 status(activity.getString(R.string.vpn_connecting))
                 binding.vpnConnect.visibility = View.VISIBLE

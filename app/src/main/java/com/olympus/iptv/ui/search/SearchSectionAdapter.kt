@@ -3,6 +3,7 @@ package com.olympus.iptv.ui.search
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.olympus.iptv.R
@@ -27,9 +28,22 @@ class SearchSectionAdapter(
     private val pool = RecyclerView.RecycledViewPool()
 
     fun submit(list: List<SearchSection>) {
+        val previous = sections.toList()
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = previous.size
+            override fun getNewListSize(): Int = list.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                previous[oldItemPosition].sectionKey == list[newItemPosition].sectionKey
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                val left = previous[oldItemPosition]
+                val right = list[newItemPosition]
+                return left.title == right.title &&
+                    left.channels.map { it.id } == right.channels.map { it.id }
+            }
+        })
         sections.clear()
         sections.addAll(list)
-        notifyDataSetChanged()
+        diff.dispatchUpdatesTo(this)
     }
 
     fun firstTile(recycler: RecyclerView): View? {

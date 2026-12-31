@@ -197,6 +197,7 @@ internal fun BrowseActivity.tightenNavRail() {
             binding.tabLive,
             binding.tabVod,
             binding.tabShows,
+            binding.navFresh,
             binding.tabMusic,
             binding.btnSources,
             binding.btnLibrary,
@@ -236,14 +237,63 @@ internal fun BrowseActivity.railBrowse(): Boolean =
         !(touchPrimary && com.olympus.iptv.ui.DeviceForm.isCompact(this))
 
 internal fun BrowseActivity.openFresh(sectionNow: GuideSection) {
-        val saved = playlist ?: return
-        val bucket = when (sectionNow) {
-            GuideSection.TV -> com.olympus.iptv.playlist.CatalogDb.LIVE
-            GuideSection.MOVIES -> com.olympus.iptv.playlist.CatalogDb.VOD
-            GuideSection.SHOWS -> com.olympus.iptv.playlist.CatalogDb.SERIES
-        }
-        startActivity(LibraryActivity.intent(this, saved.id, tab = 1, bucket = bucket))
+        openFreshBrowse(
+            if (sectionNow == GuideSection.SHOWS) PlaylistLoader.FRESH_SHOWS_ID
+            else PlaylistLoader.FRESH_MOVIES_ID
+        )
     }
+
+internal fun BrowseActivity.openFreshBrowse(categoryId: String = PlaylistLoader.FRESH_MOVIES_ID) {
+        if (holdForLocalDb()) return
+        val saved = playlist ?: return
+        freshBrowse = true
+        landOnOpened = false
+        guideMenu = if (railBrowse()) GuideMenu.CHANNELS else GuideMenu.GROUPS
+        previousMenu = guideMenu
+        armGroupFocus()
+        ensureSavedBuckets(false)
+        ensureLibrary(GuideSection.MOVIES)
+        ensureLibrary(GuideSection.SHOWS)
+        (application as OlympusIptvApp).warmFresh(saved.id)
+        val shows = categoryId == PlaylistLoader.FRESH_SHOWS_ID
+        section = if (shows) GuideSection.SHOWS else GuideSection.MOVIES
+        kind = ContentKind.VOD
+        selectedCategoryId = if (shows) PlaylistLoader.FRESH_SHOWS_ID else PlaylistLoader.FRESH_MOVIES_ID
+        selectedCategoryName = getString(if (shows) R.string.fresh_shows else R.string.fresh_movies)
+        skipGuideTransition = true
+        applyChannelLayout()
+        render(restoreFocus = false, reloadChannels = false)
+        showGuide()
+        paintFreshNav()
+        binding.categoryList.post {
+            if (isDestroyed || !freshBrowse) return@post
+            showChannels()
+            focusGroups()
+        }
+        lifecycleScope.launch {
+            repeat(8) {
+                val movies = withContext(Dispatchers.IO) { freshCardsFor(saved.id, CatalogDb.VOD).size }
+                val showsCount = withContext(Dispatchers.IO) { freshCardsFor(saved.id, CatalogDb.SERIES).size }
+                if (isDestroyed || !freshBrowse) return@launch
+                paintFreshCounts(movies, showsCount)
+                if (movies > 0 && showsCount > 0) return@launch
+                delay(250)
+            }
+        }
+    }
+
+internal fun BrowseActivity.paintFreshNav() {
+        if (!viewReady()) return
+        binding.tabLive.isSelected = !freshBrowse && section == GuideSection.TV
+        binding.tabVod.isSelected = !freshBrowse && section == GuideSection.MOVIES
+        binding.tabShows.isSelected = !freshBrowse && section == GuideSection.SHOWS
+        binding.navFresh.isSelected = freshBrowse
+    }
+
+internal fun BrowseActivity.freshCategoryIds(): Boolean =
+        selectedCategoryId == PlaylistLoader.FRESH_ID ||
+            selectedCategoryId == PlaylistLoader.FRESH_MOVIES_ID ||
+            selectedCategoryId == PlaylistLoader.FRESH_SHOWS_ID
 
 internal fun BrowseActivity.localDbBusy(): Boolean =
         localDbHold || localDbPull?.isActive == true
@@ -256,8 +306,12 @@ internal fun BrowseActivity.holdForLocalDb(): Boolean {
 
 internal fun BrowseActivity.openSection(next: GuideSection, moveFocus: Boolean = true) {
         if (holdForLocalDb()) return
+        val leavingFresh = freshBrowse
+        freshBrowse = false
+        lastFreshPaintId = null
         if (railBrowse()) {
-            val showing = next == section &&
+            val showing = !leavingFresh &&
+                next == section &&
                 guideMenu == GuideMenu.CHANNELS &&
                 binding.groupColumn.visibility == View.VISIBLE
             if (showing) {
@@ -270,7 +324,11 @@ internal fun BrowseActivity.openSection(next: GuideSection, moveFocus: Boolean =
             setSection(next, moveFocus)
             return
         }
-        if (next == section && binding.groupColumn.visibility == View.VISIBLE && guideMenu == GuideMenu.GROUPS) {
+        if (!leavingFresh &&
+            next == section &&
+            binding.groupColumn.visibility == View.VISIBLE &&
+            guideMenu == GuideMenu.GROUPS
+        ) {
             armGroupFocus()
             focusGroups()
             return
@@ -279,6 +337,8 @@ internal fun BrowseActivity.openSection(next: GuideSection, moveFocus: Boolean =
     }
 
 internal fun BrowseActivity.setSection(next: GuideSection, moveFocus: Boolean = true) {
+        freshBrowse = false
+        lastFreshPaintId = null
         if (next != GuideSection.TV) {
             ensureSavedBuckets(false)
             ensureLibrary(next)
@@ -332,14 +392,12 @@ internal fun BrowseActivity.setSection(next: GuideSection, moveFocus: Boolean = 
         }
         skipGuideTransition = true
         deferProgramGuide = true
-        if (renderedSection != next || categoryAdapter.itemCount == 0) {
+        if (renderedSection != next || categoryAdapter.itemCount == 0 || selectedCategoryId == PlaylistLoader.FRESH_MOVIES_ID || selectedCategoryId == PlaylistLoader.FRESH_SHOWS_ID) {
             render(restoreFocus = false, reloadChannels = false)
         }
         showGuide()
         deferProgramGuide = false
-        binding.tabLive.isSelected = next == GuideSection.TV
-        binding.tabVod.isSelected = next == GuideSection.MOVIES
-        binding.tabShows.isSelected = next == GuideSection.SHOWS
+        paintFreshNav()
         rememberGuideSection(next)
         paintHomeContinue()
         val opened = next
@@ -380,6 +438,7 @@ internal fun BrowseActivity.showDevicePane() {
         binding.tabLive.isSelected = false
         binding.tabVod.isSelected = false
         binding.tabShows.isSelected = false
+        binding.navFresh.isSelected = false
         binding.groupColumn.visibility = View.GONE
         binding.contentDivider.visibility = View.GONE
         binding.contentColumn.visibility = View.GONE
@@ -415,6 +474,7 @@ internal fun BrowseActivity.showAboutPane(fromAdmin: Boolean = false) {
         binding.tabLive.isSelected = false
         binding.tabVod.isSelected = false
         binding.tabShows.isSelected = false
+        binding.navFresh.isSelected = false
         binding.groupColumn.visibility = View.GONE
         binding.contentDivider.visibility = View.GONE
         binding.contentColumn.visibility = View.GONE
@@ -444,6 +504,7 @@ internal fun BrowseActivity.showAdminPane(focus: View = panes.cardAdminRefresh) 
         binding.tabLive.isSelected = false
         binding.tabVod.isSelected = false
         binding.tabShows.isSelected = false
+        binding.navFresh.isSelected = false
         binding.groupColumn.visibility = View.GONE
         binding.contentDivider.visibility = View.GONE
         binding.contentColumn.visibility = View.GONE
@@ -577,7 +638,9 @@ internal fun BrowseActivity.startLocalDbPull() {
                         .apply()
                 }
                 val loaded = com.olympus.iptv.playlist.CatalogIngest.start(app, saved).await()
-                app.epgRepository.forceGuide(saved)
+                app.appScope.launch(Dispatchers.IO) {
+                    runCatching { app.epgRepository.forceGuide(saved) }
+                }
                 loaded
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -590,11 +653,15 @@ internal fun BrowseActivity.startLocalDbPull() {
             val dialog = android.app.AlertDialog.Builder(this@startLocalDbPull)
                 .setTitle(R.string.settings_force_done_title)
                 .setMessage(if (ok) R.string.settings_force_done_body else R.string.settings_force_failed)
-                .setCancelable(false)
+                .setCancelable(true)
                 .setPositiveButton(android.R.string.ok) { _, _ ->
                     localDbHold = false
                     panes.adminOrNull?.localDbBlock?.visibility = View.GONE
                     showAdminPane(panes.ensureAdmin().cardAdminForce)
+                }
+                .setOnCancelListener {
+                    localDbHold = false
+                    panes.adminOrNull?.localDbBlock?.visibility = View.GONE
                 }
                 .create()
             com.olympus.iptv.ui.DialogChrome.dress(dialog)
@@ -639,7 +706,9 @@ internal fun BrowseActivity.startFullCatalogRefresh() {
                             .apply()
                     }
                     val loaded = com.olympus.iptv.playlist.CatalogIngest.start(app, saved).await()
-                    app.epgRepository.forceGuide(saved)
+                    app.appScope.launch(Dispatchers.IO) {
+                        runCatching { app.epgRepository.forceGuide(saved) }
+                    }
                     loaded
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -667,11 +736,15 @@ internal fun BrowseActivity.startFullCatalogRefresh() {
             val dialog = android.app.AlertDialog.Builder(this@startFullCatalogRefresh)
                 .setTitle(R.string.settings_force_done_title)
                 .setMessage(if (ok) R.string.settings_force_done_body else R.string.settings_force_failed)
-                .setCancelable(false)
+                .setCancelable(true)
                 .setPositiveButton(android.R.string.ok) { _, _ ->
                     localDbHold = false
                     panes.adminOrNull?.localDbBlock?.visibility = View.GONE
                     showAdminPane(panes.ensureAdmin().cardAdminRefreshAll)
+                }
+                .setOnCancelListener {
+                    localDbHold = false
+                    panes.adminOrNull?.localDbBlock?.visibility = View.GONE
                 }
                 .create()
             com.olympus.iptv.ui.DialogChrome.dress(dialog)
@@ -911,7 +984,8 @@ internal fun BrowseActivity.showPhoneMenu() {
         popup.menu.add(0, 2, 2, R.string.nav_tv)
         popup.menu.add(0, 3, 3, R.string.vod)
         popup.menu.add(0, 4, 4, R.string.nav_shows)
-        popup.menu.add(0, 12, 5, R.string.nav_music)
+        popup.menu.add(0, 14, 5, R.string.nav_fresh)
+        popup.menu.add(0, 12, 6, R.string.nav_music)
         popup.menu.add(0, 13, 6, R.string.nav_sources)
         popup.menu.add(0, 6, 7, R.string.nav_recordings)
         popup.menu.add(0, 7, 9, R.string.nav_queue)
@@ -924,6 +998,7 @@ internal fun BrowseActivity.showPhoneMenu() {
                 2 -> openSection(GuideSection.TV)
                 3 -> openSection(GuideSection.MOVIES)
                 4 -> openSection(GuideSection.SHOWS)
+                14 -> openFreshBrowse()
                 11 -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_SPORTS, playlist?.id))
                 12 -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_MUSIC, playlist?.id))
                 13 -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_SOURCES, playlist?.id))
@@ -1079,6 +1154,7 @@ internal fun BrowseActivity.onMobileBack() {
             settingsChildCard() != null -> showAdminPane(settingsChildCard() ?: panes.cardAdminRefresh)
             browseToolHost.isToolVisible() -> goBackOneScreen()
             panes.isAdminVisible() || panes.isAboutVisible() -> openSection(section)
+            touchPrimary && com.olympus.iptv.ui.DeviceForm.isCompact(this) -> moveTaskToBack(true)
             else -> Unit
         }
     }
@@ -1107,6 +1183,7 @@ internal fun BrowseActivity.setNavExpanded(expanded: Boolean) {
                 binding.tabLive,
                 binding.tabVod,
                 binding.tabShows,
+                binding.navFresh,
                 binding.tabSports,
                 binding.tabMusic,
                 binding.btnSources,
@@ -1423,6 +1500,7 @@ internal fun BrowseActivity.navItems(): List<View> = listOf(
         binding.tabLive,
         binding.tabVod,
         binding.tabShows,
+        binding.navFresh,
         binding.tabMusic,
         binding.btnSources,
         binding.btnRecord,
@@ -1443,6 +1521,7 @@ internal fun BrowseActivity.activateNavItem(item: View) {
             binding.tabLive -> openSection(GuideSection.TV)
             binding.tabVod -> openSection(GuideSection.MOVIES)
             binding.tabShows -> openSection(GuideSection.SHOWS)
+            binding.navFresh -> openFreshBrowse()
             binding.tabSports -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_SPORTS, playlist?.id))
             binding.tabMusic -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_MUSIC, playlist?.id))
             binding.btnSources -> startActivity(com.olympus.iptv.sources.HubActivity.intent(this, com.olympus.iptv.sources.HubActivity.MODE_SOURCES, playlist?.id))
@@ -1656,10 +1735,11 @@ internal fun BrowseActivity.relayoutBrowseGrids(onlyIfChanged: Boolean = false) 
         paintMobileSettingsChips()
     }
 
-internal fun BrowseActivity.sectionButton(): View = when (section) {
-        GuideSection.TV -> binding.tabLive
-        GuideSection.MOVIES -> binding.tabVod
-        GuideSection.SHOWS -> binding.tabShows
+internal fun BrowseActivity.sectionButton(): View = when {
+        freshBrowse -> binding.navFresh
+        section == GuideSection.TV -> binding.tabLive
+        section == GuideSection.MOVIES -> binding.tabVod
+        else -> binding.tabShows
     }
 
 internal fun BrowseActivity.cardIcon(category: Category): Int = when (category.id) {
@@ -1679,6 +1759,7 @@ internal fun BrowseActivity.paintBreadcrumb(leaf: String? = null) {
             panes.isDeviceVisible() -> getString(R.string.nav_device)
             panes.isVpnVisible() -> getString(R.string.vpn_card)
             panes.isRefreshVisible() -> getString(R.string.refresh_playlist)
+            freshBrowse -> getString(R.string.nav_fresh)
             section == GuideSection.MOVIES -> getString(R.string.vod)
             section == GuideSection.SHOWS -> getString(R.string.nav_shows)
             else -> getString(R.string.breadcrumb_live)
@@ -1713,6 +1794,11 @@ internal fun BrowseActivity.cardDetail(category: Category): String {
             PlaylistLoader.FAVORITES_ID -> {
                 val label = if (titles) R.string.group_titles else R.string.group_channels
                 getString(label, favoriteChannelCount())
+            }
+            PlaylistLoader.FRESH_MOVIES_ID, PlaylistLoader.FRESH_SHOWS_ID -> {
+                val count = groupCounts[category.id]
+                if (count == null || count <= 0) getString(R.string.fresh_in_library)
+                else getString(R.string.group_titles, count)
             }
             else -> {
                 val count = groupCounts[category.id]

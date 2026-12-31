@@ -41,11 +41,14 @@ class VlcLiveSession(
         media.addOption(":no-mediacodec-dr")
         media.addOption(":no-omxil-dr")
         media.addOption(":no-mediacodec-audio")
-        media.addOption(":network-caching=1500")
-        media.addOption(":live-caching=1500")
+        media.addOption(":network-caching=2500")
+        media.addOption(":live-caching=2500")
         media.addOption(":http-user-agent=${userAgent?.ifBlank { null } ?: "Olympus-IPTV"}")
         if (!referer.isNullOrBlank()) {
             media.addOption(":http-referrer=$referer")
+        }
+        com.olympus.iptv.vpn.AppTunnel.streamProxy()?.let { proxy ->
+            media.addOption(":http-proxy=http://${proxy.hostString}:${proxy.port}")
         }
         vlc.media = media
         media.release()
@@ -79,17 +82,18 @@ class VlcLiveSession(
 
     private fun vlcLib(): LibVLC {
         lib?.let { return it }
-        val created = LibVLC(
-            app,
-            arrayListOf(
-                "--aout=android_audiotrack",
-                "--no-mediacodec-audio",
-                "--network-caching=1500",
-                "--live-caching=1500",
-                "--no-mediacodec-dr",
-                "--no-omxil-dr"
-            )
+        val options = arrayListOf(
+            "--aout=android_audiotrack",
+            "--no-mediacodec-audio",
+            "--network-caching=2500",
+            "--live-caching=2500",
+            "--no-mediacodec-dr",
+            "--no-omxil-dr"
         )
+        com.olympus.iptv.vpn.AppTunnel.streamProxy()?.let { proxy ->
+            options.add("--http-proxy=http://${proxy.hostString}:${proxy.port}")
+        }
+        val created = LibVLC(app, options)
         lib = created
         return created
     }

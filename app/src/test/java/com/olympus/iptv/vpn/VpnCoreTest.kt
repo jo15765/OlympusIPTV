@@ -67,4 +67,20 @@ class VpnCoreTest {
         assertNotNull(still)
         assertArrayEquals("still".toByteArray(), server.openPacket(still!!))
     }
+
+    @Test
+    fun byteRingKeepsOrderAcrossWrap() {
+        val ring = ByteRing(8)
+        val first = byteArrayOf(1, 2, 3, 4, 5)
+        assertEquals(5, ring.write(first, 0, first.size))
+        val out = ByteArray(3)
+        assertEquals(3, ring.read(out, 0, 3))
+        assertArrayEquals(byteArrayOf(1, 2, 3), out)
+        val second = byteArrayOf(6, 7, 8, 9)
+        assertEquals(4, ring.write(second, 0, second.size))
+        val rest = ByteArray(6)
+        assertEquals(6, ring.read(rest, 0, 6))
+        assertArrayEquals(byteArrayOf(4, 5, 6, 7, 8, 9), rest)
+        assertTrue(ring.isEmpty())
+    }
 }

@@ -52,21 +52,76 @@ class LineupClient(
 
     fun dashboardAddress(): String = DashboardHost.url()
 
+    fun enrollStreamTunnel(email: String, deviceId: String, publicKey: String): JsonObject? {
+        if (!cloudKeyReady()) return null
+        val token = ensureDeviceToken(email, deviceId) ?: return null
+        val payload = JsonObject().apply {
+            addProperty("email", email)
+            addProperty("deviceId", deviceId)
+            addProperty("publicKey", publicKey)
+        }
+        return runCatching {
+            postJsonRaw("${baseUrl()}/api/stream-tunnel/enroll", payload, token, deviceId)
+        }.recoverCatching { error ->
+            val rejected = error.message.orEmpty().contains("HTTP 401")
+            if (!rejected) throw error
+            val fresh = ensureDeviceToken(email, deviceId, replaceRejected = true) ?: throw error
+            postJsonRaw("${baseUrl()}/api/stream-tunnel/enroll", payload, fresh, deviceId)
+        }.onFailure { error ->
+            com.olympus.iptv.AppLog.info(
+                "VPN",
+                "Stream tunnel enroll did not finish: ${error.message ?: error.javaClass.simpleName}"
+            )
+        }.getOrNull()
+    }
+
     private fun tokenKey(email: String, deviceId: String): String =
         "tok_${email.trim().lowercase()}_${deviceId.trim()}"
 
-    fun ensureDeviceToken(email: String, deviceId: String, replaceRejected: Boolean = false): String? {
-        val key = tokenKey(email, deviceId)
-        if (!replaceRejected) {
-            prefs.getString(key, null)?.takeIf { it.isNotBlank() }?.let { return it }
-            val failedAt = registerFailedAt[key] ?: 0L
-            if (failedAt > 0L && System.currentTimeMillis() - failedAt < REGISTER_RETRY_MS) return null
+    private fun cloudKeyReady(): Boolean {
+        if (BuildConfig.PORTAL_API_KEY.trim().isNotEmpty()) return true
+        if (missingCloudKeyLogged.compareAndSet(false, true)) {
+            com.olympus.iptv.AppLog.info("Catalog", "Cloud API key is missing from this build")
         }
+        return false
+    }
+
+    fun ensureDeviceToken(email: String, deviceId: String, replaceRejected: Boolean = false): String? {
+        if (!cloudKeyReady()) return null
+        val key = tokenKey(email, deviceId)
+        synchronized(tokenLock) {
+            if (!replaceRejected) {
+                prefs.getString(key, null)?.takeIf { it.isNotBlank() }?.let { return it }
+                val failedAt = registerFailedAt[key] ?: 0L
+                if (failedAt > 0L && System.currentTimeMillis() - failedAt < REGISTER_RETRY_MS) return null
+            } else {
+                prefs.edit().remove(key).apply()
+            }
+            val issued = registerDeviceToken(email, deviceId, reissue = replaceRejected)
+                ?: if (!replaceRejected) registerDeviceToken(email, deviceId, reissue = true) else null
+            if (!issued.isNullOrBlank()) {
+                registerFailedAt.remove(key)
+                prefs.edit().putString(key, issued).apply()
+                cloudPausedUntil = 0L
+                return issued
+            }
+            registerFailedAt[key] = System.currentTimeMillis()
+            if (replaceRejected) {
+                com.olympus.iptv.AppLog.info("Catalog", "Saved device credential was rejected and a replacement was not issued")
+                pauseCloudAuth()
+                return null
+            }
+            com.olympus.iptv.AppLog.info("Catalog", "Cloud register did not issue a device credential")
+            return null
+        }
+    }
+
+    private fun registerDeviceToken(email: String, deviceId: String, reissue: Boolean): String? {
         val payload = JsonObject().apply {
             addProperty("email", email)
             addProperty("deviceId", deviceId)
             addProperty("platform", "android")
-            if (replaceRejected) addProperty("reissue", true)
+            if (reissue) addProperty("reissue", true)
         }
         val registered = runCatching { postJsonRaw("${baseUrl()}/api/register", payload, null, deviceId) }
         registered.exceptionOrNull()?.let { error ->
@@ -75,19 +130,7 @@ class LineupClient(
                 "Device register failed: ${error.message ?: error.javaClass.simpleName}"
             )
         }
-        val resp = registered.getOrNull()
-        val issued = resp?.get("deviceToken")?.takeIf { !it.isJsonNull }?.asString
-        if (!issued.isNullOrBlank()) {
-            registerFailedAt.remove(key)
-            prefs.edit().putString(key, issued).apply()
-            return issued
-        }
-        registerFailedAt[key] = System.currentTimeMillis()
-        if (replaceRejected) {
-            com.olympus.iptv.AppLog.info("Catalog", "Saved device credential was rejected and a replacement was not issued")
-            return prefs.getString(key, null)?.takeIf { it.isNotBlank() }
-        }
-        return null
+        return registered.getOrNull()?.get("deviceToken")?.takeIf { !it.isJsonNull }?.asString
     }
 
     fun subscribeSyncEvents(
@@ -451,10 +494,13 @@ class LineupClient(
         etag: String? = null,
         allowReissue: Boolean = true
     ): CloudCatalogResponse? {
+        if (!cloudKeyReady()) return null
         val token = ensureDeviceToken(email, deviceId)
+        val catalogPath = if (BuildConfig.IS_MOBILE_BUILD) "/api/mobile/catalog" else "/api/catalog/sync"
         val url = buildString {
             append(baseUrl())
-            append("/api/catalog/sync?email=")
+            append(catalogPath)
+            append("?email=")
             append(enc(email))
             append("&deviceId=")
             append(enc(deviceId))
@@ -488,13 +534,17 @@ class LineupClient(
                         "Catalog",
                         "Cloud $kind catalog HTTP ${resp.code} credential=${if (token.isNullOrBlank()) "missing" else "saved"} $reason"
                     )
-                    if (allowReissue && resp.code == 401 && reason.contains("Invalid device token") &&
-                        reissueAttempted.compareAndSet(false, true)
+                    if (allowReissue && resp.code == 401 &&
+                        (reason.contains("Invalid device token") || reason.contains("Missing X-Device-Token"))
                     ) {
                         val fresh = ensureDeviceToken(email, deviceId, replaceRejected = true)
                         if (!fresh.isNullOrBlank() && fresh != token) {
                             return@use fetchCloudCatalog(email, deviceId, kind, sinceMs, etag, allowReissue = false)
                         }
+                    }
+                    if (resp.code == 401) pauseCloudAuth()
+                    if (BuildConfig.IS_MOBILE_BUILD && resp.code == 404 && allowReissue) {
+                        return@use fetchCloudCatalogLegacy(email, deviceId, kind, sinceMs, etag)
                     }
                     return@use null
                 }
@@ -517,31 +567,111 @@ class LineupClient(
         }
     }
 
+    private fun fetchCloudCatalogLegacy(
+        email: String,
+        deviceId: String,
+        kind: String,
+        sinceMs: Long,
+        etag: String?
+    ): CloudCatalogResponse? {
+        val token = ensureDeviceToken(email, deviceId)
+        val url = buildString {
+            append(baseUrl())
+            append("/api/catalog/sync?email=")
+            append(enc(email))
+            append("&deviceId=")
+            append(enc(deviceId))
+            append("&kind=")
+            append(kind)
+            if (sinceMs > 0L) {
+                append("&since=")
+                append(sinceMs)
+            }
+        }
+        val builder = Request.Builder()
+            .url(url)
+            .header("X-Device-Id", deviceId)
+            .header("Cache-Control", "no-cache")
+            .cacheControl(okhttp3.CacheControl.FORCE_NETWORK)
+        if (!token.isNullOrBlank()) builder.header("X-Device-Token", token)
+        if (!etag.isNullOrBlank()) builder.header("If-None-Match", etag)
+        return try {
+            catalogHttp.newCall(builder.get().build()).execute().use { resp ->
+                val returned = resp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() } ?: etag
+                if (resp.code == 304) {
+                    return@use CloudCatalogResponse(unchanged = true, stamp = sinceMs, etag = returned)
+                }
+                if (!resp.isSuccessful) return@use null
+                JsonReader(resp.body.charStream()).use { reader -> parseCloudCatalog(reader) }?.copy(etag = returned)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun fetchMobileUuids(email: String, deviceId: String): List<Channel> {
+        if (!BuildConfig.IS_MOBILE_BUILD || !cloudKeyReady()) return emptyList()
+        val token = ensureDeviceToken(email, deviceId) ?: return emptyList()
+        val url = "${baseUrl()}/api/mobile/uuids?email=${enc(email)}&deviceId=${enc(deviceId)}"
+        val builder = Request.Builder().url(url).header("X-Device-Id", deviceId)
+        builder.header("X-Device-Token", token)
+        return try {
+            catalogHttp.newCall(builder.get().build()).execute().use { resp ->
+                if (resp.code == 404) return@use emptyList()
+                if (!resp.isSuccessful) return@use emptyList()
+                val parsed = JsonReader(resp.body.charStream()).use { reader -> parseCloudCatalog(reader) }
+                parsed?.channels.orEmpty()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun fetchMobilePlayPath(email: String, deviceId: String, channelId: String): String? {
+        if (!BuildConfig.IS_MOBILE_BUILD || !cloudKeyReady() || channelId.isBlank()) return null
+        val token = ensureDeviceToken(email, deviceId) ?: return null
+        val url = "${baseUrl()}/api/mobile/play?email=${enc(email)}&deviceId=${enc(deviceId)}&channelId=${enc(channelId)}"
+        val builder = Request.Builder().url(url).header("X-Device-Id", deviceId).header("X-Device-Token", token)
+        return try {
+            catalogHttp.newCall(builder.get().build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val obj = JsonParser.parseString(resp.body.string()).asJsonObject
+                obj.get("playPath")?.takeIf { !it.isJsonNull }?.asString?.takeIf { it.isNotBlank() }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun fetchCloudGuide(
         email: String,
         deviceId: String,
         etag: String? = null,
         channelIds: List<String> = emptyList(),
         retainAll: Boolean = false,
-        allowReissue: Boolean = true
+        allowReissue: Boolean = true,
+        legacy: Boolean = false
     ): XmltvLoad {
-        val ids = channelIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(40)
+        if (!cloudKeyReady()) return XmltvLoad(failed = true)
+        if (cloudAuthPaused()) return XmltvLoad(failed = true)
+        val ids = channelIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(80)
         val cached = fullGuideIfFresh()
         if (cached != null && ids.isNotEmpty()) {
             val selected = selectGuide(cached.programs, ids, retainAll)
+            val programs = if (selected.isNotEmpty() || retainAll) selected else cached.programs
             if (BuildConfig.DEBUG) {
                 com.olympus.iptv.AppLog.info(
                     "Guide",
-                    "Guide fetch 0ms cache asked=${ids.size} delivered=${cached.delivered} kept=${selected.size}"
+                    "Guide fetch 0ms cache asked=${ids.size} delivered=${cached.delivered} kept=${programs.size}"
                 )
             }
-            return XmltvLoad(programs = selected, etag = cached.etag, delivered = cached.delivered)
+            return XmltvLoad(programs = programs, etag = cached.etag, delivered = cached.delivered)
         }
         val token = ensureDeviceToken(email, deviceId)
         if (token.isNullOrBlank()) return XmltvLoad(failed = true)
         val url = buildString {
             append(baseUrl())
-            append("/api/catalog/epg?email=")
+            append(if (!legacy && BuildConfig.IS_MOBILE_BUILD && ids.isNotEmpty()) "/api/mobile/epg?email=" else "/api/catalog/epg?email=")
             append(enc(email))
             append("&deviceId=")
             append(enc(deviceId))
@@ -557,7 +687,7 @@ class LineupClient(
         if (ids.isEmpty() && !etag.isNullOrBlank()) builder.header("If-None-Match", etag)
         val startedNs = System.nanoTime()
         fun guideMs() = (System.nanoTime() - startedNs) / 1_000_000L
-        return runCatching {
+        val load = runCatching {
             catalogHttp.newCall(builder.get().build()).execute().use { resp ->
                 val returned = resp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() } ?: etag
                 if (resp.code == 304) {
@@ -566,13 +696,18 @@ class LineupClient(
                     }
                     return@use XmltvLoad(unchanged = true, etag = returned)
                 }
-                if (resp.code == 401 && allowReissue && reissueAttempted.compareAndSet(false, true)) {
+                if (resp.code == 401 && allowReissue) {
                     val fresh = ensureDeviceToken(email, deviceId, replaceRejected = true)
                     if (!fresh.isNullOrBlank() && fresh != token) {
-                        return@use fetchCloudGuide(email, deviceId, etag, channelIds, retainAll, allowReissue = false)
+                        return@use fetchCloudGuide(email, deviceId, etag, channelIds, retainAll, allowReissue = false, legacy = legacy)
                     }
+                    pauseCloudAuth()
+                }
+                if (!legacy && BuildConfig.IS_MOBILE_BUILD && resp.code == 404 && ids.isNotEmpty()) {
+                    return@use fetchCloudGuide(email, deviceId, etag, channelIds, retainAll, allowReissue, legacy = true)
                 }
                 if (!resp.isSuccessful) throw java.io.IOException("Guide HTTP ${resp.code}")
+                cloudPausedUntil = 0L
                 val seenIds = HashSet<String>()
                 val grouped = LinkedHashMap<String, MutableList<EpgProgram>>()
                 JsonReader(resp.body.charStream()).use { reader ->
@@ -635,9 +770,59 @@ class LineupClient(
             )
             XmltvLoad(failed = true)
         }
+        return load
+    }
+
+    fun fetchCloudGuidePages(
+        email: String,
+        deviceId: String,
+        guideIds: List<String>,
+        pauseWhile: () -> Boolean = { false }
+    ): XmltvLoad {
+        val ids = guideIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (ids.isEmpty()) return XmltvLoad(failed = true)
+        val merged = LinkedHashMap<String, MutableList<EpgProgram>>()
+        var delivered = 0
+        var answered = 0
+        val chunks = ids.chunked(80)
+        try {
+            for (chunk in chunks) {
+                while (pauseWhile()) {
+                    Thread.sleep(400L)
+                }
+                var load = fetchCloudGuide(email, deviceId, null, chunk, retainAll = true)
+                if (load.failed) {
+                    Thread.sleep(1200L)
+                    load = fetchCloudGuide(email, deviceId, null, chunk, retainAll = true)
+                }
+                if (load.failed) continue
+                answered += 1
+                delivered += load.delivered
+                for ((id, list) in load.programs) {
+                    if (id.isBlank() || list.isEmpty()) continue
+                    val bucket = merged.getOrPut(id) { ArrayList() }
+                    for (program in list) {
+                        if (bucket.size >= 96) break
+                        bucket.add(program)
+                    }
+                }
+            }
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return XmltvLoad(failed = true)
+        }
+        if (answered == 0) return XmltvLoad(failed = true)
+        if (BuildConfig.DEBUG) {
+            com.olympus.iptv.AppLog.info(
+                "Guide",
+                "Cloud guide pages asked=${ids.size} answered=$answered delivered=$delivered"
+            )
+        }
+        return XmltvLoad(programs = merged, delivered = delivered)
     }
 
     fun refreshCloudCatalog(email: String, deviceId: String): String? {
+        if (!cloudKeyReady()) return "Cloud API key is missing from this build"
         val token = ensureDeviceToken(email, deviceId)
         val body = JsonObject().apply {
             addProperty("email", email)
@@ -757,12 +942,14 @@ class LineupClient(
         var tvArchive: Boolean? = null
         var tvArchiveDuration: Int? = null
         var number: Int? = null
+        var dispatcharrUuid: String? = null
         reader.beginObject()
         while (reader.hasNext()) {
             when (reader.nextName()) {
                 "id" -> id = reader.nextStringOrEmpty()
                 "name" -> name = reader.nextStringOrEmpty()
                 "streamUrl" -> streamUrl = reader.nextStringOrEmpty()
+                "uuid", "dispatcharrUuid" -> dispatcharrUuid = reader.nextStringOrNull() ?: dispatcharrUuid
                 "logoUrl" -> logoUrl = reader.nextStringOrNull()
                 "groupTitle" -> groupTitle = reader.nextStringOrNull()
                 "categoryId" -> categoryId = reader.nextStringOrNull()
@@ -822,7 +1009,8 @@ class LineupClient(
             season = season,
             tvArchive = tvArchive,
             tvArchiveDuration = tvArchiveDuration,
-            number = number
+            number = number,
+            dispatcharrUuid = dispatcharrUuid
         )
     }
 
@@ -950,6 +1138,34 @@ class LineupClient(
         val keepLast: Int = 5,
         val enabled: Boolean = true
     )
+
+    fun walkDispatcharrStream(email: String, deviceId: String, channelId: String): Boolean {
+        if (!email.contains("@") || deviceId.isBlank() || channelId.isBlank() || !cloudKeyReady()) return false
+        val token = ensureDeviceToken(email, deviceId) ?: return false
+        val payload = JsonObject().apply {
+            addProperty("email", email)
+            addProperty("deviceId", deviceId)
+            addProperty("channelId", channelId)
+        }
+        val mobilePath = "${baseUrl()}/api/mobile/next-stream"
+        val sharedPath = "${baseUrl()}/api/dispatcharr/next-stream"
+        val path = if (BuildConfig.IS_MOBILE_BUILD) mobilePath else sharedPath
+        return runCatching {
+            postJsonRaw(path, payload, token, deviceId)
+            true
+        }.recoverCatching { error ->
+            val message = error.message.orEmpty()
+            if (BuildConfig.IS_MOBILE_BUILD && message.contains("HTTP 404")) {
+                postJsonRaw(sharedPath, payload, token, deviceId)
+                return@recoverCatching true
+            }
+            val rejected = message.contains("HTTP 401")
+            if (!rejected) throw error
+            val fresh = ensureDeviceToken(email, deviceId, replaceRejected = true) ?: throw error
+            postJsonRaw(path, payload, fresh, deviceId)
+            true
+        }.getOrDefault(false)
+    }
 
     fun fetchAlternateFeeds(email: String, deviceId: String, channelId: String): List<Channel> {
         if (!email.contains("@") || deviceId.isBlank() || channelId.isBlank()) return emptyList()
@@ -1125,7 +1341,16 @@ class LineupClient(
         private var fullGuideEtag: String? = null
         private var fullGuideDelivered = 0
         private var fullGuideAt = 0L
-        private val reissueAttempted = java.util.concurrent.atomic.AtomicBoolean(false)
+        private val missingCloudKeyLogged = java.util.concurrent.atomic.AtomicBoolean(false)
+        private val tokenLock = Any()
+        @Volatile private var cloudPausedUntil = 0L
+        private const val CLOUD_AUTH_PAUSE_MS = 30_000L
+
+        fun cloudAuthPaused(): Boolean = System.currentTimeMillis() < cloudPausedUntil
+
+        private fun pauseCloudAuth() {
+            cloudPausedUntil = System.currentTimeMillis() + CLOUD_AUTH_PAUSE_MS
+        }
 
         private val sharedGson get() = com.olympus.iptv.data.AppJson.gson
 

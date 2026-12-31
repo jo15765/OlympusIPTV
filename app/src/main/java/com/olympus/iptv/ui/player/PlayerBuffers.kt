@@ -19,22 +19,39 @@ import androidx.media3.extractor.ts.TsExtractor
 object PlayerBuffers {
     const val MIN_MS = 8_000
     const val MAX_MS = 30_000
-    const val PLAYBACK_MS = 400
+    const val PLAYBACK_MS = 1_200
     const val REBUFFER_MS = 2_000
     const val LIVE_TARGET_OFFSET_MS = 1_000L
     const val LIVE_MIN_OFFSET_MS = 700L
     const val LIVE_MAX_OFFSET_MS = 8_000L
     /** Media time held before a raw live file starts. */
-    const val RAW_CUSHION_MS = 450L
+    const val RAW_CUSHION_MS = 1_200L
     /** Shorter hold for a smaller app heap, so the first picture is not waiting on the full cushion. */
-    const val RAW_CUSHION_LIGHT_MS = 300L
+    const val RAW_CUSHION_LIGHT_MS = 800L
     /** Media time required again after a stall, so playback does not resume into the next gap. */
     const val RAW_REFILL_MS = 1_500L
     const val RAW_REFILL_LIGHT_MS = 900L
+    /** Phone live playback holds enough media to cover a short network gap. */
+    const val RAW_CUSHION_TUNNEL_MS = 8_000L
+    const val RAW_REFILL_TUNNEL_MS = 10_000L
+    /** After the first picture, phone live playback keeps filling to this reserve. */
+    const val RAW_RESERVE_TUNNEL_MS = 20_000L
+    /** Mobile Dispatcharr clients join this many seconds behind live so the reserve can fill. */
+    const val MOBILE_BEHIND_SECONDS = 12
 
-    fun live(lowRam: Boolean = false, highEndTv: Boolean = false, timeshiftMinutes: Int = 0): DefaultLoadControl {
-        val min = if (lowRam) 5_000 else MIN_MS
+    fun live(
+        lowRam: Boolean = false,
+        highEndTv: Boolean = false,
+        timeshiftMinutes: Int = 0,
+        phoneLive: Boolean = false
+    ): DefaultLoadControl {
+        val min = when {
+            phoneLive -> RAW_RESERVE_TUNNEL_MS.toInt()
+            lowRam -> 5_000
+            else -> MIN_MS
+        }
         val max = when {
+            phoneLive -> 120_000
             lowRam -> 12_000
             highEndTv -> 36_000
             else -> MAX_MS
@@ -50,7 +67,7 @@ object PlayerBuffers {
         val builder = DefaultLoadControl.Builder()
             .setBufferDurationsMs(min, max, start, rebuffer)
             .setBackBuffer(back, false)
-        if (lowRam) {
+        if (lowRam && !phoneLive) {
             builder
                 .setTargetBufferBytes(14 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
@@ -69,6 +86,12 @@ object PlayerBuffers {
             .setTargetBufferBytes((if (lowRam) 10 else 20) * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
         return builder.build()
+    }
+
+    fun isRawLiveUrl(url: String?): Boolean {
+        val path = url.orEmpty().substringBefore('?').substringBefore('#')
+        if (path.endsWith(".ts", ignoreCase = true)) return true
+        return com.olympus.iptv.playlist.DispatcharrClient.isProxyUrl(path)
     }
 
     fun extractors(): DefaultExtractorsFactory =
@@ -109,6 +132,7 @@ class ChannelLoadControl(
 ) : LoadControl {
     @Volatile var rawLive: Boolean = false
     @Volatile var lightStart: Boolean = false
+    @Volatile var tunnelLive: Boolean = false
 
     // Media3 calls the PlayerId overloads. Those Java defaults are not forwarded by
     // Kotlin `by` delegation, and the no-arg defaults throw "not implemented".
@@ -131,8 +155,13 @@ class ChannelLoadControl(
     override fun retainBackBufferFromKeyframe(playerId: PlayerId): Boolean =
         base.retainBackBufferFromKeyframe(playerId)
 
-    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
-        base.shouldContinueLoading(parameters)
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
+        rawLive = rawTs(parameters)
+        if (tunnelLive && rawLive) {
+            return true
+        }
+        return base.shouldContinueLoading(parameters)
+    }
 
     override fun shouldContinuePreloading(
         playerId: PlayerId,
@@ -145,6 +174,8 @@ class ChannelLoadControl(
         rawLive = rawTs(parameters)
         if (!rawLive) return base.shouldStartPlayback(parameters)
         val holdMs = when {
+            tunnelLive && parameters.rebuffering -> PlayerBuffers.RAW_REFILL_TUNNEL_MS
+            tunnelLive -> PlayerBuffers.RAW_CUSHION_TUNNEL_MS
             parameters.rebuffering && lightStart -> PlayerBuffers.RAW_REFILL_LIGHT_MS
             parameters.rebuffering -> PlayerBuffers.RAW_REFILL_MS
             lightStart -> PlayerBuffers.RAW_CUSHION_LIGHT_MS
@@ -163,11 +194,8 @@ class ChannelLoadControl(
         val window = timeline.getWindow(period.windowIndex, androidx.media3.common.Timeline.Window())
         val live = window.isLive || window.durationUs == C.TIME_UNSET
         if (!live) return false
-        val path = window.mediaItem.localConfiguration?.uri?.toString()
-            .orEmpty()
-            .substringBefore('?')
-            .substringBefore('#')
-        return path.endsWith(".ts", ignoreCase = true)
+        val uri = window.mediaItem.localConfiguration?.uri?.toString().orEmpty()
+        return PlayerBuffers.isRawLiveUrl(uri)
     }
 }
 

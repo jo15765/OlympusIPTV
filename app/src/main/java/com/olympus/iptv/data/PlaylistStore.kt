@@ -68,6 +68,7 @@ class PlaylistStore(private val context: Context) {
     private val queueKey = stringPreferencesKey("queue_json")
     private val playlistOrderKey = stringPreferencesKey("playlist_order_json")
     private val playerEngineKey = stringPreferencesKey("player_engine")
+    private val playerEngineDefaultKey = stringPreferencesKey("player_engine_default")
     private val playbackProfileKey = stringPreferencesKey("playback_profile")
     private val videoDecoderKey = stringPreferencesKey("video_decoder")
     private val tmdbItemsLimitKey = intPreferencesKey("tmdb_items_limit")
@@ -738,6 +739,7 @@ class PlaylistStore(private val context: Context) {
             prefs.remove(queueKey)
             prefs.remove(playlistOrderKey)
             prefs.remove(playerEngineKey)
+            prefs.remove(playerEngineDefaultKey)
             prefs.remove(playbackProfileKey)
             prefs.remove(videoDecoderKey)
             prefs.remove(tmdbItemsLimitKey)
@@ -819,6 +821,7 @@ class PlaylistStore(private val context: Context) {
             editPrefs { edit ->
                 edit[playerEngineKey] = PlayerEngine.STREAMLINK
                 edit[playbackProfileKey] = PlaybackProfile.ONN_STREAMLINK
+                edit[playerEngineDefaultKey] = BUILTIN_DEFAULT
             }
             PlayerEngine.STREAMLINK
         } else if (mobile != null && prefs[playbackProfileKey] != mobile) {
@@ -826,8 +829,20 @@ class PlaylistStore(private val context: Context) {
             editPrefs { edit ->
                 edit[playerEngineKey] = engine
                 edit[playbackProfileKey] = mobile
+                edit[playerEngineDefaultKey] = BUILTIN_DEFAULT
             }
             engine
+        } else if (prefs[playerEngineDefaultKey] != BUILTIN_DEFAULT) {
+            val chosen = if (saved.isNullOrBlank() || PlayerEngine.normalize(saved) == PlayerEngine.VLC) {
+                PlaybackProfile.defaultEngine(profile)
+            } else {
+                PlayerEngine.normalize(saved)
+            }
+            editPrefs { edit ->
+                edit[playerEngineKey] = chosen
+                edit[playerEngineDefaultKey] = BUILTIN_DEFAULT
+            }
+            chosen
         } else if (!saved.isNullOrBlank()) {
             PlayerEngine.normalize(saved)
         } else {
@@ -841,6 +856,7 @@ class PlaylistStore(private val context: Context) {
         val chosen = PlayerEngine.normalize(type)
         editPrefs { prefs ->
             prefs[playerEngineKey] = chosen
+            prefs[playerEngineDefaultKey] = BUILTIN_DEFAULT
             if (PlaybackProfile.current() == PlaybackProfile.ONN) {
                 prefs[playbackProfileKey] = PlaybackProfile.ONN_STREAMLINK
             } else if (com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD) {
@@ -939,7 +955,8 @@ class PlaylistStore(private val context: Context) {
         }
     }
 
-    suspend fun pipSwipeHome(): Boolean = currentPrefs()[pipSwipeHomeKey] ?: true
+    suspend fun pipSwipeHome(): Boolean =
+        currentPrefs()[pipSwipeHomeKey] ?: !com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD
 
     suspend fun savePipSwipeHome(enabled: Boolean) {
         editPrefs { prefs -> prefs[pipSwipeHomeKey] = enabled }
@@ -1073,6 +1090,7 @@ class PlaylistStore(private val context: Context) {
         const val DEFAULT_TMDB_ITEMS = 10
         const val MAX_TMDB_ITEMS = 40
         val TMDB_ITEM_OPTIONS = intArrayOf(5, 10, 20, 40)
+        private const val BUILTIN_DEFAULT = "builtin-default"
 
         fun newId(): String = UUID.randomUUID().toString()
 

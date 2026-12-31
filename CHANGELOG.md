@@ -4,6 +4,71 @@ All notable changes across **ClearCast Tuner (Olympus-IPTV)** and its optional *
 
 ---
 
+## 0.3.77
+
+- Phone live playback keeps reading the stream for the whole watch, so the player does not pause the download after the reserve is full.
+
+## 0.3.76
+
+- Phone catalog, UUID, and playlist refresh wait until fullscreen playback ends.
+- Phone live playback keeps filling to a 20 second reserve, and after a stall it waits until 10 seconds are back.
+- The phone asks Dispatcharr to start a mobile live stream 12 seconds behind live so that reserve can fill.
+- The phone tunnel no longer reopens when the stream host is already routed.
+- Phone live playback keeps reading the stream instead of stopping at a 30 second buffer, so Dispatcharr does not expire unread chunks and jump the picture.
+
+## 0.3.75
+
+- Phone live playback treats a Dispatcharr proxy stream as raw MPEG-TS, holds 8 seconds before the first picture, then keeps filling to a 10 second reserve.
+- Guide and catalog work stay paused until that reserve is full.
+- While a live channel is buffering, the player shows a spinner and “Buffering video will start shortly”.
+
+## 0.3.74
+
+- The phone uses new `/api/mobile` catalog, UUID, play, guide, and next-stream endpoints. The set-top box endpoints are unchanged. Until those mobile routes are on the live API, the phone falls back to the existing catalog and guide routes.
+- Phone live playback holds 8 seconds before the first picture, then keeps a 10 second reserve.
+
+## 0.3.73
+
+- Android Gradle Plugin is 9.6.0-rc01. Stable 9.6.0 is not on Google Maven yet.
+- Phone live playback starts after 3.5 seconds, then keeps filling to a 10 second reserve.
+- After a stall, phone live playback waits for 5.5 seconds before it resumes.
+- A new stream IP no longer reopens the phone tunnel while a channel is playing.
+- Opening a channel warms that stream host first. If the saved Dispatcharr UUID map is empty, the phone pulls the live cloud catalog again so those UUIDs can land.
+
+## 0.3.72
+
+- Live playback reads each Dispatcharr channel UUID from the cloud catalog, the same route the set-top box already uses for playlists and favorites.
+- The phone and the set-top box no longer try to open the Dispatcharr admin API with the Xtream password.
+- A failed live start asks the cloud to walk the next Dispatcharr stream.
+
+## 0.3.71
+
+- Phone WireGuard now carries only stream hosts. Catalog, guide, and the cloud API stay on the normal connection.
+- Phone live playback holds 3.5 seconds before start and 3 seconds after a stall.
+- Phone WireGuard MTU is 1420.
+- Dispatcharr login is retried so live playback can stay on `/proxy/ts/stream/`.
+- Guide work pauses as soon as a channel is tapped.
+
+## 0.3.70
+
+- Phone streams use Android VpnService WireGuard and the kernel TCP stack. ExoPlayer opens the stream with the ordinary HTTP client.
+- After login the phone asks once for this app VPN. Other apps stay on the normal network.
+- Phone live playback stays on the MPEG-TS stream. A Dispatcharr HLS playlist started, then rebuffered, so the raw stream remains the live path.
+
+## 0.3.69
+
+- Phone live playback pauses full guide pages and shelf fetches until the picture is up.
+- Phone tunnel playback skips neighbor stream warming so those extra opens do not take a live slot.
+- Userspace tunnel TCP tracks the peer send window, keeps unacked segments, and retransmits on timeout or triple duplicate ACK.
+- Built-in phone playback opens HTTP live streams on the tunnel directly, and falls back to the local proxy for HTTPS.
+
+## 0.3.68
+
+- Phone stream tunnel: byte ring receive buffer, out-of-order hold, delayed ACKs, DNS cache, larger UDP buffers, faster handshake retry, and a warmer keepalive.
+- Phone playback starts the tunnel wait and Dispatcharr ready check together, keeps an already-ready tunnel up, and uses the shorter live start hold once the local proxy is ready.
+- Cloud guide refresh asks for saved live channel IDs and does not pull the full guide when those IDs return empty.
+- Cloud API pages VOD and series catalog reads, stores compressed catalog snapshots, adds a kind/id index, and compresses catalog delta replies.
+
 ## Unreleased (Post-0.2.142 — 3-Tier Cloud API, Event-Window Hardening & LAN Dashboard Polish)
 
 - **Monorepo Docker Backend (`cloud-api/`)**:

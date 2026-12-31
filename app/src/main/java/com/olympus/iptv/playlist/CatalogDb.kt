@@ -11,31 +11,24 @@ import com.olympus.iptv.data.ContentKind
 import com.olympus.iptv.data.NameImages
 import com.olympus.iptv.data.NameStrip
 import java.io.File
-import java.util.concurrent.Callable
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "olympus-iptv.db", null, 19) {
+class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "olympus-iptv.db", null, 20) {
     private val appContext = context.applicationContext
     private val filesDir = appContext.filesDir
     private val lowRamDevice = com.olympus.iptv.ui.DeviceForm.isLowRam(appContext)
     private val lightDevice = com.olympus.iptv.ui.DeviceForm.lightDevice(appContext)
     private val liveCountLock = Any()
     @Volatile private var liveCountCache: LiveCountCache? = null
+    private val vodCountLock = Any()
+    @Volatile private var vodCountCache: VodCountCache? = null
     private val writer = ReentrantLock()
     private val guideReadLock = Any()
     @Volatile private var guideRead: SQLiteDatabase? = null
-    private val epgGuide = Executors.newSingleThreadExecutor { task ->
-        Thread({
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
-            task.run()
-        }, "epg-guide").apply {
-            isDaemon = true
-            priority = Thread.MAX_PRIORITY
-        }
-    }
+    private val guidePool = ArrayDeque<SQLiteDatabase>()
+    private val guidePoolLock = Any()
     private val dashLock = Any()
     @Volatile private var dashHold: DashHold? = null
     @Volatile private var liveCountryHold: LiveCountryHold? = null
@@ -519,6 +512,11 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 runCatching { guideRead?.close() }
                 guideRead = null
             }
+            synchronized(guidePoolLock) {
+                while (guidePool.isNotEmpty()) {
+                    runCatching { guidePool.removeFirst().close() }
+                }
+            }
             runCatching { close() }
             appContext.deleteDatabase("olympus-iptv.db")
             dashHold = null
@@ -531,6 +529,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             vodCategoryHold = null
             seriesCategoryHold = null
             liveCountCache = null
+            vodCountCache = null
             searchIndexChecked = false
             searchIndexGaveUp = false
             runCatching { dashFile().delete() }.let { }
@@ -645,8 +644,24 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         hiddenChannels: Set<String> = emptySet(),
         hiddenCountries: Set<String> = emptySet(),
         includeInternational: Boolean? = true,
-        keepEnded: Boolean = false
+        keepEnded: Boolean = false,
+        titleQuery: String = "",
+        sort: String = "az",
+        alsoCategory: String = ""
     ): VisiblePage = read {
+        if (bucket != LIVE && (titleQuery.isNotBlank() || sort != "az")) {
+            return@read readSortedGroupPage(
+                playlistId,
+                bucket,
+                categoryId,
+                limit,
+                after,
+                hiddenChannels,
+                titleQuery,
+                sort,
+                alsoCategory
+            )
+        }
         if (bucket == LIVE && categoryId == TwentyFourSeven.GROUP_ID) {
             return@read read247Page(
                 readableDatabase,
@@ -707,7 +722,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         while (visible.size < limit && rounds < 20) {
             rounds += 1
             val need = (limit - visible.size).coerceAtLeast(1)
-            val raw = pageAfter(db, playlistId, bucket, pageCategory, need, cursor, hide)
+            val raw = pageAfter(db, playlistId, bucket, pageCategory, need, cursor, hide, alsoCategory)
             if (raw.isEmpty()) {
                 exhausted = true
                 break
@@ -724,6 +739,100 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             }
         }
         VisiblePage(visible, cursor, exhausted)
+    }
+
+    private fun readSortedGroupPage(
+        playlistId: String,
+        bucket: String,
+        categoryId: String,
+        limit: Int,
+        after: PageCursor?,
+        hiddenChannels: Set<String>,
+        titleQuery: String,
+        sort: String,
+        alsoCategory: String = ""
+    ): VisiblePage {
+        val db = readableDatabase
+        val args = ArrayList<String>()
+        args.add(playlistId)
+        args.add(bucket)
+        val alias = alsoCategory.trim()
+        val categorySql = if (categoryId == LIBRARY_ID) {
+            ""
+        } else if (alias.isNotEmpty() && !alias.equals(categoryId, ignoreCase = true)) {
+            args.add(categoryId)
+            args.add(categoryId)
+            args.add(alias)
+            args.add(alias)
+            " AND (category_id=? OR group_title=? OR category_id=? OR group_title=?)"
+        } else {
+            args.add(categoryId)
+            args.add(categoryId)
+            " AND (category_id=? OR group_title=?)"
+        }
+        val querySql = if (titleQuery.isBlank()) {
+            ""
+        } else {
+            args.add("%${titleQuery.trim()}%")
+            " AND name LIKE ? COLLATE NOCASE"
+        }
+        val hidden = hiddenChannels.filter { it.isNotBlank() }.take(400)
+        val hiddenSql = if (hidden.isEmpty()) {
+            ""
+        } else {
+            args.addAll(hidden)
+            " AND id NOT IN (${hidden.joinToString(",") { "?" }})"
+        }
+        val yearNow = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val orderSql = when (sort) {
+            "za" -> "name COLLATE NOCASE DESC, id DESC"
+            "newest" -> "CAST(id AS INTEGER) DESC, id DESC"
+            "year" -> """
+                CASE
+                  WHEN name LIKE '%$yearNow%' THEN 0
+                  WHEN name LIKE '%${yearNow - 1}%' THEN 1
+                  ELSE 2
+                END,
+                name COLLATE NOCASE, id
+            """.trimIndent()
+            else -> "name COLLATE NOCASE, id"
+        }
+        val cursorSql = if (after == null) {
+            ""
+        } else {
+            when (sort) {
+                "newest" -> {
+                    args.add(after.id)
+                    args.add(after.id)
+                    args.add(after.id)
+                    " AND (CAST(id AS INTEGER) < CAST(? AS INTEGER) OR (CAST(id AS INTEGER) = CAST(? AS INTEGER) AND id < ?))"
+                }
+                "za" -> {
+                    args.add(after.name)
+                    args.add(after.name)
+                    args.add(after.id)
+                    " AND (name < ? COLLATE NOCASE OR (name = ? COLLATE NOCASE AND id < ?))"
+                }
+                else -> {
+                    args.add(after.name)
+                    args.add(after.name)
+                    args.add(after.id)
+                    " AND (name > ? COLLATE NOCASE OR (name = ? COLLATE NOCASE AND id > ?))"
+                }
+            }
+        }
+        val rows = db.query(
+            "channels",
+            LIST_COLUMNS,
+            "playlist_id=? AND bucket=?$categorySql$querySql$hiddenSql $cursorSql",
+            args.toTypedArray(),
+            null,
+            null,
+            orderSql,
+            limit.toString()
+        ).use { collectList(it) }
+        val cursor = rows.lastOrNull()?.let { PageCursor(it.number, it.name, it.id) } ?: after
+        return VisiblePage(rows, cursor, rows.size < limit)
     }
 
     fun countryChoices(playlistId: String, groups: List<DashboardGroup> = dashboardGroups(playlistId)): List<CountryOption> {
@@ -970,6 +1079,49 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         return out
     }
 
+    fun saveDispatcharrUuids(playlistId: String, channels: List<com.olympus.iptv.data.Channel>) {
+        val rows = channels.mapNotNull { channel ->
+            val uuid = channel.dispatcharrUuid?.trim().orEmpty()
+            if (channel.id.isBlank() || uuid.isBlank()) null else channel.id to uuid
+        }
+        if (rows.isEmpty()) return
+        writer.withLock {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                val stmt = db.compileStatement(
+                    "INSERT OR REPLACE INTO dispatcharr_uuids (playlist_id, channel_id, uuid) VALUES (?,?,?)"
+                )
+                for ((id, uuid) in rows) {
+                    stmt.clearBindings()
+                    stmt.bindString(1, playlistId)
+                    stmt.bindString(2, id)
+                    stmt.bindString(3, uuid)
+                    stmt.executeInsert()
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+    }
+
+    fun loadDispatcharrUuids(playlistId: String): Map<String, String> =
+        read {
+            val out = LinkedHashMap<String, String>()
+            readableDatabase.rawQuery(
+                "SELECT channel_id, uuid FROM dispatcharr_uuids WHERE playlist_id=?",
+                arrayOf(playlistId)
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0).orEmpty()
+                    val uuid = cursor.getString(1).orEmpty()
+                    if (id.isNotBlank() && uuid.isNotBlank()) out[id] = uuid
+                }
+            }
+            out
+        }
+
     fun readChannel(playlistId: String, bucket: String, channelId: String): com.olympus.iptv.data.Channel? =
         read {
             readableDatabase.query(
@@ -977,6 +1129,21 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 CHANNEL_COLUMNS,
                 "playlist_id=? AND bucket=? AND id=?",
                 arrayOf(playlistId, bucket, channelId),
+                null,
+                null,
+                null,
+                "1"
+            ).use { cursor -> if (cursor.moveToFirst()) channelRow(cursor) else null }
+        }
+
+    fun readChannelAny(playlistId: String, channelId: String): com.olympus.iptv.data.Channel? =
+        read {
+            if (playlistId.isBlank() || channelId.isBlank()) return@read null
+            readableDatabase.query(
+                "channels",
+                CHANNEL_COLUMNS,
+                "playlist_id=? AND id=?",
+                arrayOf(playlistId, channelId),
                 null,
                 null,
                 null,
@@ -1217,6 +1384,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 }
             }
             if (found.size >= limit) return found
+            val ftsHits = found.size
             fun take(where: String, args: Array<String>) {
                 if (found.size >= limit) return
                 db.query(
@@ -1234,7 +1402,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             val prefix = prefixPattern(trimmed)
             take("$base AND name LIKE ? ESCAPE '\\'", arrayOf(playlistId, bucket, prefix))
             take("$base AND group_title LIKE ? ESCAPE '\\'", arrayOf(playlistId, bucket, prefix))
-            if (found.size < limit) {
+            if (ftsHits == 0 && found.size < limit) {
                 val contains = likePattern(trimmed)
                 take(
                     "$base AND (name LIKE ? ESCAPE '\\' OR group_title LIKE ? ESCAPE '\\')",
@@ -2102,50 +2270,128 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     fun recentLibraryTitles(playlistId: String, perBucket: Int = 40): List<FreshTitle> = read {
         if (playlistId.isBlank()) return@read emptyList()
         val rows = ArrayList<FreshTitle>(perBucket * 2)
+        val yearNow = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val yearPrev = yearNow - 1
+        for (bucket in arrayOf(VOD, SERIES)) {
+            val kept = LinkedHashMap<String, FreshTitle>()
+            fun take(title: FreshTitle) {
+                if (kept.size >= perBucket || title.id in kept) return
+                kept[title.id] = title
+            }
+            val releaseIds = newReleaseCategoryIds(playlistId, bucket, yearNow, yearPrev)
+            if (releaseIds.isNotEmpty()) {
+                for (title in titlesInCategories(playlistId, bucket, releaseIds, perBucket * 2)) take(title)
+            }
+            if (kept.size < perBucket) {
+                for (title in titlesNamedYear(playlistId, bucket, yearNow, perBucket * 2)) take(title)
+            }
+            if (kept.size < perBucket) {
+                for (title in titlesNamedYear(playlistId, bucket, yearPrev, perBucket * 2)) take(title)
+            }
+            rows.addAll(kept.values)
+        }
+        rows
+    }
+
+    private fun newReleaseCategoryIds(
+        playlistId: String,
+        bucket: String,
+        yearNow: Int,
+        yearPrev: Int
+    ): List<String> {
+        val ids = ArrayList<String>()
+        readableDatabase.rawQuery(
+            "SELECT id, name FROM categories WHERE playlist_id=? AND bucket=?",
+            arrayOf(playlistId, bucket)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0) ?: continue
+                val name = NameImages.strip(cursor.getString(1).orEmpty()).lowercase()
+                if (name.isBlank() || AdultGroup.isAdultGroup(name) || numericGroup(name)) continue
+                val release = name.contains(yearNow.toString()) ||
+                    name.contains(yearPrev.toString()) ||
+                    "new release" in name ||
+                    "just added" in name ||
+                    "recently added" in name ||
+                    "newly added" in name ||
+                    name.startsWith("new ")
+                if (release) ids.add(id)
+            }
+        }
+        return ids
+    }
+
+    private fun titlesInCategories(
+        playlistId: String,
+        bucket: String,
+        categoryIds: List<String>,
+        limit: Int
+    ): List<FreshTitle> {
+        if (categoryIds.isEmpty() || limit <= 0) return emptyList()
+        val placeholders = categoryIds.joinToString(",") { "?" }
+        val sql = """
+            SELECT id, name, logo_url, IFNULL(group_title, '')
+            FROM channels
+            WHERE playlist_id=? AND bucket=? AND category_id IN ($placeholders)
+              AND name NOT LIKE '18+%'
+              AND name NOT LIKE '18 +%'
+            ORDER BY CAST(id AS INTEGER) DESC
+            LIMIT ?
+        """.trimIndent()
+        val args = ArrayList<String>(categoryIds.size + 3)
+        args.add(playlistId)
+        args.add(bucket)
+        args.addAll(categoryIds)
+        args.add(limit.toString())
+        return readFreshRows(sql, args.toTypedArray(), bucket)
+    }
+
+    private fun titlesNamedYear(
+        playlistId: String,
+        bucket: String,
+        year: Int,
+        limit: Int
+    ): List<FreshTitle> {
         val sql = """
             SELECT id, name, logo_url, IFNULL(group_title, '')
             FROM channels
             WHERE playlist_id=? AND bucket=?
+              AND name LIKE ?
               AND name NOT LIKE '18+%'
               AND name NOT LIKE '18 +%'
-              AND UPPER(name) NOT LIKE '%XXX%'
-              AND UPPER(IFNULL(group_title, '')) NOT LIKE '%18+%'
-              AND UPPER(IFNULL(group_title, '')) NOT LIKE '%XXX%'
-              AND UPPER(IFNULL(group_title, '')) NOT LIKE '%NUTFLIX%'
-            ORDER BY
-              CASE
-                WHEN name LIKE '%2026%' THEN 0
-                WHEN name LIKE '%2025%' THEN 1
-                ELSE 2
-              END,
-              CAST(id AS INTEGER) DESC
+            ORDER BY CAST(id AS INTEGER) DESC
             LIMIT ?
         """.trimIndent()
-        val scan = (perBucket * 4).coerceAtLeast(perBucket)
-        for (bucket in arrayOf(VOD, SERIES)) {
-            var kept = 0
-            readableDatabase.rawQuery(sql, arrayOf(playlistId, bucket, scan.toString())).use { cursor ->
-                while (cursor.moveToNext() && kept < perBucket) {
-                    val id = cursor.getString(0) ?: continue
-                    val name = NameImages.strip(cursor.getString(1) ?: continue)
-                    if (name.isBlank() || AdultGroup.isAdultGroup(name)) continue
-                    val group = NameImages.strip(cursor.getString(3).orEmpty())
-                    if (AdultGroup.isAdultGroup(group) || numericGroup(group)) continue
-                    rows.add(
-                        FreshTitle(
-                            id = id,
-                            bucket = bucket,
-                            name = name,
-                            logoUrl = cursor.getString(2),
-                            service = "",
-                            detail = group.ifBlank { if (bucket == SERIES) "Shows" else "Movies" }
-                        )
+        return readFreshRows(sql, arrayOf(playlistId, bucket, "%$year%", limit.toString()), bucket)
+    }
+
+    private fun readFreshRows(sql: String, args: Array<String>, bucket: String): List<FreshTitle> {
+        val rows = ArrayList<FreshTitle>()
+        readableDatabase.rawQuery(sql, args).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0) ?: continue
+                val name = NameImages.strip(cursor.getString(1) ?: continue)
+                if (name.isBlank() || AdultGroup.isAdultGroup(name)) continue
+                val group = NameImages.strip(cursor.getString(3).orEmpty())
+                if (AdultGroup.isAdultGroup(group) || numericGroup(group)) continue
+                val upper = name.uppercase()
+                if ("XXX" in upper) continue
+                val groupUpper = group.uppercase()
+                if ("18+" in groupUpper || "XXX" in groupUpper || "NUTFLIX" in groupUpper) continue
+                if ("replay" in group.lowercase()) continue
+                rows.add(
+                    FreshTitle(
+                        id = id,
+                        bucket = bucket,
+                        name = name,
+                        logoUrl = cursor.getString(2),
+                        service = "",
+                        detail = group.ifBlank { if (bucket == SERIES) "Shows" else "Movies" }
                     )
-                    kept += 1
-                }
+                )
             }
         }
-        rows
+        return rows
     }
 
     fun libraryStamp(playlistId: String): Long = read {
@@ -2163,6 +2409,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         liveCategoryHold = null
         vodCategoryHold = null
         seriesCategoryHold = null
+        vodCountCache = null
         db.execSQL(
             "INSERT INTO library_meta(playlist_id, stamp) VALUES(?, 1) ON CONFLICT(playlist_id) DO UPDATE SET stamp = stamp + 1",
             arrayOf(playlistId)
@@ -2345,11 +2592,33 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         categoryId: String?,
         limit: Int,
         after: PageCursor?,
-        filter: SqlFilter = SqlFilter("", emptyList())
+        filter: SqlFilter = SqlFilter("", emptyList()),
+        alsoCategory: String = ""
     ): List<com.olympus.iptv.data.Channel> {
-        if (categoryId.isNullOrBlank()) {
+        val keys = LinkedHashSet<String>()
+        if (!categoryId.isNullOrBlank()) keys.add(categoryId)
+        val alias = alsoCategory.trim()
+        if (alias.isNotEmpty()) keys.add(alias)
+        if (keys.isEmpty()) {
             return pageAfterBranch(db, playlistId, bucket, "", emptyList(), limit, after, filter)
         }
+        var merged: List<com.olympus.iptv.data.Channel>? = null
+        for (key in keys) {
+            val page = pageAfterKey(db, playlistId, bucket, key, limit, after, filter)
+            merged = if (merged == null) page else mergeChannelPages(merged, page, limit)
+        }
+        return merged.orEmpty()
+    }
+
+    private fun pageAfterKey(
+        db: SQLiteDatabase,
+        playlistId: String,
+        bucket: String,
+        categoryId: String,
+        limit: Int,
+        after: PageCursor?,
+        filter: SqlFilter
+    ): List<com.olympus.iptv.data.Channel> {
         val byCategory = pageAfterBranch(
             db,
             playlistId,
@@ -2616,6 +2885,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         ensureIndexes(db)
         ensureSearch(db)
         ensureGuideTables(db)
+        ensureDispatcharrUuidTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -2653,6 +2923,22 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         if (oldVersion < 19) {
             ensureIndexes(db)
         }
+        if (oldVersion < 20) {
+            ensureDispatcharrUuidTable(db)
+        }
+    }
+
+    private fun ensureDispatcharrUuidTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS dispatcharr_uuids (
+                playlist_id TEXT NOT NULL,
+                channel_id TEXT NOT NULL,
+                uuid TEXT NOT NULL,
+                PRIMARY KEY (playlist_id, channel_id)
+            )
+            """.trimIndent()
+        )
     }
 
     private fun ensureCatchupColumns(db: SQLiteDatabase) {
@@ -2782,6 +3068,11 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         ensureSearchTriggers(db)
         searchIndexGaveUp = false
         searchIndexChecked = rebuildSearchIndex(db)
+    }
+
+    fun warmSearchIndex() {
+        searchIndexGaveUp = false
+        ensureSearchIndexReady()
     }
 
     private fun ensureSearchIndexReady() {
@@ -3518,6 +3809,14 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         map
     }
 
+    fun bucketCount(playlistId: String, bucket: String): Int = read {
+        if (playlistId.isBlank() || bucket.isBlank()) return@read 0
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM channels WHERE playlist_id=? AND bucket=?",
+            arrayOf(playlistId, bucket)
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+    }
+
     fun categoryCounts(playlistId: String, bucket: String): Map<String, Int> = read {
         val started = android.os.SystemClock.elapsedRealtime()
         if (bucket == LIVE) {
@@ -3528,6 +3827,22 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             }
             return@read live
         }
+        val stamp = libraryStamp(playlistId)
+        synchronized(vodCountLock) {
+            vodCountCache?.takeIf {
+                it.playlistId == playlistId && it.bucket == bucket && it.stamp == stamp
+            }?.counts?.let { return@read it }
+            val counts = readBucketCategoryCounts(playlistId, bucket, started)
+            vodCountCache = VodCountCache(playlistId, bucket, stamp, counts)
+            counts
+        }
+    }
+
+    private fun readBucketCategoryCounts(
+        playlistId: String,
+        bucket: String,
+        started: Long
+    ): Map<String, Int> {
         val map = HashMap<String, Int>()
         val db = readableDatabase
         db.rawQuery(
@@ -3558,8 +3873,15 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         if (elapsed >= 1_000L) {
             com.olympus.iptv.AppLog.info("Catalog", "$bucket category counts read in ${elapsed}ms")
         }
-        map
+        return map
     }
+
+    private data class VodCountCache(
+        val playlistId: String,
+        val bucket: String,
+        val stamp: Long,
+        val counts: Map<String, Int>
+    )
 
     fun liveCountryByCategory(playlistId: String): Map<String, String> {
         if (playlistId.isBlank()) return emptyMap()
@@ -4369,16 +4691,17 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         playlistId: String,
         ids: Collection<String>,
         fromMs: Long = Long.MIN_VALUE,
-        toMs: Long = Long.MAX_VALUE
+        toMs: Long = Long.MAX_VALUE,
+        titlesOnly: Boolean = false
     ): Map<String, List<com.olympus.iptv.data.EpgProgram>> {
         if (playlistId.isBlank() || ids.isEmpty()) return emptyMap()
-        if (Thread.currentThread().name == "epg-guide") {
-            return readEpgForChannelsNow(playlistId, ids, fromMs, toMs)
-        }
-        return epgGuide.submit(Callable {
+        val db = borrowGuideConnection()
+        return try {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
-            readEpgForChannelsNow(playlistId, ids, fromMs, toMs)
-        }).get()
+            readEpgForChannelsNow(db, playlistId, ids, fromMs, toMs, titlesOnly)
+        } finally {
+            releaseGuideConnection(db)
+        }
     }
 
     @Volatile private var warmRead: SQLiteDatabase? = null
@@ -4434,38 +4757,64 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         return out
     }
 
+    private fun openGuideConnection(): SQLiteDatabase {
+        val path = readableDatabase.path
+        return SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY)
+    }
+
+    private fun borrowGuideConnection(): SQLiteDatabase {
+        synchronized(guidePoolLock) {
+            while (guidePool.isNotEmpty()) {
+                val held = guidePool.removeFirst()
+                if (held.isOpen) return held
+            }
+        }
+        return openGuideConnection()
+    }
+
+    private fun releaseGuideConnection(db: SQLiteDatabase) {
+        if (!db.isOpen) return
+        synchronized(guidePoolLock) {
+            if (guidePool.size < GUIDE_READERS) {
+                guidePool.addLast(db)
+                return
+            }
+        }
+        runCatching { db.close() }
+    }
+
     private fun guideConnection(): SQLiteDatabase {
         guideRead?.takeIf { it.isOpen }?.let { return it }
-        val path = readableDatabase.path
         synchronized(guideReadLock) {
             guideRead?.takeIf { it.isOpen }?.let { return it }
-            val opened = SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY)
+            val opened = openGuideConnection()
             guideRead = opened
             return opened
         }
     }
 
     private fun readEpgForChannelsNow(
+        db: SQLiteDatabase,
         playlistId: String,
         ids: Collection<String>,
         fromMs: Long,
-        toMs: Long
+        toMs: Long,
+        titlesOnly: Boolean
     ): Map<String, List<com.olympus.iptv.data.EpgProgram>> = read {
         if (playlistId.isBlank() || ids.isEmpty()) return@read emptyMap()
         val out = HashMap<String, List<com.olympus.iptv.data.EpgProgram>>()
-        val db = guideConnection()
         val freshAfter = System.currentTimeMillis() - EPG_KEEP_MS
         for (chunk in ids.asSequence().filter { it.isNotBlank() }.distinct().chunked(200)) {
             var loaded: Map<String, List<com.olympus.iptv.data.EpgProgram>>? = null
             var attempt = 0
             while (loaded == null && attempt < 3) {
-                loaded = runCatching { readEpgChunk(db, playlistId, chunk, freshAfter, fromMs, toMs) }
+                loaded = runCatching { readEpgChunk(db, playlistId, chunk, freshAfter, fromMs, toMs, titlesOnly) }
                     .getOrElse {
                         if (attempt < 2) {
                             null
                         } else {
                             chunk.mapNotNull { id ->
-                                val programs = readOneEpg(db, playlistId, id, freshAfter, fromMs, toMs) ?: return@mapNotNull null
+                                val programs = readOneEpg(db, playlistId, id, freshAfter, fromMs, toMs, titlesOnly) ?: return@mapNotNull null
                                 id to programs
                             }.toMap()
                         }
@@ -4490,7 +4839,8 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         chunk: List<String>,
         freshAfter: Long,
         fromMs: Long,
-        toMs: Long
+        toMs: Long,
+        titlesOnly: Boolean
     ): Map<String, List<com.olympus.iptv.data.EpgProgram>> {
         val marks = chunk.joinToString(",") { "?" }
         val args = ArrayList<String>(chunk.size + 1)
@@ -4505,7 +4855,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 if (cursor.getLong(2) < freshAfter) continue
                 val id = cursor.getString(0) ?: continue
                 val payload = cursor.getString(1) ?: continue
-                out[id] = decodeEpg(payload, fromMs, toMs)
+                out[id] = decodeEpg(payload, fromMs, toMs, titlesOnly)
             }
         }
         return out
@@ -4517,14 +4867,15 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         channelId: String,
         freshAfter: Long,
         fromMs: Long,
-        toMs: Long
+        toMs: Long,
+        titlesOnly: Boolean = false
     ): List<com.olympus.iptv.data.EpgProgram>? = runCatching {
         db.rawQuery(
             "SELECT payload, fetched_at FROM epg_cache WHERE playlist_id=? AND channel_id=?",
             arrayOf(playlistId, channelId)
         ).use { cursor ->
             if (!cursor.moveToFirst() || cursor.getLong(1) < freshAfter) return@use null
-            decodeEpg(cursor.getString(0), fromMs, toMs)
+            decodeEpg(cursor.getString(0), fromMs, toMs, titlesOnly)
         }
     }.getOrNull()
 
@@ -4598,7 +4949,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         if (playlistId.isBlank() || channelIds.isEmpty()) return@read emptyMap()
         val out = HashMap<String, String>()
         val db = readableDatabase
-        for (chunk in channelIds.asSequence().filter { it.isNotBlank() }.distinct().chunked(40)) {
+        for (chunk in channelIds.asSequence().filter { it.isNotBlank() }.distinct().chunked(80)) {
             val marks = chunk.joinToString(",") { "?" }
             val args = ArrayList<String>(chunk.size + 2)
             args.add(playlistId)
@@ -4664,11 +5015,17 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         try {
             for ((channelId, programs) in rows) {
                 if (channelId.isBlank() || programs.isEmpty()) continue
+                val payload = encodeEpg(programs)
+                val same = db.rawQuery(
+                    "SELECT payload FROM epg_cache WHERE playlist_id=? AND channel_id=? LIMIT 1",
+                    arrayOf(playlistId, channelId)
+                ).use { cursor -> cursor.moveToFirst() && cursor.getString(0) == payload }
+                if (same) continue
                 stmt.clearBindings()
                 stmt.bindString(1, playlistId)
                 stmt.bindString(2, channelId)
                 stmt.bindLong(3, now)
-                stmt.bindString(4, encodeEpg(programs))
+                stmt.bindString(4, payload)
                 stmt.executeInsert()
             }
             db.setTransactionSuccessful()
@@ -4793,11 +5150,18 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         channelId: String,
         programs: List<com.olympus.iptv.data.EpgProgram>
     ) {
+        val payload = encodeEpg(programs)
+        db.rawQuery(
+            "SELECT payload FROM epg_cache WHERE playlist_id=? AND channel_id=? LIMIT 1",
+            arrayOf(playlistId, channelId)
+        ).use { cursor ->
+            if (cursor.moveToFirst() && cursor.getString(0) == payload) return
+        }
         val values = ContentValues()
         values.put("playlist_id", playlistId)
         values.put("channel_id", channelId)
         values.put("fetched_at", now)
-        values.put("payload", encodeEpg(programs))
+        values.put("payload", payload)
         db.insertWithOnConflict("epg_cache", null, values, SQLiteDatabase.CONFLICT_REPLACE)
         val realProg = programs.firstOrNull { now >= it.startMillis && now < it.endMillis && !NameStrip.isBlankListing(it.title) }
             ?: programs.firstOrNull { it.startMillis > now && !NameStrip.isBlankListing(it.title) }
@@ -4975,7 +5339,8 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     private fun decodeEpg(
         payload: String?,
         fromMs: Long = Long.MIN_VALUE,
-        toMs: Long = Long.MAX_VALUE
+        toMs: Long = Long.MAX_VALUE,
+        titlesOnly: Boolean = false
     ): List<com.olympus.iptv.data.EpgProgram> {
         if (payload.isNullOrBlank()) return emptyList()
         val programs = ArrayList<com.olympus.iptv.data.EpgProgram>()
@@ -4990,7 +5355,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                     title = parts[2],
                     startMillis = start,
                     endMillis = end,
-                    description = parts.getOrNull(3)?.takeIf { it.isNotBlank() }
+                    description = if (titlesOnly) null else parts.getOrNull(3)?.takeIf { it.isNotBlank() }
                 )
             )
         }
@@ -5171,6 +5536,7 @@ class CatalogDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         const val GUIDE_MISS_KEEP_MS = 30L * 60L * 1000L
         const val LIVE = "live"
         const val EPG_KEEP_MS = 36L * 3_600_000L
+        private const val GUIDE_READERS = 3
         private const val GUIDE_STAMP_FILE = "guide-xmltv.stamp"
         private const val GUIDE_ETAG_FILE = "guide-xmltv.etag"
         private const val GUIDE_DONE_FILE = "guide-xmltv.done"

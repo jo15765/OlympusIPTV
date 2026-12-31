@@ -24,6 +24,19 @@ object EpgUtils {
                 timeZone = TimeZone.getTimeZone("UTC")
             }
     }
+    private val isoFormats = object : ThreadLocal<List<SimpleDateFormat>>() {
+        override fun initialValue(): List<SimpleDateFormat> = listOf(
+            isoFormat("yyyy-MM-dd'T'HH:mm:ssX"),
+            isoFormat("yyyy-MM-dd'T'HH:mm:ss.SSSX"),
+            isoFormat("yyyy-MM-dd'T'HH:mm:ssXXX"),
+            isoFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX")
+        )
+    }
+
+    private fun isoFormat(pattern: String): SimpleDateFormat =
+        SimpleDateFormat(pattern, Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
 
     fun now(): Long = System.currentTimeMillis()
 
@@ -68,12 +81,22 @@ object EpgUtils {
                     val zone = xmltv.groupValues.getOrNull(2)?.takeIf { it.isNotBlank() } ?: "+0000"
                     xmltvFormat.get()!!.parse("${xmltv.groupValues[1]} $zone")?.time
                 } else {
-                    sqlFormat.get()!!.parse(trimmed)?.time
+                    parseIso(trimmed) ?: sqlFormat.get()!!.parse(trimmed)?.time
                 }
             }
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun parseIso(value: String): Long? {
+        if (!value.contains('T')) return null
+        val formats = isoFormats.get() ?: return null
+        for (format in formats) {
+            val parsed = runCatching { format.parse(value)?.time }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return null
     }
 
     fun nowNext(programs: List<EpgProgram>, now: Long = System.currentTimeMillis()): EpgNowNext {

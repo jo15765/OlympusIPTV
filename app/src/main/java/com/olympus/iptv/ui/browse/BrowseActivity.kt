@@ -27,6 +27,7 @@ import androidx.transition.AutoTransition
 import androidx.transition.TransitionManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
@@ -224,6 +225,10 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
     internal enum class GuideSection { TV, MOVIES, SHOWS }
 
     internal var section = GuideSection.TV
+    internal var freshBrowse = false
+    internal var lastFreshPaintId: String? = null
+    internal var vodSort = "az"
+    internal var vodTitleFilter = ""
     internal var returnToGuide = true
 
     internal enum class GuideMenu { SETTINGS, GROUPS, CHANNELS, PROGRAMS }
@@ -314,6 +319,7 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
     internal var groupCountriesLoaded = false
 
     internal var epgPrefetchJob: Job? = null
+    internal var phoneEpgAgain = false
     internal var favoriteGuideJob: Job? = null
 
     internal var episodePrefetchJob: Job? = null
@@ -531,6 +537,12 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         hostOnCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (PlayerActivity.consumeBrowseBack()) return
+                goBackOneScreen()
+            }
+        })
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 com.olympus.iptv.portal.RemotePad.commands.collect { command ->
@@ -730,7 +742,7 @@ class BrowseActivity : AppCompatActivity(), ToolHost {
         const val EXTRA_TUNE_ID = "tune_id"
         const val CARD_SPAN = 3
         const val PAGE_SIZE_TV = 200
-        const val PAGE_SIZE_PHONE = 100
+        const val PAGE_SIZE_PHONE = 200
         const val PAGE_SIZE_HUGE = 80
         const val LARGE_LIVE_GROUP = 250
         const val HUGE_PREFETCH_REMAIN = 48

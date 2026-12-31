@@ -102,8 +102,10 @@ object LiveHop {
 
     internal fun shouldProbe(url: String): Boolean {
         if (url.isBlank()) return false
+        if (com.olympus.iptv.BuildConfig.IS_MOBILE_BUILD) return false
         val path = url.substringBefore('?').substringBefore('#')
         if (!path.startsWith("http://") && !path.startsWith("https://")) return false
+        if (DispatcharrLive.stayOnHost(url)) return false
         return xtreamLive.containsMatchIn(path)
     }
 

@@ -27,11 +27,18 @@ object LiveStreamUrl {
         val rewritten = rewriteCredentials(url, playlist)
         if (kind != ContentKind.LIVE || !seriesId.isNullOrBlank() || rewritten.isBlank()) return rewritten
         val path = rewritten.substringBefore('?').substringBefore('#')
-        if (!xtreamLivePlaylist.containsMatchIn(path)) return rewritten
-        val swapped = path.dropLast(5) + ".ts"
-        if (!rewritten.contains('?')) return swapped
-        val query = rewritten.substringAfter('?', "")
-        return if (query.isEmpty()) swapped else "$swapped?$query"
+        val live = if (!xtreamLivePlaylist.containsMatchIn(path)) {
+            rewritten
+        } else {
+            val swapped = path.dropLast(5) + ".ts"
+            if (!rewritten.contains('?')) {
+                swapped
+            } else {
+                val query = rewritten.substringAfter('?', "")
+                if (query.isEmpty()) swapped else "$swapped?$query"
+            }
+        }
+        return HostRoute.rewrite(DispatcharrLive.rewrite(live, playlist), playlist)
     }
 
     fun rewriteCredentials(url: String, playlist: SavedPlaylist?): String {

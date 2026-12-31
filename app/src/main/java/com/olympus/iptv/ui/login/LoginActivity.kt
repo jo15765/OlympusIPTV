@@ -60,8 +60,16 @@ class LoginActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val standby = android.widget.TextView(this).apply {
+            setBackgroundColor(getColor(R.color.bg))
+            setTextColor(getColor(R.color.text_primary))
+            gravity = android.view.Gravity.CENTER
+            text = getString(R.string.startup_standby)
+            textSize = 18f
+        }
+        setContentView(standby)
         lifecycleScope.launch {
-            val saved = withContext(Dispatchers.IO) { store.session.first() }
+            val saved = withContext(Dispatchers.IO) { store.opening().first }
             if (isFinishing) return@launch
             if (saved != null && !saved.email.isNullOrBlank()) {
                 openBrowse(saved.id)

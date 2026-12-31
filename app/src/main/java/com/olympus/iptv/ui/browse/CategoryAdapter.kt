@@ -40,6 +40,7 @@ class CategoryAdapter(
 
     private val allItems = mutableListOf<Category>()
     private val items = mutableListOf<Category>()
+    private val paintedDetails = HashMap<String, String>()
     private val submitGeneration = AtomicInteger()
     private var selectedId: String? = null
     private var filterQuery = ""
@@ -214,7 +215,14 @@ class CategoryAdapter(
     }
 
     fun refreshDetails() {
-        if (items.isNotEmpty()) notifyItemRangeChanged(0, items.size, DETAIL)
+        if (items.isEmpty()) return
+        for (index in items.indices) {
+            val item = items[index]
+            val next = detail(item)
+            if (paintedDetails[item.id] == next) continue
+            paintedDetails[item.id] = next
+            notifyItemChanged(index, DETAIL)
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
@@ -227,7 +235,12 @@ class CategoryAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
-        if (payloads.isNotEmpty()) holder.showDetail(items[position]) else holder.bind(items[position])
+        if (payloads.isNotEmpty()) {
+            holder.showDetail(items[position])
+            holder.bindPreviews(items[position])
+        } else {
+            holder.bind(items[position])
+        }
     }
 
     override fun getItemCount(): Int = items.size
@@ -235,41 +248,12 @@ class CategoryAdapter(
     inner class Holder(private val binding: ItemCategoryBinding) :
         RecyclerView.ViewHolder(binding.root) {
         private var phoneStyled = false
-        private var heightPosted = false
         private var railStyled = false
         private var cardStyled = false
 
         private fun syncPhoneHeight(density: Float) {
-            val width = binding.root.width
-            if (width > 0 && density > 0f) {
-                val widthDp = width / density
-                val grown = if (widthDp > 200f) {
-                    (width * 0.72f).toInt().coerceAtMost(
-                        (binding.root.resources.displayMetrics.heightPixels * 0.42f).toInt()
-                    )
-                } else {
-                    (72 * density).toInt()
-                }
-                if (binding.root.minimumHeight != grown) binding.root.minimumHeight = grown
-            } else if (!heightPosted) {
-                val fallback = (72 * density).toInt()
-                if (binding.root.minimumHeight < fallback) binding.root.minimumHeight = fallback
-                heightPosted = true
-                binding.root.post {
-                    heightPosted = false
-                    val w = binding.root.width
-                    if (w <= 0 || density <= 0f) return@post
-                    val widthDp = w / density
-                    val grown = if (widthDp > 200f) {
-                        (w * 0.72f).toInt().coerceAtMost(
-                            (binding.root.resources.displayMetrics.heightPixels * 0.42f).toInt()
-                        )
-                    } else {
-                        (72 * density).toInt()
-                    }
-                    if (binding.root.minimumHeight != grown) binding.root.minimumHeight = grown
-                }
-            }
+            val grown = (88 * density).toInt()
+            if (binding.root.minimumHeight != grown) binding.root.minimumHeight = grown
         }
 
         fun bind(item: Category) {
@@ -322,7 +306,15 @@ class CategoryAdapter(
                 binding.logoStack.visibility = View.VISIBLE
                 binding.icon.setImageResource(icon(item))
                 binding.icon.imageTintList = android.content.res.ColorStateList.valueOf(genreTint(binding.root.context, item))
-                bindPreviews(item)
+                if (phoneListMode) {
+                    binding.icon.visibility = View.VISIBLE
+                    binding.preview0.visibility = View.GONE
+                    binding.preview1.visibility = View.GONE
+                    binding.preview2.visibility = View.GONE
+                    binding.root.post { bindPreviews(item) }
+                } else {
+                    bindPreviews(item)
+                }
                 binding.liveBadge.visibility = if (liveGroup(item)) View.VISIBLE else View.GONE
             }
             showDetail(item)
@@ -406,11 +398,13 @@ class CategoryAdapter(
                 return
             }
             val text = detail(item)
+            paintedDetails[item.id] = text
             binding.detail.text = text
             binding.detail.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
         }
 
-        private fun bindPreviews(item: Category) {
+        fun bindPreviews(item: Category) {
+            if (textOnly) return
             val urls = previewLogos(item)
             if (urls.isEmpty()) {
                 binding.icon.visibility = View.VISIBLE

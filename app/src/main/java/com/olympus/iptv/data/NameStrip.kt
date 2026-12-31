@@ -448,6 +448,16 @@ object NameStrip {
         return seen.toList()
     }
 
+    fun guideAliasKey(name: String): String {
+        var text = name.trim()
+        val prefix = LEADING_REGION_PREFIX.find(text)
+        if (prefix != null) {
+            val rest = text.substring(prefix.range.last + 1).trim()
+            if (rest.isNotBlank()) text = rest
+        }
+        return text.lowercase(java.util.Locale.US).replace(Regex("\\s+"), " ")
+    }
+
     fun apply(name: String, prefixes: List<String>, suffixes: List<String>): String {
         if (name.isBlank() || (prefixes.isEmpty() && suffixes.isEmpty())) return name
         val plan = plan(prefixes, suffixes)

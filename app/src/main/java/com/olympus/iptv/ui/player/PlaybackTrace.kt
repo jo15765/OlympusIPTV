@@ -7,8 +7,8 @@ import com.olympus.iptv.data.ContentKind
 import java.net.URI
 
 object PlaybackTrace {
-    fun start(channel: Channel) {
-        val playable = com.olympus.iptv.playlist.LiveStreamUrl.playable(channel)
+    fun start(channel: Channel, playlist: com.olympus.iptv.data.SavedPlaylist? = null) {
+        val playable = com.olympus.iptv.playlist.LiveStreamUrl.playable(channel, playlist)
         val ready = com.olympus.iptv.playlist.LiveHop.ready(playable)
         AppLog.info(
             "Player",
