@@ -64,7 +64,7 @@ struct MainShellView: View {
                 Label(tab.rawValue, systemImage: tab.systemImage)
                     .tag(tab)
             }
-            .navigationTitle("ClearCast")
+            .navigationTitle("Olympus IPTV")
             .scrollContentBackground(.hidden)
             .background(ClearCastTheme.obsidian)
         } detail: {

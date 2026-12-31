@@ -1,0 +1,40 @@
+name: Check desktop app (Windows and OSX)
+
+on:
+  push:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-build.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+  workflow_dispatch:
+
+jobs:
+  check-desktop:
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install desktop dependencies
+        run: npm install
+
+      - name: Check desktop source
+        run: |
+          node --check main.js
+          node --check preload.js
+          node --check renderer/app.js
+          node --check src/cloud.js
+          node --check src/store.js

@@ -1,8 +1,8 @@
 # Copy into your local (gitignored) `local.properties` file.
 #
-# Optional: Point the Android app to your self-hosted `cloud-api` instance
-# to enable 3-tier Cloud Sync, multi-device pairing, and background PostgreSQL ingestion.
-# Leave commented out to run ClearCast Tuner 100% standalone (local SQLite + LAN dashboard).
+# Android TV can run without these values and read the provider directly.
+# The Android phone app and the Windows / OSX computer app use these values
+# to read catalog and guide data from the separate cloud API.
 #
 # portal.cloudUrl=https://your-cloud-api-domain.example.com
 # portal.apiKey=YOUR_OPTIONAL_API_SECRET_KEY

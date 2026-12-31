@@ -1,0 +1,52 @@
+{
+  "name": "olympus-iptv-desktop",
+  "version": "0.3.77",
+  "description": "Olympus IPTV for Windows and OSX computers",
+  "author": "Olympus IPTV",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "node scripts/brand-osx.js && electron .",
+    "postinstall": "node scripts/brand-osx.js",
+    "pack:mac": "electron-builder --mac",
+    "pack:win": "electron-builder --win --x64"
+  },
+  "build": {
+    "appId": "com.olympus.iptv.desktop",
+    "productName": "Olympus IPTV",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "renderer/**/*",
+      "assets/**/*",
+      "scripts/**/*",
+      "node_modules/mpegts.js/dist/**/*"
+    ],
+    "icon": "assets/olympus_logo.png",
+    "mac": {
+      "category": "public.app-category.entertainment",
+      "icon": "assets/olympus_logo.png",
+      "target": [
+        "dmg"
+      ]
+    },
+    "win": {
+      "icon": "assets/olympus_logo.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        "nsis"
+      ]
+    }
+  },
+  "dependencies": {
+    "mpegts.js": "^1.8.2"
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.0.12"
+  }
+}

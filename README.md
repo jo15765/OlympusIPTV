@@ -1,29 +1,121 @@
 # ClearCast Tuner (Olympus-IPTV)
 
-A high-performance, open-source IPTV player for **Android set-top boxes**, **Android TV**, and **Android mobile**, plus **iPhone, iPad, and Apple TV**, with an embedded **LAN Web Dashboard**. Catalog and guide data come from a **separate cloud API**. That API is not in this repository.
+Olympus IPTV is a player for the devices below. Catalog and guide data come from a **separate cloud API**. That API is not in this repository.
 
-The Android set-top box, Android TV, and Android mobile phone apps are operational and ready to use. Phones pick a playback profile from RAM, CPU cores, and screen size.
+> **Disclaimer:** This app is a media player and lineup manager only. It does **not** include, host, or provide playlists, channels, EPG data, or media streams. You supply your own legal IPTV / M3U / Xtream Codes source.
+
+## Start here
+
+1. Clone the repo.
+2. Pick the app for the device you want to use.
+3. Follow that app’s setup steps.
+4. Sign in with your playlist login.
+
+```bash
+git clone https://github.com/jo15765/OlympusIPTV.git
+cd OlympusIPTV
+```
+
+| Device | App folder | What to install | Status |
+| --- | --- | --- | --- |
+| NVIDIA Shield, Onn, Fire TV, Google TV Streamer | `app/` `tv` APK | Android set-top box app | Ready |
+| Android TV / Google TV television | `app/` `tv` APK | Same TV app, remote layout | Ready |
+| Android phone | `app/` `mobile` APK | Android phone app | Ready |
+| Android tablet | `app/` `mobile` APK | Tablet layout | TO DO |
+| iPhone / iPad | `apple/` | Apple mobile app, built on OSX | Ready to build |
+| Apple TV | `apple/` | Apple TV app, built on OSX | Ready to build |
+| OSX computer | `desktop/` | Olympus IPTV computer app | Ready |
+| Windows computer | `desktop/` | Olympus IPTV computer app | Ready to build |
+
+Every app is named **Olympus IPTV** and uses the same Olympus logo.
+
+## Setup by device
+
+### OSX computer
+
+Needs Node.js 22 or newer. FFmpeg is needed for MKV movies.
+
+```bash
+brew install node ffmpeg
+cd desktop
+npm install
+npm start
+```
+
+The OSX window and Dock name are **Olympus IPTV**. Sign in with email, playlist URL, username, password, and ZIP. Live TV, movies, and show episodes play in the app.
+
+To build an OSX disk image:
+
+```bash
+cd desktop
+npm run pack:mac
+```
+
+### Windows computer
+
+Needs Node.js 22 or newer. FFmpeg on the PATH is needed for MKV movies.
+
+```powershell
+cd desktop
+npm install
+npm start
+```
+
+Sign in with email, playlist URL, username, password, and ZIP. Live TV, movies, and show episodes play in the app.
+
+To build a Windows installer on a Windows PC:
+
+```powershell
+cd desktop
+npm run pack:win
+```
+
+The unpacked Windows build from this repo is `desktop/dist/win-unpacked/Olympus IPTV.exe`. A full installer should be built on Windows.
+
+### Android set-top box, Android TV, or phone
+
+Open the repo in Android Studio with JDK 17. Use `tvRelease` for a set-top box or Android TV, and `mobileRelease` for a phone.
+
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+.\gradlew.bat :app:packageTvRelease
+.\gradlew.bat :app:assembleMobileRelease
+```
+
+On OSX or Linux, use `./gradlew` instead of `.\gradlew.bat`.
+
+### iPhone, iPad, and Apple TV
+
+These Apple apps are built on OSX with Xcode. See [Apple setup](#apple-setup-iphone-ipad-and-apple-tv) below.
+
+### Cloud API key
+
+The computer and phone apps read catalog data from the separate cloud API. Copy `local.properties.example` to `local.properties` and set:
+
+```properties
+portal.cloudUrl=https://stream-me-service-api.getjohnathan.com
+portal.apiKey=YOUR_API_SECRET_KEY
+```
+
+Do not commit `local.properties`. The end user is not asked for this key.
 
 ## Device status
 
-- **Ready:** Android set-top boxes, Android TV, and the Android mobile phone app.
-- **TO DO:**
-  - Android tablets
-  - OSX Devices
-  - Computers
-
-> **Disclaimer:** ClearCast Tuner is a media player and lineup manager only. It does **not** include, host, or provide any playlists, channels, EPG data, or media streams. Users must supply their own legal IPTV / M3U / Xtream Codes sources.
+- **Ready:** Android set-top boxes, Android TV, Android phones, and the OSX computer app.
+- **Ready to build:** Windows computer app, iPhone, iPad, and Apple TV.
+- **TO DO:** Android tablets
 
 ---
 
 ## Architecture Overview
 
-ClearCast Tuner works in **two modes** across **Android** and **Apple (iPhone, iPad & Apple TV)**.
+ClearCast Tuner works across **Android**, **Apple (iPhone, iPad & Apple TV)**, and **Windows / OSX computers**.
 
 Android has three separate flows:
 - **Set-top box:** the `tv` APK on a box or stick, such as NVIDIA Shield, Onn, Fire TV, or Google TV Streamer. This flow is operational and ready to use.
 - **Android TV:** the same `tv` APK on a television. This flow is operational and ready to use, and it uses the television remote layout.
 - **Android mobile:** the `mobile` APK on a phone. This flow is operational and ready to use. Android tablets remain on the TO DO list.
+- **Computers:** the `desktop` app on Windows and OSX. Login uses email, playlist URL, username, password, and ZIP. Live TV, movies, and show episodes play in the app, with full screen, play/pause, and the current program name and times.
 
 1. **Standalone Mode (Android · Zero Backend Required):** Install the Android `tv` app for a set-top box or Android TV, or the `mobile` app for a phone, enter your Xtream Codes or M3U playlist, and manage everything locally using the on-device SQLite cache (`CatalogDb`) and the built-in **LAN Web Dashboard** served directly by the device over home Wi-Fi.
 2. **Cloud sync (Android + Apple):** The app asks the separate cloud API for the channel list and the guide. The API’s worker is the only piece that reads the provider. Playback still opens the stream address the API stored. An unchanged catalog or guide is a short stamp check (`ETag` / `304`) instead of a full download.
@@ -48,6 +140,11 @@ flowchart LR
         IUI <--> ICache
     end
 
+    subgraph Computers["Tier 1C · Windows and OSX computers (desktop/)"]
+        OSX["OSX computer\nOlympus IPTV\nLive TV · movies · shows"]
+        WIN["Windows computer\nOlympus IPTV\nLive TV · movies · shows"]
+    end
+
     subgraph VPS["Tier 2 · Separate cloud API (not in this repo)"]
         API["Cloud API\n(Catalog + guide · ETag/304\nThe only reader of the provider catalog)"]
         Worker["Ingestion worker\n(Provider refresh · guide ingest\nWrites PostgreSQL)"]
@@ -61,6 +158,8 @@ flowchart LR
     ATV -- "HTTPS /api/*" --> API
     MOB -- "HTTPS /api/*" --> API
     IUI -- "HTTPS /api/* (ETag/304, Sync, Search, Clone, Failover)" --> API
+    OSX -- "HTTPS /api/desktop or /api/mobile" --> API
+    WIN -- "HTTPS /api/desktop or /api/mobile" --> API
     API <--> PG
     Worker -- "LISTEN olympus_sync" --> PG
     Worker -- "15-min SHA-1 diffed refresh" --> PG
@@ -86,6 +185,11 @@ OlympusIPTV/
 │       │   └── res/              # Shared layouts. Set-top and Android TV use the remote layout. Mobile uses the touch layout.
 │       ├── tv/                   # Active tv flavor for set-top boxes and Android TV
 │       └── mobile/               # Mobile flavor for phones. Operational and ready to use.
+├── desktop/                      # Windows and OSX computer app. Login, groups, channels, live player, movies, and shows.
+│   ├── README.md                 # OSX and Windows setup
+│   ├── main.js                   # Electron main process
+│   ├── renderer/                 # In-app player and catalog UI
+│   └── package.json              # npm start, pack:mac, pack:win
 ├── apple/                        # Universal SwiftUI app for iPhone (iOS), iPad (iPadOS) & Apple TV (tvOS)
 │   ├── project.yml               # XcodeGen project spec (ClearCast-iOS & ClearCast-tvOS targets)
 │   ├── Package.swift             # SwiftPM package for ClearCastCore + XCTest unit tests
@@ -95,7 +199,8 @@ OlympusIPTV/
 │   │   └── ClearCastApp/         # Adaptive SwiftUI UI (iPad sidebar, iPhone/tvOS tabs, NSCache logos/posters, debounced search, AVKit failover player, Copy Config)
 │   └── Tests/ClearCastCoreTests/ # XCTest suite (PIN parity, parental overrides, 90m/30m event windows, JSON sync)
 ├── .github/workflows/
-│   └── apple-build.yml           # macOS CI workflow: swift test + xcodegen + iOS/iPadOS & tvOS .ipa artifacts
+│   ├── apple-build.yml           # OSX CI workflow: swift test + xcodegen + iOS/iPadOS & tvOS .ipa artifacts
+│   └── desktop-build.yml         # Windows and OSX CI check for the computer app
 ├── local.properties.example      # Optional Android cloud API URL template
 ├── CHANGELOG.md                  # Complete version-by-version revision history (0.2.83 → latest)
 └── .gitignore                    # Blocks .env, keystores, APKs, local dumps, node_modules, and local diagnostic .py scripts. stream_bridge.py stays tracked.
@@ -224,6 +329,19 @@ This is the operational phone flow, and it is ready to use. It uses the same cat
 - **Images:** A phone that is not low-RAM keeps a 48 MB logo and poster disk cache.
 - **Build:** `:app:assembleMobileRelease` builds the phone APK. `:app:assembleMobileDebug` builds Olympus Debug, which installs beside the release app. The mobile APK includes `arm64-v8a` and the phone runtime packages: Media3, Cast, Coil, VLC, NextLib FFmpeg, Chaquopy Streamlink, SMBJ, and BouncyCastle. Streamlink stays in the APK as an optional Player card choice.
 
+### 7b. Windows and OSX computers (`desktop/`)
+
+This is the computer app. It is named Olympus IPTV and uses the same Olympus logo as the Android and Apple apps. The window has a login card, a left rail, a group list, a channel list, and an in-app player. Setup steps are in [Start here](#start-here) and in [`desktop/README.md`](./desktop/README.md).
+
+- **Login:** Email, playlist URL, username, password, and ZIP. The end user is not asked for an API key. The computer registers with the cloud API, saves the provider login, and then reads catalog, play, and guide data from `/api/desktop`. If those desktop routes are not on the live API yet, the app falls back to `/api/mobile`. The set-top box endpoints stay unchanged.
+- **Speed:** The saved catalog paints from disk first. Search runs against that in-memory catalog. Catalog refresh waits while a title is playing. Clicking a title stops the previous stream, starts the new stream, and opens the player without waiting for extra channel warming.
+- **Live TV:** Live channels open the Dispatcharr `/proxy/ts/stream/<uuid>?behind_seconds=12` address. The catalog already carries the channel UUID, so playback starts without a second lookup. The player begins as soon as the first picture is ready and keeps reading so the buffer can stay ahead of playback.
+- **Movies:** A movie click starts that movie in the same player. MP4 movies use the computer video player. MKV and other movie files are remuxed with FFmpeg.
+- **Shows:** A show click opens the episode list. An episode click starts that episode. **Back to shows** returns to the show list.
+- **Player bar:** While the first picture is loading it shows **Buffering video will start shortly**. The bar shows the channel or title, the current program, and that program's start and stop time, plus Play/Pause and Full screen.
+- **Start on OSX:** `cd desktop && npm install && npm start`.
+- **Start on Windows:** `cd desktop && npm install && npm start`. Build a Windows installer on Windows with `npm run pack:win`.
+
 ### 8. Universal Apple App — iPhone, iPad & Apple TV (`apple/`)
 - **Single Shared SwiftUI Codebase:** `apple/` builds both **`ClearCast-iOS`** (universal iPhone + iPad with adaptive `NavigationSplitView` sidebar on iPad and tab bar on iPhone) and **`ClearCast-tvOS`** (Apple TV with Siri Remote focus navigation).
 - **Full Cloud Sync & Feature Parity:** Connects to the separate cloud API for Live TV (with `24/7 Channels`, unified `Nutflix` 18+ card pinned last, and 90m/30m event windows), Movies, TV Shows, server-side GIN search, AirPlay + automatic cross-provider failover (`/api/channels/:id/alternates`), telemetry heartbeats, **Copy Config to Other Devices**, and **double-layer local Adult/PIN parental override protection** (matching Android's `GroupLock` FNV-1a PIN hash). Opening the app starts that sync even when live channels are already on screen. The standby screen says **Standby while we grab your data**. Sync waits while a channel is playing.
@@ -237,45 +355,42 @@ This is the operational phone flow, and it is ready to use. It uses the same cat
 
 ---
 
-## Option A: Standalone Android App Quickstart (No Server Needed)
+## Android setup details
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/jo15765/OlympusIPTV.git
-   cd OlympusIPTV
-   ```
-2. **Open in Android Studio** (JDK 17 / Android Studio JBR). Pick `tvRelease` for a set-top box or Android TV, or `mobileRelease` for a phone. Streamlink is built with Chaquopy and Python 3.11, which is what lets the same TV APK install on the 32-bit Onn.
+The short Android steps are in [Start here](#start-here). Use this section when you are building from Android Studio.
+
+1. Open the cloned repo in Android Studio (JDK 17 / Android Studio JBR). Pick `tvRelease` for a set-top box or Android TV, or `mobileRelease` for a phone. Streamlink is built with Chaquopy and Python 3.11, which is what lets the same TV APK install on the 32-bit Onn.
    ```powershell
    # Windows PowerShell. Check the tv flavor and the mobile flavor.
    $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
    .\gradlew.bat :app:gzipDashboardHtml :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:compileTvReleaseKotlin :app:compileMobileDebugKotlin
    ```
-3. **Build the set-top box and Android TV APK** (auto-copied to `Downloads` as `olympus-iptv-tv-<ver>.apk`):
+2. Build the set-top box and Android TV APK (auto-copied to `Downloads` as `olympus-iptv-tv-<ver>.apk`):
    ```powershell
    .\gradlew.bat :app:packageTvRelease
    ```
    The phone APK is `:app:assembleMobileRelease`. A debug phone build installs beside release as Olympus Debug.
-4. **Add your playlist** on the set-top box, Android TV, or phone, or open the **LAN Dashboard URL** shown on screen from any browser on your home Wi-Fi.
+3. Add your playlist on the set-top box, Android TV, or phone, or open the **LAN Dashboard URL** shown on screen from any browser on your home Wi-Fi.
+
+The Android `tv` app can also run without the cloud API. In that standalone mode it reads the Xtream or M3U playlist on the device and serves the LAN dashboard on home Wi-Fi.
 
 ---
 
-## Option B: Cloud API
+## Cloud API connection
 
-The cloud API is a separate project. It is not in this repository. This app only talks to it.
+The cloud API is a separate project. It is not in this repository. The apps only talk to it.
 
-### Connect the Android App to the Cloud API
-1. Copy `local.properties.example` settings into your local (gitignored) `OlympusIPTV/local.properties`:
-   ```properties
-   portal.cloudUrl=https://api.yourdomain.com
-   portal.apiKey=YOUR_API_SECRET_KEY
-   ```
-2. Rebuild the app. The cloud catalog and guide calls send that key as `X-Olympus-Api-Key`. Without it, those calls are skipped and the app falls back to the provider. When you log in on any TV or phone, it automatically registers the playlist in PostgreSQL (`POST /api/setup`), triggers immediate ingestion via `NOTIFY olympus_sync`, and syncs lineups, favorites, and filtered live catalogs across all your devices.
+1. Copy `local.properties.example` into your local gitignored `OlympusIPTV/local.properties`.
+2. Set `portal.cloudUrl` and `portal.apiKey`.
+3. Rebuild or restart the app you are using. Catalog and guide calls send that key as `X-Olympus-Api-Key`.
+
+When you log in on a TV, phone, or computer, the app registers the playlist with the cloud API and then reads the catalog and guide from that API.
 
 ---
 
-## Option C: Building & Signing for iPhone, iPad & Apple TV (`apple/`)
+## Apple setup: iPhone, iPad, and Apple TV
 
-Apple binaries (`.ipa`) must be compiled with **Xcode on macOS** (Android Studio cannot compile Swift/Apple targets). You have two paths:
+Apple binaries (`.ipa`) must be compiled with **Xcode on OSX**. Android Studio cannot compile Swift/Apple targets. You have two paths:
 
 ### Path 1 — Automatic Build via GitHub Actions (No Mac Needed)
 1. Push your repo to GitHub. The workflow in `.github/workflows/apple-build.yml` automatically runs on `macos-latest` whenever `apple/**` changes (or via **Actions → Run workflow**).
@@ -309,6 +424,7 @@ For the complete version-by-version release notes (**0.2.83 through latest**), s
 ### 0.3.77
 
 - Phone live playback keeps reading the stream for the whole watch, so the download does not pause after the reserve is full.
+- Windows and OSX computers get a desktop app with playlist login, groups, channels, live playback, movies, and show episodes.
 
 ### 0.3.76
 
@@ -479,7 +595,7 @@ For the complete version-by-version release notes (**0.2.83 through latest**), s
 
 | Version | Highlights |
 | --- | --- |
-| **0.3.77 (Latest)** | Phone live playback keeps reading the stream for the whole watch. |
+| **0.3.77 (Latest)** | Phone live playback keeps reading the stream for the whole watch. Windows and OSX computers get a desktop player for live TV, movies, and shows. |
 | **0.3.76** | Phone live playback starts behind the Dispatcharr live edge, keeps a 20 second reserve, and catalog refresh waits until playback ends. |
 | **0.3.75** | Phone live playback holds a real reserve on the Dispatcharr proxy stream, and the player shows a buffering spinner until the video starts. |
 | **0.3.74** | The phone uses new mobile cloud endpoints, and live playback holds 8 seconds before the first picture. |

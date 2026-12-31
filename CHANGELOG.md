@@ -7,6 +7,10 @@ All notable changes across **ClearCast Tuner (Olympus-IPTV)** and its optional *
 ## 0.3.77
 
 - Phone live playback keeps reading the stream for the whole watch, so the player does not pause the download after the reserve is full.
+- Windows and OSX computers get a desktop app in `desktop/`, with URL, username, and password login, a group and channel browser, and live playback through mpv, VLC, or the in-app MPEG-TS player.
+- The desktop player starts a live channel as soon as the first picture is ready, keeps reading so the buffer stays ahead, and stops the previous stream when you pick another channel.
+- The desktop player starts movies and show episodes in the app, and the Windows build uses the Olympus icon.
+- The cloud API adds `/api/desktop` catalog, play, guide, and next-stream routes. The set-top box endpoints stay the same.
 
 ## 0.3.76
 

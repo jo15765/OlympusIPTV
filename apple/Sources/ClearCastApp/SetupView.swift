@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct SetupView: View {
     @EnvironmentObject private var appState: AppState
@@ -12,13 +15,11 @@ struct SetupView: View {
             ScrollView {
                 VStack(spacing: 22) {
                     VStack(spacing: 8) {
-                        Image(systemName: "tv.and.mediabox")
-                            .font(.system(size: 52, weight: .semibold))
-                            .foregroundStyle(ClearCastTheme.gold)
-                        Text("ClearCast Tuner")
+                        OlympusLogo(size: 92)
+                        Text("Olympus IPTV")
                             .font(.largeTitle.bold())
                             .foregroundStyle(ClearCastTheme.textPrimary)
-                        Text("Connect your iPhone, iPad, or Apple TV to your self-hosted ClearCast Cloud API.")
+                        Text("Connect your iPhone, iPad, or Apple TV to your Olympus IPTV cloud.")
                             .font(.subheadline)
                             .foregroundStyle(ClearCastTheme.textSecondary)
                             .multilineTextAlignment(.center)
@@ -94,5 +95,36 @@ struct SetupView: View {
             .font(.caption.bold())
             .foregroundStyle(ClearCastTheme.gold)
             .textCase(.uppercase)
+    }
+}
+
+struct OlympusLogo: View {
+    var size: CGFloat = 72
+
+    var body: some View {
+        Group {
+            #if canImport(UIKit)
+            if let image = UIImage(named: "olympus_logo") ?? UIImage(named: "olympus_logo.png") {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else if let url = Bundle.main.url(forResource: "olympus_logo", withExtension: "png"),
+                      let image = UIImage(contentsOfFile: url.path) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Image(systemName: "bolt.circle.fill")
+                    .font(.system(size: size * 0.55, weight: .semibold))
+                    .foregroundStyle(ClearCastTheme.gold)
+            }
+            #else
+            Image(systemName: "bolt.circle.fill")
+                .font(.system(size: size * 0.55, weight: .semibold))
+                .foregroundStyle(ClearCastTheme.gold)
+            #endif
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel("Olympus IPTV")
     }
 }

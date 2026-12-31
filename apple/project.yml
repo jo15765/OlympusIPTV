@@ -24,12 +24,14 @@ targets:
     sources:
       - path: Sources/ClearCastCore
       - path: Sources/ClearCastApp
+      - path: Sources/ClearCastApp/Resources
+        buildPhase: resources
     info:
       path: Config/Info-iOS.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.olympus.iptv.ios
-        PRODUCT_NAME: ClearCast Tuner
+        PRODUCT_NAME: Olympus IPTV
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
@@ -42,12 +44,14 @@ targets:
     sources:
       - path: Sources/ClearCastCore
       - path: Sources/ClearCastApp
+      - path: Sources/ClearCastApp/Resources
+        buildPhase: resources
     info:
       path: Config/Info-tvOS.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.olympus.iptv.tvos
-        PRODUCT_NAME: ClearCast Tuner TV
+        PRODUCT_NAME: Olympus IPTV
         TARGETED_DEVICE_FAMILY: "3"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
 

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' ../node_modules/mpegts.js/dist/; media-src 'self' olympus-stream: blob:; img-src 'self' https: http: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' olympus-stream:"
+    />
+    <title>Olympus IPTV</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <section id="login" class="login hidden">
+      <form id="loginForm" class="login-card">
+        <img class="logo" src="./olympus_logo.png" alt="Olympus IPTV" />
+        <p class="eyebrow">Windows and OSX</p>
+        <h1>Olympus IPTV</h1>
+        <p class="lede">Sign in with your playlist URL, username, and password.</p>
+        <label>Email<input id="email" type="email" autocomplete="username" required /></label>
+        <label>URL<input id="url" type="url" placeholder="http://provider.example" required /></label>
+        <label>Username<input id="username" type="text" required /></label>
+        <label>Password<input id="password" type="password" required /></label>
+        <label>ZIP<input id="zip" type="text" inputmode="numeric" maxlength="5" required /></label>
+        <button type="submit" id="loginButton">Start watching</button>
+        <p id="loginError" class="error"></p>
+      </form>
+    </section>
+
+    <section id="shell" class="shell hidden">
+      <aside class="rail">
+        <div class="brand">
+          <img src="./ic_launcher.png" alt="" />
+          <span>Olympus IPTV</span>
+        </div>
+        <button data-section="live" class="rail-btn active">Live TV</button>
+        <button data-section="vod" class="rail-btn">Movies</button>
+        <button data-section="series" class="rail-btn">Shows</button>
+        <button data-section="search" class="rail-btn">Search</button>
+      </aside>
+      <aside class="groups">
+        <input id="groupFilter" type="search" placeholder="Find a group" />
+        <div id="groupList" class="group-list"></div>
+      </aside>
+      <main class="stage">
+        <header class="topbar">
+          <div>
+            <h2 id="sectionTitle">Live TV</h2>
+            <p id="sectionMeta">Standby while we grab your data</p>
+          </div>
+          <input id="searchBox" type="search" placeholder="Search channels, movies, shows" />
+        </header>
+        <div class="workspace">
+          <div id="standby" class="standby hidden">
+            <span class="spinner"></span>
+            <strong>Standby while we grab your data</strong>
+          </div>
+          <div class="channel-pane">
+            <button type="button" id="episodeBack" class="episode-back hidden">Back to shows</button>
+            <div id="channelList" class="channel-list"></div>
+          </div>
+          <section class="player-pane" id="playerPane">
+            <div class="player-stage">
+              <video id="video" playsinline></video>
+              <div id="bufferBadge" class="buffer-badge hidden">
+                <span class="spinner"></span>
+                <span>Buffering video will start shortly</span>
+              </div>
+              <div class="player-chrome">
+                <div class="player-info">
+                  <strong id="nowChannel">Pick a channel</strong>
+                  <span id="nowProgram">Choose a live channel to start watching.</span>
+                  <span id="nowTimes"></span>
+                </div>
+                <div class="player-controls">
+                  <button type="button" id="playPauseBtn" disabled>Play</button>
+                  <button type="button" id="fullscreenBtn">Full screen</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </section>
+
+    <script src="../node_modules/mpegts.js/dist/mpegts.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>

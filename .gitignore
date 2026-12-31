@@ -38,6 +38,8 @@ signing.properties
 node_modules/
 **/node_modules/
 npm-debug.log*
+desktop/dist/
+desktop/config.local.properties
 
 # OS files
 .DS_Store
