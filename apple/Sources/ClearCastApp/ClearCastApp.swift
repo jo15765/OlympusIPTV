@@ -278,7 +278,7 @@ public final class AppState: ObservableObject {
 }
 
 @main
-public struct ClearCastTunerApp: App {
+public struct OlympusIPTVApp: App {
     @StateObject private var appState = AppState()
 
     public init() {}

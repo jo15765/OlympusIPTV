@@ -1,4 +1,4 @@
-# ClearCast Tuner (Olympus-IPTV)
+# Olympus IPTV
 
 Olympus IPTV is a player for the devices below. Catalog and guide data come from a **separate cloud API**. That API is not in this repository.
 
@@ -109,7 +109,7 @@ Do not commit `local.properties`. The end user is not asked for this key.
 
 ## Architecture Overview
 
-ClearCast Tuner works across **Android**, **Apple (iPhone, iPad & Apple TV)**, and **Windows / OSX computers**.
+Olympus IPTV works across **Android**, **Apple (iPhone, iPad & Apple TV)**, and **Windows / OSX computers**.
 
 Android has three separate flows:
 - **Set-top box:** the `tv` APK on a box or stick, such as NVIDIA Shield, Onn, Fire TV, or Google TV Streamer. This flow is operational and ready to use.
@@ -211,7 +211,7 @@ OlympusIPTV/
 ## Key Features & How Everything Works
 
 ### 1. Smart Live Event-Window & Dummy EPG Engine
-Sports and PPV IPTV providers often list hundreds of channels like `ESPN+ 16: NO EVENT` or games from yesterday/tomorrow. ClearCast Tuner automatically cleans this up:
+Sports and PPV IPTV providers often list hundreds of channels like `ESPN+ 16: NO EVENT` or games from yesterday/tomorrow. Olympus IPTV automatically cleans this up:
 - **Inline Date/Time Parsing (`NameStrip.kt` & `DummyEpg.kt`):** Parses ISO dates (`2026-11-25 18:30:00`), ordinal dates (`25th NOV 5PM CET`), `@ Nov 25 7:00PM ET`, international city timezones (`London`, `Paris`, `Berlin`, `Madrid`, `Rome`, `Toronto`, `Sydney`, etc.), and strips region prefixes (`USA |`, `UK :`).
 - **Sport-Specific Durations:** Automatically assigns realistic windows (90m press/weigh-ins, 2h high school/NFHS, 2h10m soccer/DAZN/Fanatiz, 2h15m basketball/ESPN+/Disney+, 2h45m default).
 - **Names Follow the Source (`BrowseVodCoordinator.refreshPlaylist`):** The event is read from the channel name, so the stored name has to be current. Every playlist refresh (every 15 minutes when no interval has been saved, the Refresh now card, or pull-to-refresh on a phone) compares each live channel's stored name with the source. A changed name is saved, its event time is recalculated, its stored guide is dropped, and the open group is redrawn in place. Name prefix and suffix rules are applied before the comparison, and a name that differs only by an emoji is left alone. Channels in a `Teams` group keep their stored name. When International is on, the refresh covers those groups too. Sync on the Home screen also saves changed names.
@@ -394,7 +394,7 @@ Apple binaries (`.ipa`) must be compiled with **Xcode on OSX**. Android Studio c
 
 ### Path 1 — Automatic Build via GitHub Actions (No Mac Needed)
 1. Push your repo to GitHub. The workflow in `.github/workflows/apple-build.yml` automatically runs on `macos-latest` whenever `apple/**` changes (or via **Actions → Run workflow**).
-2. It runs `swift test` on `ClearCastCoreTests`, generates `ClearCastTuner.xcodeproj` via **XcodeGen**, and uploads unsigned `.ipa` artifacts (`ClearCastTuner-iOS-iPadOS-unsigned.ipa` and `ClearCastTuner-tvOS-unsigned.ipa`).
+2. It runs `swift test` on `ClearCastCoreTests`, generates `OlympusIPTV.xcodeproj` via **XcodeGen**, and uploads unsigned `.ipa` artifacts (`OlympusIPTV-iOS-iPadOS-unsigned.ipa` and `OlympusIPTV-tvOS-unsigned.ipa`).
 3. Download the `.ipa` artifact on Windows and sign/install it onto your iPhone, iPad, or Apple TV using **Sideloadly** or **AltStore** (or sign/upload to **TestFlight** with an Apple Developer account).
 
 ### Path 2 — Local Build & Sign on a Mac with Xcode
@@ -402,8 +402,8 @@ Apple binaries (`.ipa`) must be compiled with **Xcode on OSX**. Android Studio c
 cd OlympusIPTV/apple
 swift test                    # Run ClearCastCore unit tests
 brew install xcodegen         # One-time install
-xcodegen generate             # Generates ClearCastTuner.xcodeproj
-open ClearCastTuner.xcodeproj # Select your Signing Team, pick ClearCast-iOS or ClearCast-tvOS, and Run / Archive
+xcodegen generate             # Generates OlympusIPTV.xcodeproj
+open OlympusIPTV.xcodeproj    # Select your Signing Team, pick ClearCast-iOS or ClearCast-tvOS, and Run / Archive
 ```
 
 ---

@@ -33,7 +33,7 @@ jobs:
         working-directory: apple
         run: |
           xcodebuild \
-            -project ClearCastTuner.xcodeproj \
+            -project OlympusIPTV.xcodeproj \
             -scheme ClearCast-iOS \
             -configuration Release \
             -destination 'generic/platform=iOS' \
@@ -42,14 +42,14 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             build
           mkdir -p build-artifacts/ios/Payload
-          cp -R "DerivedData/Build/Products/Release-iphoneos/ClearCast Tuner.app" build-artifacts/ios/Payload/
-          (cd build-artifacts/ios && zip -r ../ClearCastTuner-iOS-iPadOS-unsigned.ipa Payload)
+          cp -R "DerivedData/Build/Products/Release-iphoneos/Olympus IPTV.app" build-artifacts/ios/Payload/
+          (cd build-artifacts/ios && zip -r ../OlympusIPTV-iOS-iPadOS-unsigned.ipa Payload)
 
       - name: Build tvOS / Apple TV (unsigned Release)
         working-directory: apple
         run: |
           xcodebuild \
-            -project ClearCastTuner.xcodeproj \
+            -project OlympusIPTV.xcodeproj \
             -scheme ClearCast-tvOS \
             -configuration Release \
             -destination 'generic/platform=tvOS' \
@@ -58,12 +58,12 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             build
           mkdir -p build-artifacts/tvos/Payload
-          cp -R "DerivedData/Build/Products/Release-appletvos/ClearCast Tuner TV.app" build-artifacts/tvos/Payload/
-          (cd build-artifacts/tvos && zip -r ../ClearCastTuner-tvOS-unsigned.ipa Payload)
+          cp -R "DerivedData/Build/Products/Release-appletvos/Olympus IPTV.app" build-artifacts/tvos/Payload/
+          (cd build-artifacts/tvos && zip -r ../OlympusIPTV-tvOS-unsigned.ipa Payload)
 
       - name: Upload unsigned IPA artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ClearCastTuner-Apple-IPAs
+          name: OlympusIPTV-Apple-IPAs
           path: apple/build-artifacts/*.ipa
           retention-days: 14

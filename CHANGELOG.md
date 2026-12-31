@@ -1,6 +1,6 @@
 # Revision History & Changelog
 
-All notable changes across **ClearCast Tuner (Olympus-IPTV)** and its optional **Docker Cloud API (`cloud-api/`)** are documented here.
+All notable changes across **Olympus IPTV** and its optional **Docker Cloud API (`cloud-api/`)** are documented here.
 
 ---
 

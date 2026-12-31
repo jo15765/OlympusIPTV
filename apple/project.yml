@@ -1,4 +1,4 @@
-name: ClearCastTuner
+name: OlympusIPTV
 options:
   bundleIdPrefix: com.olympus.iptv
   deploymentTarget:
